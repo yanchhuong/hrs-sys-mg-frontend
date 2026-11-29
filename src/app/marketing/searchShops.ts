@@ -15,6 +15,14 @@
 
 export const SEARCH_SHOPS = ['WRR4Q', '5H9NJ'];
 
+/** The shop's own profiles elsewhere (Store.sameAs), so search engines know
+ *  this page and those profiles are one business. Same links as the
+ *  homepage testimonials (owner OK, 2026-11-29). */
+const SHOP_PROFILES: Record<string, string[]> = {
+  '5H9NJ': ['https://www.facebook.com/madamchnai/'],
+  'WRR4Q': ['https://www.facebook.com/profile.php?id=100094669163306'],
+};
+
 export const PUBLIC_API = 'https://api.hr-share.com';
 const SITE = 'https://www.hr-share.com';
 
@@ -93,6 +101,7 @@ export function shopHead(shop: PublicShop, preview: ShopPreview) {
       // The shop's own logo — what Google shows for the business, next to
       // its Facebook / Maps entries.
       ...(preview.logo ? { logo: preview.logo } : {}),
+      ...(SHOP_PROFILES[shop.code]?.length ? { sameAs: SHOP_PROFILES[shop.code] } : {}),
     },
   };
 }

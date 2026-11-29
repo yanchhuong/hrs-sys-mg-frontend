@@ -366,6 +366,7 @@ const T = {
                km: 'ក្រុមធនធានមនុស្សផ្លាស់ប្តូរពីសៀវភៅគណនេយ្យទៅជាប្រភពទិន្នន័យតែមួយ',
                zh: 'HR 团队用电子表格换来唯一可信的数据来源' },
     visit:     { en: 'Facebook page', km: 'ទំព័រ Facebook', zh: 'Facebook 主页' },
+    shop:      { en: 'Online shop', km: 'ហាងអនឡាញ', zh: '网店' },
   },
   faq: {
     eyebrow: { en: 'Questions, answered',  km: 'សំណួរ និងចម្លើយ', zh: '问题解答' },
@@ -1688,6 +1689,9 @@ function Testimonials({ lang }: { lang: Lang }) {
     name: string; role: { en: string; km: string; zh: string };
     /** Real customers: the business's logo (or a gem icon) and its page. */
     logo?: string; icon?: 'gem'; href?: string;
+    /** Their public shop page on this site (v-shop-search-pages), when the
+     *  owner agreed to be found — a homepage link helps search engines find it. */
+    shop?: string;
   }> = [
     { quote: { en: 'We closed our monthly payroll in 40 minutes instead of three days. The TOS engine just works.',
                km: 'យើងបិទប្រាក់ខែប្រចាំខែក្នុង ៤០ នាទី ជំនួសឱ្យ ៣ ថ្ងៃ។ ម៉ាស៊ីនពន្ធលើប្រាក់ខែដំណើរការល្អ។',
@@ -1699,16 +1703,16 @@ function Testimonials({ lang }: { lang: Lang }) {
                km: 'រាល់ផលិតផលសិប្បកម្មរបស់យើងមាននៅក្នុងស្តុក យើងលក់នៅតុគិតលុយជាមួយ POS ហើយចេញវិក្កយបត្រពីប្រព័ន្ធតែមួយ។ ខ្ញុំដឹងជានិច្ចថាមានអ្វីខ្លះ និងលក់អ្វីបានខ្លះ។',
                zh: '每件手工作品都在库存里，柜台用 POS 销售，发票也从同一个系统开出。有什么货、卖了什么，我随时都清楚。' },
       name: 'Chhuon Putheary', role: { en: 'Owner · Madam Chnai, handcraft',
-                                       km: 'ម្ចាស់ · ម៉ាដាម ឆ្នៃ សិប្បកម្ម',
+                                       km: 'ម្ចាស់ · ម៉ាដាម ច្នៃ សិប្បកម្ម',
                                        zh: '店主 · Madam Chnai 手工艺' },
-      logo: imgMadamChnai, href: 'https://www.facebook.com/madamchnai/' },
+      logo: imgMadamChnai, href: 'https://www.facebook.com/madamchnai/', shop: '/shop/5H9NJ' },
     { quote: { en: "We buy and sell gold every day. The day's gold price, our stock by weight, POS sales and invoices are all in one place, so the counter and the books always match.",
                km: 'យើងទិញលក់មាសរៀងរាល់ថ្ងៃ។ តម្លៃមាសប្រចាំថ្ងៃ ស្តុកតាមទម្ងន់ ការលក់តាម POS និងវិក្កយបត្រ សុទ្ធតែនៅកន្លែងតែមួយ ដូច្នេះតុគិតលុយ និងបញ្ជីតែងតែត្រូវគ្នា។',
                zh: '我们每天都在买卖黄金。当天金价、按重量计的库存、POS 销售和发票都在一个地方，柜台和账目总是对得上。' },
       name: 'Srey Khorn', role: { en: 'Owner · Srey Khorn Jewelry, gold buy & sell',
                                   km: 'ម្ចាស់ · ស្រី ឃាន់ គ្រឿងអលង្ការ ទិញលក់មាស',
                                   zh: '店主 · Srey Khorn 金店（黄金买卖）' },
-      icon: 'gem', href: 'https://www.facebook.com/profile.php?id=100094669163306' },
+      icon: 'gem', href: 'https://www.facebook.com/profile.php?id=100094669163306', shop: '/shop/WRR4Q' },
   ];
 
   return (
@@ -1742,12 +1746,23 @@ function Testimonials({ lang }: { lang: Lang }) {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900">{q.name}</p>
                     <p className="text-xs text-slate-500">{t(q.role, lang)}</p>
-                    {q.href && (
-                      <a href={q.href} target="_blank" rel="noopener noreferrer"
-                         className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
-                        <ExternalLink className="h-3 w-3" aria-hidden />
-                        {t(T.testimonials.visit, lang)}
-                      </a>
+                    {(q.href || q.shop) && (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        {q.shop && (
+                          <a href={q.shop}
+                             className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
+                            <Store className="h-3 w-3" aria-hidden />
+                            {t(T.testimonials.shop, lang)}
+                          </a>
+                        )}
+                        {q.href && (
+                          <a href={q.href} target="_blank" rel="noopener noreferrer"
+                             className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
+                            <ExternalLink className="h-3 w-3" aria-hidden />
+                            {t(T.testimonials.visit, lang)}
+                          </a>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
