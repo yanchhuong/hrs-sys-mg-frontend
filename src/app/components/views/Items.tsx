@@ -751,7 +751,7 @@ export function Items() {
     stock > 0
       ? confirm({
           title: `Stop counting stock for ${name}?`,
-          message: `POS sales will no longer reduce its ${stock.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${unit?.trim() || 'pcs'}.`,
+          message: `POS sales will no longer reduce its ${stock.toLocaleString('en-US', { maximumFractionDigits: 3 })} ${unit?.trim() || 'pcs'}.`,
           confirmLabel: 'Stop counting',
           cancelLabel: 'Keep counting',
           variant: 'destructive',
@@ -1700,7 +1700,7 @@ export function Items() {
               return khr > 0 ? `៛ ${khr.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : undefined;
             })()} />
           <StatCard label="Total Stock (QTY)" icon={Package} tone="amber"
-            value={(tilesUseFiltered ? totals.qty : (serverTotals?.totalStock ?? totals.qty)).toLocaleString('en-US', { maximumFractionDigits: 2 })} />
+            value={(tilesUseFiltered ? totals.qty : (serverTotals?.totalStock ?? totals.qty)).toLocaleString('en-US', { maximumFractionDigits: 3 })} />
         </div>
       )}
 
@@ -2177,7 +2177,7 @@ export function Items() {
                             <span className="text-xs text-gray-400">Not tracked</span>
                           ) : (
                           <span className="inline-flex items-center gap-1.5 justify-end">
-                            <span>{onHand.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                            <span>{onHand.toLocaleString('en-US', { maximumFractionDigits: 3 })}</span>
                             {canReceive && (
                               <ReceiveStockPopover
                                 item={it}
@@ -2189,7 +2189,7 @@ export function Items() {
                           )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums text-gray-500">
-                          {minStock > 0 ? minStock.toLocaleString('en-US', { maximumFractionDigits: 2 }) : <span className="text-gray-300">—</span>}
+                          {minStock > 0 ? minStock.toLocaleString('en-US', { maximumFractionDigits: 3 }) : <span className="text-gray-300">—</span>}
                         </TableCell>
                         <TableCell className="text-center">
                           <Badge variant="outline" className={status.cls}>{status.label}</Badge>
@@ -2580,7 +2580,7 @@ export function Items() {
                   value={form.deductionEnabled ? form.stockQty : ''}
                   placeholder={form.deductionEnabled ? undefined : 'Not tracked'}
                   disabled={!form.deductionEnabled}
-                  onChange={e => setForm({ ...form, stockQty: maskNumber(e.target.value, NUM.signedMoney) })}
+                  onChange={e => setForm({ ...form, stockQty: maskNumber(e.target.value, { ...NUM.signedMoney, dec: 3 }) })}
                 />
               </div>
               <div className="space-y-1.5">
@@ -2604,6 +2604,7 @@ export function Items() {
                 </Label>
                 <NumericInput
                   value={form.minStock}
+                  decimals={3}
                   onChange={v => setForm({ ...form, minStock: v })}
                 />
               </div>
