@@ -1,13 +1,19 @@
-// Build-time prerender (v-industry-pages). Runs after `vite build`.
+// Build-time prerender (v-industry-pages, v-shop-search-pages). Runs after
+// `vite build`.
 //
 // The site is a single-page app: dist/index.html is served for every path
 // and its body is empty until JavaScript runs, which most AI crawlers never
 // do. For each public content page this writes dist/<path>/index.html: the
 // same shell (same scripts and styles, so the app still boots), with the
 // page's own head tags and its content already inside <div id="root">.
-// Vercel serves a real file before the SPA fallback, so no vercel.json
-// change is needed. If a page can't be written, the build carries on and
-// that path keeps the plain SPA shell (the app still renders it).
+// Vercel serves a real file before the SPA fallback (and before the
+// social-preview rewrite), so no vercel.json change is needed.
+//
+// Pages: the industry pages (static data), and the public shops listed in
+// src/app/marketing/searchShops.ts (fetched from the public API now, so as
+// fresh as the last deploy). If a page can't be written — a tag missing, the
+// API down — the build carries on and that path keeps the plain SPA shell,
+// which the app still renders.
 import { build } from 'vite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +32,7 @@ await build({
   build: { ssr: 'src/prerender.tsx', outDir: ssrOut, emptyOutDir: true, copyPublicDir: false },
 });
 const entry = (await fs.readdir(ssrOut)).find(f => /^prerender\.m?js$/.test(f));
-const { renderRoutes } = await import(pathToFileURL(path.join(ssrOut, entry)).href);
+const { renderRoutes, renderShop, SEARCH_SHOPS, PUBLIC_API } = await import(pathToFileURL(path.join(ssrOut, entry)).href);
 const shell = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
 
 /** Replace exactly one match, or report which tag was missing. */
@@ -37,7 +43,9 @@ function swap(html, re, to, what, missing) {
 }
 
 let written = 0;
-for (const { head: h, html } of renderRoutes()) {
+
+/** The shell with this page's head tags and content, written to dist/<path>/index.html. */
+async function writePage(h, html) {
   const missing = [];
   // The homepage summary in index.html is for the homepage; these pages
   // carry their own content.
@@ -46,8 +54,8 @@ for (const { head: h, html } of renderRoutes()) {
   out = swap(out, /<title>[\s\S]*?<\/title>/, `<title>${esc(h.title)}</title>`, 'title', missing);
   out = swap(out, /<meta name="description" content="[^"]*"\s*\/?>/, `<meta name="description" content="${esc(h.description)}" />`, 'description', missing);
   out = swap(out, /<link rel="canonical" href="[^"]*"\s*\/?>/,
-    `<link rel="canonical" href="${h.url}" />\n` +
-    h.alternates.map(a => `      <link rel="alternate" hreflang="${a.hreflang}" href="${a.href}" />`).join('\n'),
+    [`<link rel="canonical" href="${h.url}" />`,
+     ...h.alternates.map(a => `      <link rel="alternate" hreflang="${a.hreflang}" href="${a.href}" />`)].join('\n'),
     'canonical', missing);
   out = swap(out, /<meta property="og:url" content="[^"]*"\s*\/?>/, `<meta property="og:url" content="${h.url}" />`, 'og:url', missing);
   out = swap(out, /<meta property="og:title" content="[^"]*"\s*\/?>/, `<meta property="og:title" content="${esc(h.title)}" />`, 'og:title', missing);
@@ -55,19 +63,50 @@ for (const { head: h, html } of renderRoutes()) {
   out = swap(out, /<meta property="og:locale" content="[^"]*"\s*\/?>/, `<meta property="og:locale" content="${h.ogLocale}" />`, 'og:locale', missing);
   out = swap(out, /<meta name="twitter:title" content="[^"]*"\s*\/?>/, `<meta name="twitter:title" content="${esc(h.title)}" />`, 'twitter:title', missing);
   out = swap(out, /<meta name="twitter:description" content="[^"]*"\s*\/?>/, `<meta name="twitter:description" content="${esc(h.description)}" />`, 'twitter:description', missing);
+  // A page with a picture (a shop) keeps the large link preview it had.
+  const image = h.image
+    ? `  <meta property="og:image" content="${esc(h.image)}" />\n  <meta name="twitter:image" content="${esc(h.image)}" />\n`
+    : '';
+  if (h.image) out = swap(out, /<meta name="twitter:card" content="[^"]*"\s*\/?>/, '<meta name="twitter:card" content="summary_large_image" />', 'twitter:card', missing);
   // JSON-LD is safe inside <script> only with "<" escaped.
   const ld = JSON.stringify(h.jsonLd).replace(/</g, '\\u003c');
-  out = swap(out, /<\/head>/, `  <script type="application/ld+json" data-page>${ld}</script>\n  </head>`, '</head>', missing);
+  out = swap(out, /<\/head>/, `${image}  <script type="application/ld+json" data-page>${ld}</script>\n  </head>`, '</head>', missing);
   out = swap(out, /<div id="root"><\/div>/, `<div id="root">${html}</div>`, 'root div', missing);
 
   if (missing.length) {
     console.warn(`[prerender] skipped ${h.path}: could not find ${missing.join(', ')} in dist/index.html`);
-    continue;
+    return;
   }
   const file = path.join(dist, h.path.replace(/^\//, ''), 'index.html');
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, out);
   written++;
 }
+
+for (const { head, html } of renderRoutes()) await writePage(head, html);
+
+// Shops: the public shop data, plus the image and description the shop's own
+// link preview uses — Telegram/Facebook now get this file instead of that
+// preview, so it must say the same.
+for (const code of SEARCH_SHOPS) {
+  try {
+    const res = await fetch(`${PUBLIC_API}/api/v1/public/shop/${code}`, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json();
+    const shop = body?.data ?? body;
+    const preview = {};
+    try {
+      const p = await (await fetch(`${PUBLIC_API}/api/v1/public/shop/${code}/preview`, { signal: AbortSignal.timeout(15000) })).text();
+      preview.image = (p.match(/<meta property="og:image" content="([^"]+)"/) || [])[1];
+      const d = (p.match(/<meta name="description" content="([^"]+)"/) || [])[1];
+      if (d) preview.description = d.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    } catch { /* no preview: the description is worked out from the shop */ }
+    const { head, html } = renderShop(shop, preview);
+    await writePage(head, html);
+  } catch (e) {
+    console.warn(`[prerender] skipped /shop/${code}: ${e.message}`);
+  }
+}
+
 await fs.rm(ssrOut, { recursive: true, force: true });
 console.log(`[prerender] wrote ${written} page(s)`);
