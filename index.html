@@ -68,7 +68,15 @@
           } catch (e) { /* never keep anyone off the site */ }
         })();
       </script>
+      <!-- Favicons (v-favicon). Google shows the favicon next to the site in
+           results and needs a square image in a multiple of 48 px that it can
+           fetch; /favicon.ico is also what browsers ask for by default (before
+           it existed, the app's HTML page answered that request). All of them
+           are the same bold-H mark as favicon.svg, rendered from it. -->
+      <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png" />
+      <link rel="icon" type="image/png" sizes="192x192" href="/icons/favicon-192.png" />
     <!-- PWA: installable shell. The service worker is the existing
          /firebase-messaging-sw.js (root scope) — deliberately NOT a
          second worker, which would displace it and break push. -->
