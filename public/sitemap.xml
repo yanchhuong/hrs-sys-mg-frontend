@@ -1,18 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- lastmod = the date the page's content last changed. Update it with
+     the page; a date that is not true makes search engines ignore it. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://www.hr-share.com/</loc>
+    <lastmod>2026-11-29</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
     <loc>https://www.hr-share.com/cambodia</loc>
+    <lastmod>2026-11-28</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://www.hr-share.com/km/gold-shop-software-cambodia</loc>
+    <lastmod>2026-11-29</lastmod>
     <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/gold-shop-software-cambodia"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
@@ -21,6 +26,7 @@
   </url>
   <url>
     <loc>https://www.hr-share.com/gold-shop-software-cambodia</loc>
+    <lastmod>2026-11-29</lastmod>
     <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/gold-shop-software-cambodia"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
@@ -29,6 +35,7 @@
   </url>
   <url>
     <loc>https://www.hr-share.com/km/fuel-gas-sales-cambodia</loc>
+    <lastmod>2026-11-29</lastmod>
     <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/fuel-gas-sales-cambodia"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
@@ -37,6 +44,7 @@
   </url>
   <url>
     <loc>https://www.hr-share.com/fuel-gas-sales-cambodia</loc>
+    <lastmod>2026-11-29</lastmod>
     <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/fuel-gas-sales-cambodia"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
