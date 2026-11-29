@@ -1682,7 +1682,9 @@ export function BenefitCalculatorsShowcase({ lang }: { lang: Lang }) {
 /** Testimonials — three short quotes. The 2nd and 3rd are real customers
  *  (logo or icon, and a link to their own page); their wording is a draft
  *  written from what the business does, to be approved by each owner
- *  before it goes live. The 1st is still a stock name. */
+ *  before it goes live. The 1st is a real user too: the HR manager of
+ *  Sky Win Clothes Factory, in her own words; she has no public page, so
+ *  no link (owner, 2026-11-29). */
 function Testimonials({ lang }: { lang: Lang }) {
   const items: Array<{
     quote: { en: string; km: string; zh: string };
@@ -1696,9 +1698,9 @@ function Testimonials({ lang }: { lang: Lang }) {
     { quote: { en: 'We closed our monthly payroll in 40 minutes instead of three days. The TOS engine just works.',
                km: 'យើងបិទប្រាក់ខែប្រចាំខែក្នុង ៤០ នាទី ជំនួសឱ្យ ៣ ថ្ងៃ។ ម៉ាស៊ីនពន្ធលើប្រាក់ខែដំណើរការល្អ។',
                zh: '我们月度发薪从 3 天缩短到 40 分钟。薪资税引擎非常好用。' },
-      name: 'Oun Saovady', role: { en: 'HR Manager · Manufacturing',
-                                   km: 'ប្រធានធនធានមនុស្ស · ផលិតកម្ម',
-                                   zh: 'HR 经理 · 制造业' } },
+      name: 'Oun Saovady', role: { en: 'HR Manager · Sky\u00a0Win\u00a0Clothes Factory',
+                                   km: 'ប្រធានធនធានមនុស្ស · រោងចក្រកាត់ដេរ Sky\u00a0Win\u00a0Clothes',
+                                   zh: 'HR 经理 · Sky\u00a0Win\u00a0Clothes 制衣厂' } },
     { quote: { en: 'Every handmade piece is in our stock, we sell at the counter with POS, and invoices go out from the same system. I always know what we have and what sold.',
                km: 'រាល់ផលិតផលសិប្បកម្មរបស់យើងមាននៅក្នុងស្តុក យើងលក់នៅតុគិតលុយជាមួយ POS ហើយចេញវិក្កយបត្រពីប្រព័ន្ធតែមួយ។ ខ្ញុំដឹងជានិច្ចថាមានអ្វីខ្លះ និងលក់អ្វីបានខ្លះ។',
                zh: '每件手工作品都在库存里，柜台用 POS 销售，发票也从同一个系统开出。有什么货、卖了什么，我随时都清楚。' },
