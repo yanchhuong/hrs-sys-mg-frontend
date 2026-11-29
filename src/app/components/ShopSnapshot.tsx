@@ -9,12 +9,14 @@ import { shopCatalogue, shopPhones, type PublicShop } from '../marketing/searchS
 
 const MAX_PER_CATEGORY = 40;
 
-export function ShopSnapshot({ shop }: { shop: PublicShop }) {
+export function ShopSnapshot({ shop, logo }: { shop: PublicShop; logo?: string }) {
   const phones = shopPhones(shop);
   const address = (shop.address ?? '').replace(/\s+/g, ' ').trim();
   const catalogue = shopCatalogue(shop);
   return (
     <div className="seo-summary" lang="km">
+      {/* Width only: shop logos are rarely square, so the height follows. */}
+      {logo && <img src={logo} alt={`${shop.shopName} logo`} width={96} />}
       <h1>{shop.shopName}</h1>
       {address && <p>អាសយដ្ឋាន / Address: {address}</p>}
       {phones.length > 0 && (

@@ -21,5 +21,5 @@ export function renderRoutes() {
 }
 
 export function renderShop(shop: PublicShop, preview: ShopPreview) {
-  return { head: shopHead(shop, preview), html: renderToString(<ShopSnapshot shop={shop} />) };
+  return { head: shopHead(shop, preview), html: renderToString(<ShopSnapshot shop={shop} logo={preview.logo} />) };
 }

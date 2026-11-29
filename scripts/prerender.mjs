@@ -104,6 +104,17 @@ for (const code of SEARCH_SHOPS) {
       const d = (p.match(/<meta name="description" content="([^"]+)"/) || [])[1];
       if (d) preview.description = d.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
     } catch { /* no preview: the description is worked out from the shop */ }
+    // The logo lives in shop settings as a data: URL, which search engines
+    // can't use as an image. Save it as dist/shop/<code>/logo.<ext> so the
+    // page can name a real file (Store.logo, and the copy's <img>).
+    const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/s.exec(shop.logoUrl || '');
+    if (m) {
+      const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+      const file = path.join(dist, 'shop', code, `logo.${ext}`);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, Buffer.from(m[2], 'base64'));
+      preview.logo = `https://www.hr-share.com/shop/${code}/logo.${ext}`;
+    }
     const { head, html } = renderShop(shop, preview);
     await writePage(head, html);
   } catch (e) {

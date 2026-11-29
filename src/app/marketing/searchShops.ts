@@ -22,14 +22,17 @@ const SITE = 'https://www.hr-share.com';
 export interface PublicShop {
   code: string;
   shopName: string;
+  /** The shop's logo as a data: URL (how shop settings store it). */
+  logoUrl?: string | null;
   address?: string | null;
   phone?: string | null;
   categoryOrder?: string[] | null;
   items?: { name: string; category?: string | null; inStock?: boolean }[] | null;
 }
 
-/** What the shop's own link preview (…/preview) already says. */
-export interface ShopPreview { description?: string; image?: string }
+/** What the shop's own link preview (…/preview) already says, plus the
+ *  logo the build saved as a real file (logo: its absolute URL). */
+export interface ShopPreview { description?: string; image?: string; logo?: string }
 
 /** Whitespace collapsed, and the invisible zero-width marks Khmer text often
  *  carries dropped — otherwise two names that look the same list twice. */
@@ -72,7 +75,7 @@ export function shopHead(shop: PublicShop, preview: ShopPreview) {
     url,
     htmlLang: 'km',
     ogLocale: 'km_KH',
-    image: preview.image,
+    image: preview.image || preview.logo,
     alternates: [] as { hreflang: string; href: string }[],
     /** A customer's shop page describes the shop, not HR-Share: leave out
      *  index.html's Organization / WebSite / SoftwareApplication block. */
@@ -87,6 +90,9 @@ export function shopHead(shop: PublicShop, preview: ShopPreview) {
       ...(phones.length ? { telephone: phones.length === 1 ? phones[0] : phones } : {}),
       ...(address ? { address: { '@type': 'PostalAddress', streetAddress: address, addressCountry: 'KH' } } : {}),
       ...(preview.image ? { image: preview.image } : {}),
+      // The shop's own logo — what Google shows for the business, next to
+      // its Facebook / Maps entries.
+      ...(preview.logo ? { logo: preview.logo } : {}),
     },
   };
 }
