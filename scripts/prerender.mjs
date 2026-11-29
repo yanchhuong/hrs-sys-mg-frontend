@@ -50,6 +50,9 @@ async function writePage(h, html) {
   // The homepage summary in index.html is for the homepage; these pages
   // carry their own content.
   let out = shell.replace(/[ \t]*<!-- seo-summary:start -->[\s\S]*?<!-- seo-summary:end -->\n?/, '');
+  // HR-Share's own JSON-LD (Organization, WebSite, SoftwareApplication) stays
+  // on HR-Share pages; a shop page carries only its Store.
+  if (h.siteJsonLd === false) out = swap(out, /[ \t]*<script type="application\/ld\+json">[\s\S]*?<\/script>\n?/, '', 'site JSON-LD', missing);
   out = swap(out, /<html lang="[^"]*"/, `<html lang="${h.htmlLang}"`, 'html lang', missing);
   out = swap(out, /<title>[\s\S]*?<\/title>/, `<title>${esc(h.title)}</title>`, 'title', missing);
   out = swap(out, /<meta name="description" content="[^"]*"\s*\/?>/, `<meta name="description" content="${esc(h.description)}" />`, 'description', missing);

@@ -74,6 +74,9 @@ export function shopHead(shop: PublicShop, preview: ShopPreview) {
     ogLocale: 'km_KH',
     image: preview.image,
     alternates: [] as { hreflang: string; href: string }[],
+    /** A customer's shop page describes the shop, not HR-Share: leave out
+     *  index.html's Organization / WebSite / SoftwareApplication block. */
+    siteJsonLd: false,
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'Store',
