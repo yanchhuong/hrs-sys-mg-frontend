@@ -17,5 +17,8 @@
   installSelectNumberOnFocus();
   // Private links (invoice, invitations, reset password…) stay out of search.
   applyPathRobots();
+  // index.html's plain-HTML summary is for crawlers that don't run
+  // JavaScript; the app draws the real page, so drop it now.
+  document.getElementById("seo-summary")?.remove();
 
   createRoot(document.getElementById("root")!).render(<App />);

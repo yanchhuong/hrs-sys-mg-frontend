@@ -39,7 +39,9 @@ function swap(html, re, to, what, missing) {
 let written = 0;
 for (const { head: h, html } of renderRoutes()) {
   const missing = [];
-  let out = shell;
+  // The homepage summary in index.html is for the homepage; these pages
+  // carry their own content.
+  let out = shell.replace(/[ \t]*<!-- seo-summary:start -->[\s\S]*?<!-- seo-summary:end -->\n?/, '');
   out = swap(out, /<html lang="[^"]*"/, `<html lang="${h.htmlLang}"`, 'html lang', missing);
   out = swap(out, /<title>[\s\S]*?<\/title>/, `<title>${esc(h.title)}</title>`, 'title', missing);
   out = swap(out, /<meta name="description" content="[^"]*"\s*\/?>/, `<meta name="description" content="${esc(h.description)}" />`, 'description', missing);

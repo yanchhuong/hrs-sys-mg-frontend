@@ -165,11 +165,11 @@
             "@type": "SoftwareApplication",
             "name": "Smart HRMS",
             "applicationCategory": "BusinessApplication",
-            "applicationSubCategory": "HR Management, Payroll, POS, Accounting, Attendance, Overtime Management",
+            "applicationSubCategory": "HR Management, Payroll, POS, Accounting, Attendance, Overtime Management, Stock Management",
             "operatingSystem": "Web",
             "inLanguage": ["km", "en"],
             "areaServed": "KH",
-            "description": "Khmer & English HR and payroll platform for Cambodian businesses. Includes POS (with KHQR + PayWay), accounting (invoice / bill / expense), attendance with fingerprint devices, and OT management.",
+            "description": "Khmer & English HR and payroll platform for Cambodian businesses. Includes POS (with KHQR + PayWay), accounting (invoice / bill / expense), attendance with fingerprint devices, OT management, and stock management for retail, gold & jewellery shops (priced by weight) and fuel sellers (diesel and LPG by the litre).",
             "url": "https://www.hr-share.com/",
             "publisher": { "@id": "https://www.hr-share.com/#organization" },
             "featureList": [
@@ -179,6 +179,8 @@
               "Accounting (Invoice / Bill / Expense)",
               "Attendance with fingerprint devices",
               "Overtime (OT) Management",
+              "Stock management: retail, gold & jewellery priced by weight, fuel (diesel / LPG) by the litre",
+              "Multi-branch",
               "Khmer / English bilingual UI"
             ]
           }
@@ -262,10 +264,59 @@
           font-weight: 600;
           font-size: 1.05em;
         }
+        /* v-seo-summary — see the block at the top of <body>. Off screen
+           (not display:none) so text readers still get it while the app
+           loads; the noscript rule below shows it when JavaScript is off. */
+        .seo-summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
       </style>
+      <noscript>
+        <style>
+          .seo-summary { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal;
+            max-width: 760px; margin: 32px auto; padding: 0 16px; font-family: Inter, system-ui, sans-serif; line-height: 1.6; color: #0f172a; }
+          .seo-summary h2 { margin-top: 20px; }
+          .seo-summary ul { list-style: disc; padding-left: 1.25rem; }
+          .seo-summary a { color: #2563eb; text-decoration: underline; }
+        </style>
+      </noscript>
     </head>
 
     <body>
+      <!-- v-seo-summary — the homepage in plain HTML, for crawlers that do
+           not run JavaScript (most AI crawlers see nothing else: the page is
+           drawn by the app). Same facts as the landing page and the JSON-LD
+           above; verified features only — change them together. Off screen
+           for people (they get the full landing page a moment later), shown
+           when JavaScript is off, removed by src/main.tsx when the app
+           starts, and stripped by scripts/prerender.mjs from pages that have
+           their own content. -->
+      <!-- seo-summary:start -->
+      <div id="seo-summary" class="seo-summary">
+        <h1>Smart HRMS — HR, Payroll, POS &amp; Accounting Software for Cambodia</h1>
+        <p>By HR-Share 360°, Phnom Penh. One system for HR, Cambodia payroll with Tax on Salary (TOS) and NSSF, attendance, POS, stock management and accounting — in Khmer and English, on the web and on phones.</p>
+        <h2>What it does</h2>
+        <ul>
+          <li>HR and employee records, leave and overtime (OT)</li>
+          <li>Attendance with fingerprint devices (ZKTeco), QR and Telegram check-in</li>
+          <li>Payroll for Cambodia: Tax on Salary (TOS) and NSSF worked out, payslips in Khmer or English</li>
+          <li>POS (point of sale) with KHQR and PayWay</li>
+          <li>Accounting: invoices, bills and expenses</li>
+          <li>Stock management for retail shops, gold &amp; jewellery shops (priced by weight from the daily gold price) and fuel sellers (petrol, diesel and LPG by the litre)</li>
+          <li>Multi-branch: one login for every location</li>
+        </ul>
+        <h2>For your business</h2>
+        <ul>
+          <li><a href="/gold-shop-software-cambodia">Gold shop software</a> · <a href="/km/gold-shop-software-cambodia" hreflang="km">ខ្មែរ</a></li>
+          <li><a href="/fuel-gas-sales-cambodia">Fuel &amp; gas sales software</a> · <a href="/km/fuel-gas-sales-cambodia" hreflang="km">ខ្មែរ</a></li>
+          <li><a href="/cambodia">Cambodia labour law guide: NSSF, Tax on Salary, seniority indemnity, annual leave</a></li>
+        </ul>
+        <div lang="km">
+          <h2>Smart HRMS — កម្មវិធីធនធានមនុស្ស ប្រាក់ខែ POS និងគណនេយ្យ សម្រាប់កម្ពុជា</h2>
+          <p>ប្រព័ន្ធតែមួយសម្រាប់ធនធានមនុស្ស ប្រាក់ខែជាមួយពន្ធលើប្រាក់ខែ និង ប.ស.ស វត្តមាន POS ស្តុក និងគណនេយ្យ ជាភាសាខ្មែរ និងអង់គ្លេស។ គ្រប់គ្រងស្តុកសម្រាប់ហាងលក់រាយ ហាងមាស និងគ្រឿងអលង្ការ (គិតតម្លៃតាមទម្ងន់) និងអ្នកលក់ប្រេង (សាំង ម៉ាស៊ូត និង LPG តាមលីត្រ)។</p>
+        </div>
+        <h2>Contact</h2>
+        <p>Telegram <a href="https://t.me/smrthrms">@smrthrms</a> · <a href="tel:+85517201410">017 201 410</a> · <a href="tel:+85593201410">093 201 410</a> · Phnom Penh, Cambodia</p>
+      </div>
+      <!-- seo-summary:end -->
       <div id="root"></div>
       <script type="module" src="/src/main.tsx"></script>
     </body>
