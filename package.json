@@ -4,7 +4,7 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
-    "build": "vite build --mode cloud",
+    "build": "vite build --mode cloud && node scripts/prerender.mjs",
     "build:desktop": "vite build --mode desktop",
     "build:mobile": "vite build --mode mobile",
     "dev": "vite",

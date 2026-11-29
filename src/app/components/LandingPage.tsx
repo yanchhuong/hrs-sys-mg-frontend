@@ -39,6 +39,7 @@ import imgPosRetail   from '../../imports/pos-retail.jpg';
 import imgBrandLogo   from '../../imports/smrt-web-logo1.png';
 // Customer logo on its testimonial card (real business, linked to its page).
 import imgMadamChnai  from '../../imports/customer-madam-chnai.jpg';
+import { INDUSTRY_PAGES, industryPath } from '../marketing/industryPages';
 // The module catalog (70 cards, their drawn screenshots and all three
 // languages of text) is its own chunk: it sits several screens down, so
 // the first paint should not wait to download, parse and lay it out.
@@ -1900,6 +1901,14 @@ function LandingFooter({ lang }: { lang: Lang }) {
               <li><a href="#how"      className="hover:text-slate-900">{t(T.nav.howItWorks, lang)}</a></li>
               <li><a href="#rules"    className="hover:text-slate-900">{t(T.nav.rules, lang)}</a></li>
               <li><a href="#faq"      className="hover:text-slate-900">{t(T.nav.faq, lang)}</a></li>
+              {/* v-industry-pages — real links, so crawlers find them from the homepage. */}
+              {INDUSTRY_PAGES.map(p => (
+                <li key={p.slug}>
+                  <a href={industryPath(p.slug, lang === 'km' ? 'km' : 'en')} className="hover:text-slate-900">
+                    {p.name[lang === 'km' ? 'km' : 'en']}
+                  </a>
+                </li>
+              ))}
             </ul>
           </div>
 
@@ -1942,6 +1951,10 @@ function LandingFooter({ lang }: { lang: Lang }) {
               <li className="flex items-center gap-2">
                 <Phone className="h-3.5 w-3.5" />
                 <a href="tel:+85517201410" className="hover:text-blue-600 hover:underline">017 201 410</a>
+              </li>
+              <li className="flex items-center gap-2">
+                <Phone className="h-3.5 w-3.5" />
+                <a href="tel:+85593201410" className="hover:text-blue-600 hover:underline">093 201 410</a>
               </li>
               <li className="flex items-center gap-2"><MapPin className="h-3.5 w-3.5" /> Phnom Penh, Cambodia</li>
             </ul>

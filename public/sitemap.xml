@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://www.hr-share.com/</loc>
     <changefreq>weekly</changefreq>
@@ -9,5 +10,37 @@
     <loc>https://www.hr-share.com/cambodia</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://www.hr-share.com/km/gold-shop-software-cambodia</loc>
+    <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/gold-shop-software-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.hr-share.com/gold-shop-software-cambodia</loc>
+    <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/gold-shop-software-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/gold-shop-software-cambodia"/>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.hr-share.com/km/fuel-gas-sales-cambodia</loc>
+    <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/fuel-gas-sales-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.hr-share.com/fuel-gas-sales-cambodia</loc>
+    <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/fuel-gas-sales-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/fuel-gas-sales-cambodia"/>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
   </url>
 </urlset>

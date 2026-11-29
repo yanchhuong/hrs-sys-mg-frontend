@@ -7,8 +7,8 @@
  *   - private links (invoices, invitations, password reset, in-store
  *     screens) → noindex, nofollow: they are meant for one person or one
  *     device, never for search results;
- *   - content pages (/cambodia) → their own title, description and
- *     canonical, instead of pointing at the homepage.
+ *   - content pages (/cambodia, the industry pages) → their own title,
+ *     description and canonical, instead of pointing at the homepage.
  *
  * Done in the page, not with vercel.json headers, because the owner keeps
  * config files out of commits. Google reads tags set by JavaScript when it
@@ -50,8 +50,15 @@ export function applyPathRobots(pathname: string = window.location.pathname): vo
   setMeta('name', 'googlebot', 'noindex, nofollow');
 }
 
-/** A content page's own title, description and canonical URL. */
-export function setPageSeo(p: { title: string; description: string; path: string }): void {
+/** A content page's own title, description and canonical URL. The
+ *  optional fields are for pages that exist per language (industry pages):
+ *  the page's language, its hreflang links and its own JSON-LD. */
+export function setPageSeo(p: {
+  title: string; description: string; path: string;
+  lang?: string; ogLocale?: string;
+  alternates?: { hreflang: string; href: string }[];
+  jsonLd?: object;
+}): void {
   const url = SITE + p.path;
   document.title = p.title;
   setMeta('name', 'description', p.description);
@@ -61,4 +68,28 @@ export function setPageSeo(p: { title: string; description: string; path: string
   setMeta('property', 'og:description', p.description);
   setMeta('name', 'twitter:title', p.title);
   setMeta('name', 'twitter:description', p.description);
+  if (p.lang) document.documentElement.lang = p.lang;
+  if (p.ogLocale) setMeta('property', 'og:locale', p.ogLocale);
+  if (p.alternates) {
+    document.head.querySelectorAll('link[rel="alternate"][hreflang]').forEach(el => el.remove());
+    for (const a of p.alternates) {
+      const el = document.createElement('link');
+      el.setAttribute('rel', 'alternate');
+      el.setAttribute('hreflang', a.hreflang);
+      el.setAttribute('href', a.href);
+      document.head.appendChild(el);
+    }
+  }
+  if (p.jsonLd) {
+    // One page-level block, next to index.html's site-wide one. The
+    // prerendered HTML already has it; replace rather than add a second.
+    let el = document.head.querySelector<HTMLScriptElement>('script[type="application/ld+json"][data-page]');
+    if (!el) {
+      el = document.createElement('script');
+      el.type = 'application/ld+json';
+      el.setAttribute('data-page', '');
+      document.head.appendChild(el);
+    }
+    el.textContent = JSON.stringify(p.jsonLd);
+  }
 }

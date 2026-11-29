@@ -27,6 +27,10 @@ import { Card, CardContent } from './components/ui/card';
 import { ShieldOff } from 'lucide-react';
 import { NAV_BY_ID, NAV_LEAVES } from './config/nav';
 import { POS_DISPLAY_PATH } from './utils/posCustomerDisplay';
+// v-industry-pages — imported directly, not lazily: the page is already in
+// the prerendered HTML, and a lazy chunk would blank it while loading.
+import { IndustryPage } from './components/IndustryPage';
+import { industryRoute } from './marketing/industryPages';
 import { DesktopApiModeSwitch } from './components/DesktopApiModeSwitch';
 import { isTauri } from './utils/runtime';
 import { MOBILE_SITE, isPhoneOnProductionSite } from './utils/mobileSite';
@@ -413,6 +417,12 @@ export default function App() {
         <Toaster />
       </>
     );
+  }
+  // v-industry-pages — /gold-shop-software-cambodia, /fuel-gas-sales-cambodia
+  // and their /km/… versions: public, the language comes from the URL.
+  const industry = typeof window !== 'undefined' ? industryRoute(window.location.pathname) : null;
+  if (industry) {
+    return <IndustryPage page={industry.page} lang={industry.lang} />;
   }
   // /cambodia — standalone labour-law learning page. Same anonymous
   // opt-out flavour; reuses I18nContext for the language toggle.
