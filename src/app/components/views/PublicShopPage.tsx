@@ -211,6 +211,8 @@ function shopCatLabel(key: string, t: Translate): string {
 
 export function PublicShopPage() {
   const { t } = useI18n();
+  // v-shop-photo-wall — columns of the photo grid; follows the window width.
+  const photoCols = useShopColumns();
   /** V315 — the pathname can now take two shapes:
    *    /shop/{tenantCode}           — tenant-wide QR
    *    /shop/table/{tableCode}      — per-table QR
@@ -1282,27 +1284,20 @@ export function PublicShopPage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-              {visibleItems.map(it => (
-                <PublicShopCard
-                  key={it.id}
-                  item={it}
-                  qtyInCart={cartLines
-                    .filter(l => l.item.id === it.id)
-                    .reduce((s, l) => s + l.qty, 0)}
-                  onOpen={() => setDetailTarget(it)}
-                  onAdd={() => addOne(it)}
-                  onRemove={(() => {
-                    // Unambiguous only when this item is on a single
-                    // line. setQty deletes the row at zero, so the
-                    // last - clears the item from the cart.
-                    const lines = cartLines.filter(l => l.item.id === it.id);
-                    if (lines.length !== 1) return undefined;
-                    const only = lines[0];
-                    return () => setQty(only.key, only.qty - 1);
-                  })()}
-                  orderingDisabled={orderingBlocked}
-                />
+            {/* v-shop-photo-wall — only the pictures, each at its own
+                shape, 2px apart with square corners and one rounded frame
+                around them all, like a Telegram album (owner, 2026-12-01).
+                No text and no buttons on the page: a tap opens the item
+                dialog (name, price, Add to cart). Items go into the
+                columns in turn (1st left, 2nd next…), so the order reads
+                across and "load more" only adds at the bottom. */}
+            <div className="flex items-start gap-0.5 rounded-xl overflow-hidden">
+              {Array.from({ length: photoCols }, (_, ci) => (
+                <div key={ci} className="flex-1 min-w-0 flex flex-col gap-0.5">
+                  {visibleItems
+                    .filter((_, i) => i % photoCols === ci)
+                    .map(it => <PublicShopPin key={it.id} item={it} onOpen={() => setDetailTarget(it)} />)}
+                </div>
               ))}
             </div>
             {/* Sentinel + "loading more…" indicator. The
@@ -2032,170 +2027,73 @@ function FullPageState({ children }: { children: React.ReactNode }) {
  *     open the dialog just to add.
  *  The image-count badge (+N extra images) sits top-left so it's the
  *  first thing the eye lands on above the product name. */
-function PublicShopCard({
-  item, qtyInCart, onOpen, onAdd, onRemove, orderingDisabled = false,
-}: {
-  item: shopApi.PublicShopItem;
-  qtyInCart: number;
-  onOpen: () => void;
-  onAdd: () => void;
-  /** Drop one from the cart. Passed ONLY when this item sits on
-   *  exactly one cart line — with two lines (same item, different
-   *  modifiers) the card cannot say which the customer meant, so it
-   *  keeps the plain + and the corner badge, and the cart drawer
-   *  stays the place to edit them. */
-  onRemove?: () => void;
-  /** V277 — shop is in frozen / orders-paused state. The card still
-   *  renders (menu stays browsable), but every add-to-cart affordance
-   *  is disabled so the customer can't queue up an order the BE would
-   *  refuse. */
-  orderingDisabled?: boolean;
-}) {
-  const { t } = useI18n();
+/** v-shop-photo-wall — how many columns the photo grid has: 3 on a phone, 4 from
+ *  640px, 5 from 1024px — small photos, many to a row, like a Telegram
+ *  album (owner, 2026-12-01). */
+function useShopColumns(): number {
+  const count = () => {
+    if (typeof window === 'undefined') return 3;
+    const w = window.innerWidth;
+    return w >= 1024 ? 5 : w >= 640 ? 4 : 3;
+  };
+  const [n, setN] = useState(count);
+  useEffect(() => {
+    const onResize = () => setN(count());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return n;
+}
+
+/** Enter / Space open the item, as a click does — the photo is a div with
+ *  role="button", so the keyboard has to be wired by hand. */
+function openOnKey(onOpen: () => void) {
+  return (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); }
+  };
+}
+
+/**
+ * v-shop-photo-wall — one item on the photo grid: only its picture, at its own shape,
+ * square corners (the grid rounds its outer frame) — no name, price or buttons on
+ * the page (owner, 2026-12-01). A tap opens the item dialog, which has
+ * the name, price and Add to cart. A sold-out item's picture is dimmed.
+ * Until the picture loads it holds a 3:4 box (most item photos), then
+ * takes the picture's real height. An item without a picture keeps a
+ * plain tile, so it can still be opened and ordered.
+ */
+function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen: () => void }) {
   const [broken, setBroken] = useState(false);
-  // V280 — prefer the small thumbnail (~15 KB) over the full cover
-  // (~200 KB). Legacy items with no thumb fall back to imageUrls[0].
+  const [loaded, setLoaded] = useState(false);
+  // V280 — the small thumbnail (~15 KB) over the full cover (~200 KB).
   const cover = item.imageThumbUrl || shopApi.itemImages(item)[0] || '';
   const showImage = !!cover && !broken;
-  const totalImages = shopApi.itemImages(item).length;
+  const soldOut = !item.inStock || (item.deductionEnabled && typeof item.stockQty === 'number' && item.stockQty <= 0);
   return (
-    // Card is a div (not a button) so the nested Add button is valid
-    // HTML — button-in-button breaks Firefox click routing. Keyboard
-    // affordance kept via role/tabIndex/onKeyDown for accessibility.
     <div
       role="button"
       tabIndex={0}
       onClick={onOpen}
-      onKeyDown={e => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className="group relative flex flex-col text-left rounded-lg border bg-white overflow-hidden hover:border-blue-400 hover:shadow-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+      onKeyDown={openOnKey(onOpen)}
+      aria-label={item.name}
+      title={item.name}
+      className={`group relative overflow-hidden bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
+        showImage && loaded ? '' : showImage ? 'aspect-[3/4]' : 'aspect-square'}`}
     >
-      <div className="aspect-square w-full bg-gray-50 flex items-center justify-center overflow-hidden shrink-0 relative">
-        {showImage ? (
-          <img
-            src={cover}
-            alt={item.name}
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
-            loading="lazy"
-            onError={() => setBroken(true)}
-          />
-        ) : (
-          <Package className="h-12 w-12 text-gray-300" strokeWidth={1.25} />
-        )}
-        {totalImages > 1 && (
-          <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 text-[10px] font-medium text-white bg-black/60 rounded px-1.5 py-0.5">
-            +{totalImages - 1}
-          </span>
-        )}
-      </div>
-      <div className="p-2 flex-1">
-        {/* Name row — unit sits inline to the right so the price row
-            below can be dedicated to price + the quick-add button. */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="font-medium text-sm text-gray-900 line-clamp-2 leading-snug min-w-0" title={item.name}>
-            {item.name}
-          </div>
-          {item.unit && (
-            <span className="text-[11px] text-gray-500 shrink-0 mt-0.5">{shopApi.unitText(item)}</span>
-          )}
-        </div>
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <span className="text-sm font-semibold text-emerald-700">
-            {shopPriceLabel(item, t)}
-          </span>
-          {/* Quick-add button — stopPropagation so tapping the "+" only
-              adds one and doesn't also open the detail dialog. Items with
-              modifiers still open the picker via addOne()'s existing
-              fork, so the customer picks Size/Sugar before committing.
-              v-shop-ordering-toggle — hidden entirely when ordering
-              is off; a disabled + button reads as "temporarily
-              broken", whereas hiding matches the operator's "Order
-              Available off" intent (menu-preview only). */}
-          {!orderingDisabled && (
-            onRemove ? (
-              /* v-shop-card-stepper — once the item is in the cart the
-                 card becomes a stepper, the way a POS cart line is one.
-                 Before this the only "−" on the whole page lived in the
-                 cart drawer, so correcting a double-tap meant opening
-                 the cart, finding the line and coming back. The quantity
-                 sits between the buttons instead of in the corner badge,
-                 so the card never shows the same number twice. */
-              <div className="inline-flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); onRemove(); }}
-                  aria-label={qtyInCart <= 1
-                    ? fill(t('shop.remove_item_aria'), { item: item.name })
-                    : fill(t('shop.remove_one_aria'), { item: item.name })}
-                  title={qtyInCart <= 1 ? t('shop.remove_from_cart') : t('shop.remove_one')}
-                  className="inline-flex items-center justify-center h-6 w-6 rounded-full border border-blue-600 text-blue-600 hover:bg-blue-50 shadow-sm transition"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-                <span className="text-sm font-semibold tabular-nums text-center min-w-[1.25rem]">
-                  {qtyInCart}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); onAdd(); }}
-                  disabled={!item.inStock}
-                  aria-label={fill(t('shop.add_another_aria'), { item: item.name })}
-                  title={t('shop.add_one')}
-                  className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onAdd(); }}
-                disabled={!item.inStock}
-                aria-label={fill(t('shop.add_item_aria'), { item: item.name })}
-                title={t('shop.add_to_cart')}
-                className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-            )
-          )}
-        </div>
-        {/* v-shop-card-stock-line + v-shop-warehouse-badge — stock
-            remaining + which warehouse this SKU ships from. Both
-            surface only when meaningful — the stock line hides on
-            service items (deductionEnabled=false); the warehouse
-            chip hides when the item has no warehouseId or the
-            tenant hasn't enabled warehouses. */}
-        {(item.deductionEnabled && typeof item.stockQty === 'number') || item.warehouseName ? (
-          <div className="mt-0.5 flex items-center justify-between gap-1.5 min-w-0">
-            {item.deductionEnabled && typeof item.stockQty === 'number' ? (
-              <span className={`text-[11px] tabular-nums shrink-0 ${
-                item.stockQty <= 0 ? 'text-red-600' : 'text-gray-500'
-              }`}>
-                {fill(t('shop.stock'), { n: item.stockQty })}
-              </span>
-            ) : <span />}
-            {item.warehouseName && (
-              <span
-                className="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-medium px-1.5 py-0.5 truncate max-w-[60%]"
-                title={item.warehouseName}
-              >
-                {item.warehouseName}
-              </span>
-            )}
-          </div>
-        ) : null}
-      </div>
-      {/* Only when the stepper above is not showing the count already
-          — that is, ordering is off, or this item sits on more than one
-          cart line and the card cannot say which to decrement. */}
-      {qtyInCart > 0 && (orderingDisabled || !onRemove) && (
-        <div className="absolute top-1.5 right-1.5 bg-blue-600 text-white text-[11px] font-bold rounded-full h-6 min-w-[1.5rem] px-1.5 flex items-center justify-center shadow-md">
-          {qtyInCart}
+      {showImage ? (
+        <img
+          src={cover}
+          alt={item.name}
+          loading="lazy"
+          onLoad={() => setLoaded(true)}
+          onError={() => setBroken(true)}
+          className={loaded
+            ? `block w-full h-auto transition group-hover:brightness-95 ${soldOut ? 'opacity-50' : ''}`
+            : 'absolute inset-0 w-full h-full object-cover opacity-0'}
+        />
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <Package className="h-10 w-10 text-gray-300" strokeWidth={1.25} />
         </div>
       )}
     </div>
