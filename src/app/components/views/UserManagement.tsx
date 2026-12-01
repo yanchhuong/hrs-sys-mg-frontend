@@ -348,6 +348,17 @@ const INHERIT_PARENT_KEY: Record<string, string> = {
   'payroll-categories':  'settings',
 };
 
+/** v-perm-settings-tabs — the business module each Settings sub-tab
+ *  also needs, as nav.ts requireAlso says for the same sidebar leaves.
+ *  Without it a shop with no attendance, employees or payroll saw these
+ *  three rows in the matrix while its sidebar and the mobile Settings
+ *  screen hid them. */
+const INHERIT_REQUIRE_ALSO: Record<string, string[]> = {
+  'attendance-settings': ['attendance'],
+  'employee-settings':   ['employees'],
+  'payroll-categories':  ['payroll'],
+};
+
 /** Rows whose permission key differs from the key the tenant's install
  *  catalog uses. V201 dropped `receipt` from module_assignments, so the
  *  Expense page is installed as `expenses` (see nav.ts) while the API
@@ -774,7 +785,8 @@ export function UserManagement() {
       if (m.inheritsFromLabel) {
         if (!SHOW_INHERIT_ROWS.has(m.key)) return false;
         const parentKey = INHERIT_PARENT_KEY[m.key];
-        return parentKey ? installed(parentKey) : false;
+        if (!parentKey || !installed(parentKey)) return false;
+        return (INHERIT_REQUIRE_ALSO[m.key] ?? []).every(installed);
       }
       return installed(INSTALL_KEY[m.key] ?? m.key);
     });
