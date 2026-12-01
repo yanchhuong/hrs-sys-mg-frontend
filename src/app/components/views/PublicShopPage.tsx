@@ -1284,16 +1284,17 @@ export function PublicShopPage() {
           </div>
         ) : (
           <>
-            {/* v-shop-photo-wall — only the pictures, each at its own
-                shape, 2px apart with square corners and one rounded frame
-                around them all, like a Telegram album (owner, 2026-12-01).
-                No text and no buttons on the page: a tap opens the item
-                dialog (name, price, Add to cart). Items go into the
-                columns in turn (1st left, 2nd next…), so the order reads
-                across and "load more" only adds at the bottom. */}
-            <div className="flex items-start gap-0.5 rounded-xl overflow-hidden">
+            {/* v-shop-photo-wall — Pinterest-style (owner, 2026-12-01):
+                only the pictures, each at its natural size — photos of
+                different shapes give the columns their uneven, natural
+                look — rounded, with a small gap. No text and no buttons on
+                the page: a tap opens the item dialog (name, price, Add to
+                cart). Items go into the columns in turn (1st left, 2nd
+                next…), so nothing moves when "load more" adds at the
+                bottom. */}
+            <div className="flex items-start gap-1.5">
               {Array.from({ length: photoCols }, (_, ci) => (
-                <div key={ci} className="flex-1 min-w-0 flex flex-col gap-0.5">
+                <div key={ci} className="flex-1 min-w-0 flex flex-col gap-1.5">
                   {visibleItems
                     .filter((_, i) => i % photoCols === ci)
                     .map(it => <PublicShopPin key={it.id} item={it} onOpen={() => setDetailTarget(it)} />)}
@@ -2020,21 +2021,13 @@ function FullPageState({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Product card with two tap targets:
- *   • whole card → opens the detail dialog (image carousel + full copy)
- *   • floating "+" pill on the bottom-right of the image → adds one
- *     directly, so a customer who's already decided doesn't have to
- *     open the dialog just to add.
- *  The image-count badge (+N extra images) sits top-left so it's the
- *  first thing the eye lands on above the product name. */
-/** v-shop-photo-wall — how many columns the photo grid has: 3 on a phone, 4 from
- *  640px, 5 from 1024px — small photos, many to a row, like a Telegram
- *  album (owner, 2026-12-01). */
+/** v-shop-photo-wall — how many columns the photo grid has: 2 on a phone
+ *  (as Pinterest), 3 from 640px, 4 from 1024px, 5 from 1280px. */
 function useShopColumns(): number {
   const count = () => {
-    if (typeof window === 'undefined') return 3;
+    if (typeof window === 'undefined') return 2;
     const w = window.innerWidth;
-    return w >= 1024 ? 5 : w >= 640 ? 4 : 3;
+    return w >= 1280 ? 5 : w >= 1024 ? 4 : w >= 640 ? 3 : 2;
   };
   const [n, setN] = useState(count);
   useEffect(() => {
@@ -2054,13 +2047,13 @@ function openOnKey(onOpen: () => void) {
 }
 
 /**
- * v-shop-photo-wall — one item on the photo grid: only its picture, at its own shape,
- * square corners (the grid rounds its outer frame) — no name, price or buttons on
- * the page (owner, 2026-12-01). A tap opens the item dialog, which has
- * the name, price and Add to cart. A sold-out item's picture is dimmed.
- * Until the picture loads it holds a 3:4 box (most item photos), then
- * takes the picture's real height. An item without a picture keeps a
- * plain tile, so it can still be opened and ordered.
+ * v-shop-photo-wall — one item on the photo wall: only its picture, at its
+ * natural size, rounded — no name, price or buttons on the page (owner,
+ * 2026-12-01). A tap opens the item dialog, which has the name, price and
+ * Add to cart. A sold-out item's picture is dimmed. Until the picture
+ * loads it holds a 3:4 box (most shop photos), then takes the picture's
+ * own height. An item without a picture keeps a plain square tile, so it
+ * can still be opened and ordered.
  */
 function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen: () => void }) {
   const [broken, setBroken] = useState(false);
@@ -2077,7 +2070,7 @@ function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen:
       onKeyDown={openOnKey(onOpen)}
       aria-label={item.name}
       title={item.name}
-      className={`group relative overflow-hidden bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
+      className={`group relative overflow-hidden rounded-2xl bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
         showImage && loaded ? '' : showImage ? 'aspect-[3/4]' : 'aspect-square'}`}
     >
       {showImage ? (
