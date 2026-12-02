@@ -6,10 +6,11 @@ import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { ApiError } from '../../api/client';
 import {
-  clearTelegramPending, confirmTelegramPending, connectTicket, lookupTelegramPending, myTelegram, onBackForward,
-  peekTelegramPending, promptSnoozed, snoozePrompt, takePasswordSignIn, takeTelegramNote,
-  telegramConnectUrl, telegramErrorMessage, telegramOptions, type PendingTelegram,
+  clearTelegramPending, confirmTelegramPending, connectTicket, lookupTelegramPending, markTelegramPromptAsked,
+  myTelegram, onBackForward, peekTelegramPending, takePasswordSignIn, takeTelegramNote,
+  telegramConnectUrl, telegramErrorMessage, telegramOptions, telegramPromptAsked, type PendingTelegram,
 } from '../../api/telegramAuth';
+import { useAuth } from '../../context/AuthContext';
 import { TelegramIcon, TELEGRAM_BLUE } from './TelegramIcon';
 
 /**
@@ -18,11 +19,16 @@ import { TelegramIcon, TELEGRAM_BLUE } from './TelegramIcon';
  *  - once after a PASSWORD sign-in, when this account has no Telegram yet:
  *      · v-telegram-pending (spec phase 2b, T-21) — a Telegram this tab
  *        just tried and was turned away with: "Connect Telegram @username?"
- *        (shown even while the general prompt is snoozed);
- *      · otherwise spec §12.3 "Sign in faster next time" ("Not now" = quiet
- *        for 7 days).
+ *        (the person's own attempt a moment ago, so it shows even after
+ *        the general prompt has);
+ *      · otherwise spec §12.3 "Sign in faster next time" — v-ask-once:
+ *        ONE time per account, marked the moment it opens. It never
+ *        comes back by itself; Profile → Account → Telegram connects it.
  */
 export function TelegramAuthEffects() {
+  const { currentUser } = useAuth();
+  const userIdRef = useRef<string | undefined>(currentUser?.id);
+  userIdRef.current = currentUser?.id;
   const [open, setOpen] = useState(false);
   /** BR-13 — connect through the company's HR bot when it has one. */
   const viaBot = useRef(false);
@@ -51,6 +57,8 @@ export function TelegramAuthEffects() {
         viaBot.current = !!s.botAvailable;
       } catch { return; }
       if (!live) return;
+      const userId = userIdRef.current;
+      if (!userId) return;
       const code = peekTelegramPending();
       if (code) {
         if (linked) {
@@ -58,11 +66,17 @@ export function TelegramAuthEffects() {
         } else {
           const p = await lookupTelegramPending(code);
           if (!live) return;
-          if (p) { setPending({ ...p, code }); return; }
+          // This IS the Telegram question for the account — the general
+          // one does not follow it later.
+          if (p) { markTelegramPromptAsked(userId); setPending({ ...p, code }); return; }
           clearTelegramPending(false);   // expired or gone
         }
       }
-      if (!linked && !promptSnoozed()) setOpen(true);
+      if (!linked && !telegramPromptAsked(userId)) {
+        // Marked as it opens: a reload on the question still counts.
+        markTelegramPromptAsked(userId);
+        setOpen(true);
+      }
     })();
     return () => { live = false; off(); };
   }, []);
@@ -86,7 +100,7 @@ export function TelegramAuthEffects() {
     }
   };
 
-  const notNow = () => { snoozePrompt(); setOpen(false); };
+  const notNow = () => setOpen(false);
 
   /* ---------------- the pending Telegram ---------------- */
 
@@ -108,7 +122,7 @@ export function TelegramAuthEffects() {
     }
   };
 
-  const pendingNotNow = () => { clearTelegramPending(); snoozePrompt(); setPending(null); };
+  const pendingNotNow = () => { clearTelegramPending(); setPending(null); };
 
   const who = pending?.username ? `@${pending.username}` : pending?.name || 'this Telegram';
 

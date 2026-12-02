@@ -10,6 +10,7 @@
  */
 import { apiJson, apiOrigin, setToken, USER_KEY, TENANT_KEY } from './client';
 import type { LoginResponse } from './auth';
+import { markAsked, wasAsked } from '../utils/askOnce';
 
 export interface TelegramOptions { enabled: boolean; layout: 'A' | 'B' }
 /**
@@ -319,7 +320,6 @@ export function takeOpenLogin(): boolean {
 /* ---------------- "Sign in faster next time" ---------------- */
 
 const JUST_PASSWORD_KEY = 'hrms:passwordSignInJustNow';
-const SNOOZE_KEY = 'hrms:telegramPromptSnoozedUntil';
 
 /** Set by a password sign-in; the prompt shows once after it. */
 export function markPasswordSignIn(): void {
@@ -332,10 +332,8 @@ export function takePasswordSignIn(): boolean {
     return v;
   } catch { return false; }
 }
-export function promptSnoozed(): boolean {
-  try { return Number(localStorage.getItem(SNOOZE_KEY) || 0) > Date.now(); } catch { return false; }
-}
-/** "Not now": quiet for 7 days. */
-export function snoozePrompt(): void {
-  try { localStorage.setItem(SNOOZE_KEY, String(Date.now() + 7 * 24 * 60 * 60 * 1000)); } catch { /* ignore */ }
-}
+/** v-ask-once — asked once per account; it used to come back 7 days
+ *  after "Not now". Profile → Account → Telegram is the way in after
+ *  that. The old snooze key still counts as "asked" (utils/askOnce). */
+export const telegramPromptAsked = (userId: string) => wasAsked(`telegram:${userId}`);
+export const markTelegramPromptAsked = (userId: string) => markAsked(`telegram:${userId}`);

@@ -35,6 +35,7 @@ import { EXT_CHIP_CLASS, chipLabelOf, extOf, familyOf } from '../views/documentE
 import { useConfirm } from '../../context/ConfirmContext';
 import { MyClubsPanel } from './ClubPrograms';
 import { TelegramConnectionCard } from '../auth/TelegramConnectionCard';
+import { BrowserPermissions } from './BrowserPermissions';
 import { DropdownSelect } from './DropdownSelect';
 
 interface Props {
@@ -669,6 +670,10 @@ export function UserProfileDialog({ open, onOpenChange }: Props) {
             {/* v-telegram-one-connection (spec v1.3 §12.7) — ONE Telegram
                 row: HR notifications and sign-in together (BR-13). */}
             <TelegramConnectionCard />
+
+            {/* v-ask-once — the app asks for these once; this is where
+                they are turned on after that. */}
+            <BrowserPermissions />
 
             <DialogFooter className="pt-2">
               <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

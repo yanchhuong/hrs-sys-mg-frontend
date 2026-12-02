@@ -23,6 +23,7 @@ import { registerFcmToken } from '../api/fcm';
 // raise a real Action-Center toast; WebView2's Web-Push path may
 // silently drop the notification.
 import { isTauriHost, showTauriNotification } from '../utils/tauriNotifier';
+import { markAsked, wasAsked } from '../utils/askOnce';
 
 const OPT_OUT_KEY = 'hrms:fcmOptOut';
 const LAST_TOKEN_KEY = 'hrms:fcmLastRegisteredToken';
@@ -40,15 +41,29 @@ function isCapacitorAndroid(): boolean {
     && (window as any).Capacitor.getPlatform() === 'android';
 }
 
-/** Ask the browser for Notification permission ONCE — after a user
- *  gesture (mount is fine on a page you got to by clicking Sign In).
+/** Ask the browser for Notification permission — after a user gesture
+ *  (mount is fine on a page you got to by clicking Sign In).
+ *
+ *  v-ask-once — `ask` is false on the automatic path once this browser
+ *  has been asked: a prompt closed without an answer stays 'default',
+ *  so the Layout mount used to raise it again on every load. After the
+ *  first time, Profile → Account → This browser asks (ask = true).
  *  Returns 'granted' | 'denied' | 'default'. */
-async function ensureNotificationPermission(): Promise<NotificationPermission> {
+async function ensureNotificationPermission(ask: boolean): Promise<NotificationPermission> {
   if (typeof Notification === 'undefined') return 'denied';
   if (Notification.permission === 'granted' || Notification.permission === 'denied') {
     return Notification.permission;
   }
+  if (!ask) return 'default';
+  markAsked('push');
   return await Notification.requestPermission();
+}
+
+/** Push can work in this browser at all: a VAPID key in the build, the
+ *  Notification API, and not the Capacitor shell. Profile hides its
+ *  Notifications row when this is false. */
+export function webPushSupported(): boolean {
+  return !!FCM_VAPID_PUBLIC_KEY && typeof Notification !== 'undefined' && !isCapacitorAndroid();
 }
 
 /**
@@ -56,7 +71,7 @@ async function ensureNotificationPermission(): Promise<NotificationPermission> {
  * from the "Enable push notifications" toggle without waiting for the
  * next user-id change to re-trigger the effect.
  */
-async function registerCurrentDevice(): Promise<void> {
+async function registerCurrentDevice(ask: boolean): Promise<void> {
   if (isFcmOptedOut()) return;
   if (isCapacitorAndroid()) return;
   if (!FCM_VAPID_PUBLIC_KEY) {
@@ -64,7 +79,7 @@ async function registerCurrentDevice(): Promise<void> {
     return;
   }
 
-  const permission = await ensureNotificationPermission();
+  const permission = await ensureNotificationPermission(ask);
   if (permission !== 'granted') return;
 
   const messaging = await getFcmMessaging();
@@ -150,9 +165,10 @@ function buildDeviceLabel(): string {
 
 /** Manually re-trigger registration — used by the Settings toggle
  *  when the user flips push notifications back on within the same
- *  session. Returns a promise so the caller can spin a Save button. */
+ *  session, and by Profile's Allow. A person's own action, so it may
+ *  ask. Returns a promise so the caller can spin a Save button. */
 export async function refreshFcmToken(): Promise<void> {
-  await registerCurrentDevice();
+  await registerCurrentDevice(true);
 }
 
 /**
@@ -175,7 +191,8 @@ export function useFcmToken(userId: string | undefined | null,
     if (notificationsEnabled === false) return;
     let cancelled = false;
     (async () => {
-      try { if (!cancelled) await registerCurrentDevice(); }
+      // v-ask-once — the automatic path asks the first time only.
+      try { if (!cancelled) await registerCurrentDevice(!wasAsked('push')); }
       catch (err) { console.warn('V-fcm-2b: useFcmToken failed', err); }
     })();
     return () => { cancelled = true; };

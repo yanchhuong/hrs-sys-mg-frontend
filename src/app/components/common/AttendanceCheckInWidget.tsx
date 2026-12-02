@@ -5,18 +5,21 @@ import { LogIn, LogOut, MapPin, Loader2, Ban, CalendarOff } from 'lucide-react';
 import { toast } from 'sonner';
 import * as meApi from '../../api/attendanceMe';
 import { useAuth } from '../../context/AuthContext';
+import { markAsked, wasAsked } from '../../utils/askOnce';
+import { LOCATION_GRANTED_EVENT, locationPermission, noteLocationRead } from '../../utils/browserPermissions';
 
 type Coords = { lat: number; lng: number; acc?: number };
 type LocState =
   | { tag: 'idle' }            // not yet asked
   | { tag: 'asking' }          // permission prompt up
+  | { tag: 'off' }             // not allowed yet, and not asked again (v-ask-once)
   | { tag: 'denied'; msg: string }
   | { tag: 'unavailable'; msg: string }
   | { tag: 'ok'; coords: Coords };
 
 /**
  * Top-bar self check-in / check-out pill. Wakes up after login,
- * asks for location once, then talks to /api/v1/attendance/me/* to
+ * reads the location, then talks to /api/v1/attendance/me/* to
  * figure out which button to show (Check-In or Check-Out) based
  * on (a) whether the employee's coords are inside any office
  * geofence and (b) whether they've already punched today.
@@ -24,19 +27,25 @@ type LocState =
  * <p>State machine:</p>
  * <pre>
  *   geolocation:  idle → asking → ok / denied / unavailable
+ *                 idle → off   (asked before, still not allowed)
  *   server:       loading → pending / checked_in / checked_out /
  *                           out_of_range / no_offices
  * </pre>
  *
- * <p>Renders nothing when location is denied or unavailable — no
- * point shouting "Allow location" forever in the top bar; the
- * employee can refresh the page to re-prompt.</p>
+ * <p>v-ask-once — the browser's location question comes up on the
+ * first visit only. It used to be raised on every page load while it
+ * stayed undecided. After that the pill reads the position only when
+ * location is allowed, and says "Location off" otherwise; Profile →
+ * Account → This browser turns it on, and the pill reads straight
+ * away (LOCATION_GRANTED_EVENT).</p>
  */
 export function AttendanceCheckInWidget() {
   const { currentUser, isModuleAvailable } = useAuth();
   const [loc, setLoc]       = useState<LocState>({ tag: 'idle' });
   const [status, setStatus] = useState<meApi.CheckStatus | null>(null);
   const [busy, setBusy]     = useState(false);
+  /** Bumped when location is turned on elsewhere → read again. */
+  const [readKey, setReadKey] = useState(0);
 
   // Skip the whole widget — including the geolocation prompt — when
   // any of the following holds:
@@ -52,43 +61,79 @@ export function AttendanceCheckInWidget() {
   const attendanceOn = isModuleAvailable('attendance');
   const enabled = hasEmployee && attendanceOn;
 
-  // ── 1. Ask for location once on mount ─────────────────────────
+  // ── 1. Read the location — asking only the first time ─────────
   useEffect(() => {
     if (!enabled) return;
     if (!navigator.geolocation) {
       setLoc({ tag: 'unavailable', msg: 'Geolocation unavailable.' });
       return;
     }
-    setLoc({ tag: 'asking' });
-    const submitOK = (pos: GeolocationPosition) => setLoc({
-      tag: 'ok',
-      coords: {
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-        acc: pos.coords.accuracy,
-      },
-    });
+    let live = true;
+    const submitOK = (pos: GeolocationPosition) => {
+      noteLocationRead();
+      if (live) setLoc({
+        tag: 'ok',
+        coords: {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          acc: pos.coords.accuracy,
+        },
+      });
+    };
     const onError = (err: GeolocationPositionError) => {
+      if (!live) return;
       if (err.code === err.PERMISSION_DENIED) {
         setLoc({ tag: 'denied', msg: 'Location permission denied.' });
       } else {
         setLoc({ tag: 'unavailable', msg: err.message });
       }
     };
-    // Same two-phase retry as the QR scan page — try GPS first, then
-    // fall back to WiFi/IP positioning. Indoor desktops can't see
-    // satellites and would otherwise timeout silently.
-    navigator.geolocation.getCurrentPosition(
-      submitOK,
-      hiAccErr => {
-        if (hiAccErr.code === hiAccErr.PERMISSION_DENIED) return onError(hiAccErr);
-        navigator.geolocation.getCurrentPosition(
-          submitOK, onError,
-          { enableHighAccuracy: false, timeout: 15_000, maximumAge: 60_000 },
-        );
-      },
-      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 60_000 },
-    );
+    void (async () => {
+      const perm = await locationPermission();
+      if (!live) return;
+      if (perm === 'denied') {
+        setLoc({ tag: 'denied', msg: 'Location is blocked in this browser.' });
+        return;
+      }
+      if (perm !== 'granted') {
+        // v-ask-once — undecided: the browser's question comes up on
+        // the first visit only.
+        if (wasAsked('location')) { setLoc({ tag: 'off' }); return; }
+        markAsked('location');
+      }
+      setLoc({ tag: 'asking' });
+      // Same two-phase retry as the QR scan page — try GPS first, then
+      // fall back to WiFi/IP positioning. Indoor desktops can't see
+      // satellites and would otherwise timeout silently.
+      navigator.geolocation.getCurrentPosition(
+        submitOK,
+        hiAccErr => {
+          if (hiAccErr.code === hiAccErr.PERMISSION_DENIED) return onError(hiAccErr);
+          navigator.geolocation.getCurrentPosition(
+            submitOK, onError,
+            { enableHighAccuracy: false, timeout: 15_000, maximumAge: 60_000 },
+          );
+        },
+        { enableHighAccuracy: true, timeout: 20_000, maximumAge: 60_000 },
+      );
+    })();
+    return () => { live = false; };
+  }, [enabled, readKey]);
+
+  // Turned on from Profile, or from the address bar's lock icon → read
+  // again without a reload.
+  useEffect(() => {
+    if (!enabled) return;
+    const again = () => setReadKey(k => k + 1);
+    window.addEventListener(LOCATION_GRANTED_EVENT, again);
+    let watched: PermissionStatus | null = null;
+    navigator.permissions?.query({ name: 'geolocation' as PermissionName })
+      .then(s => { watched = s; s.onchange = () => { if (s.state === 'granted') again(); }; })
+      .catch(() => { /* not queryable in this browser */ });
+    return () => {
+      window.removeEventListener(LOCATION_GRANTED_EVENT, again);
+      if (watched) watched.onchange = null;
+    };
   }, [enabled]);
 
   // ── 2. Probe server for status whenever we have fresh coords ──
@@ -165,7 +210,7 @@ export function AttendanceCheckInWidget() {
       </div>
     );
   }
-  if (loc.tag === 'denied' || loc.tag === 'unavailable') {
+  if (loc.tag === 'off' || loc.tag === 'denied' || loc.tag === 'unavailable') {
     // Quiet failure mode — show a small disabled hint instead of
     // nothing, so the user knows the widget exists and that GPS is
     // the blocker. Hovering shows the reason.
@@ -179,7 +224,9 @@ export function AttendanceCheckInWidget() {
             </div>
           </TooltipTrigger>
           <TooltipContent side="bottom" className="max-w-xs text-xs">
-            {loc.msg} Tap the lock icon in your browser's address bar to allow location, then refresh.
+            {loc.tag === 'off'
+              ? 'Location is not allowed yet. Turn it on in your Profile → Account → This browser.'
+              : `${loc.msg} Tap the lock icon in your browser's address bar to allow location, then refresh.`}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
