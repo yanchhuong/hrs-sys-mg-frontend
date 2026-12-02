@@ -168,7 +168,7 @@ export function TenantModules() {
     (async () => {
       setLoadingTenants(true);
       try {
-        const list = await platformApi.tenants.list();
+        const list = await platformApi.tenants.list({ lite: true });
         // Hide the synthetic 'platform' tenant — it's the super-admin
         // workspace, not a customer site, and has no menus to gate.
         const customer = list.filter(t => t.slug !== 'platform');

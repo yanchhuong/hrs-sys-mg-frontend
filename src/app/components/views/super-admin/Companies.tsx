@@ -265,6 +265,15 @@ export function Companies() {
     [companies],
   );
 
+  // The server search waits for a pause in typing: one request per search,
+  // not one per keystroke. The list below narrows instantly meanwhile (the
+  // `filtered` memo matches on `search` itself).
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  useEffect(() => {
+    const h = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(h);
+  }, [search]);
+
   // Loader — backend filters server-side; mock mode reuses the seed array and
   // applies the same filters client-side via the existing `filtered` memo.
   const loadCompanies = async () => {
@@ -279,7 +288,7 @@ export function Companies() {
       // client-side (see `filtered`) so every tab's count stays correct
       // instead of dropping to 0 for the tabs that aren't selected.
       const list = await platformApi.tenants.list({
-        q: search.trim() || undefined,
+        q: debouncedSearch.trim() || undefined,
         planTier: planFilter !== 'all' ? planFilter : undefined,
       });
       setCompanies(list);
@@ -302,7 +311,7 @@ export function Companies() {
   useEffect(() => {
     loadCompanies();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, planFilter]);
+  }, [debouncedSearch, planFilter]);
 
   const counts = useMemo(() => ({
     all:       companiesView.length,

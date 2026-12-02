@@ -77,7 +77,7 @@ export function MobileAppKeys() {
       const [k, d, t] = await Promise.all([
         appKeysApi.listAppKeys(),
         appKeysApi.listDomains(),
-        platformApi.tenants.list(),
+        platformApi.tenants.list({ lite: true }),
       ]);
       setKeys(k);
       setDomains(d);

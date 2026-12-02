@@ -141,7 +141,7 @@ export function SyncMonitor() {
     try {
       const [i, t] = await Promise.all([
         platformApi.installs.list(),
-        platformApi.tenants.list(),
+        platformApi.tenants.list({ lite: true }),
       ]);
       setInstalls(i);
       setTenants(t);

@@ -252,7 +252,7 @@ export function CrossTenantUsers() {
     let cancelled = false;
     (async () => {
       try {
-        const list = await platformApi.tenants.list();
+        const list = await platformApi.tenants.list({ lite: true });
         if (cancelled) return;
         setTenantOptions(list.map(t => ({
           id: t.id,

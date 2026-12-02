@@ -164,7 +164,7 @@ export function Backups() {
     let cancelled = false;
     (async () => {
       try {
-        const ts = await platformApi.tenants.list();
+        const ts = await platformApi.tenants.list({ lite: true });
         if (cancelled) return;
         // Cast through unknown — page JSX only reads fields that exist on
         // PlatformTenant (id, name, slug, planTier, status). Storage/cost

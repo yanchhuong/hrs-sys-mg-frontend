@@ -50,7 +50,7 @@ export function PlatformPayrollCategories() {
     (async () => {
       setLoadingTenants(true);
       try {
-        const ts = await platformApi.tenants.list();
+        const ts = await platformApi.tenants.list({ lite: true });
         setTenants(ts);
         if (ts.length > 0 && !tenantId) setTenantId(ts[0].id);
       } catch (err) {

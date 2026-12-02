@@ -624,7 +624,7 @@ function AssignmentsPanel({ agencyId }: { agencyId: string }) {
     try {
       const [list, t] = await Promise.all([
         api.assignments.list(agencyId),
-        platformApi.tenants.list(),
+        platformApi.tenants.list({ lite: true }),
       ]);
       setRows(list);
       setTenants(t.filter(x => x.slug !== 'platform'));

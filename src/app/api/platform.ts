@@ -4,7 +4,7 @@ import { apiJson, apiVoid } from './client';
 //   { data: T[], page, size, totalPages, totalElements }
 // The frontend wants the flat array, so unwrap once here. Defensive against
 // endpoints that return raw arrays — those just pass through.
-type Paged<T> = { data: T[] } | T[];
+type Paged<T> = { data: T[]; totalPages?: number } | T[];
 const unwrap = <T>(r: Paged<T>): T[] =>
   Array.isArray(r) ? r : (r?.data ?? []);
 
@@ -121,11 +121,34 @@ export interface ListTenantsParams {
   q?: string;
   status?: string;
   planTier?: string;
+  /** v-companies-batched-usage — names, plans and statuses only, no usage
+   *  numbers (employees, storage, …): what a company picker needs, at a
+   *  fraction of the cost. */
+  lite?: boolean;
 }
 
+/** The most the server hands out per page. */
+const TENANT_PAGE_SIZE = 200;
+
 export const tenants = {
-  list: (params: ListTenantsParams = {}): Promise<PlatformTenant[]> =>
-    apiJson<Paged<PlatformTenant>>('/api/v1/platform/tenants', { query: { ...params } }).then(unwrap),
+  /**
+   * EVERY company, page by page. It used to send no page size, so the
+   * server's default of 25 applied: the Companies page and every company
+   * picker silently stopped at the 25 newest companies.
+   */
+  list: async (params: ListTenantsParams = {}): Promise<PlatformTenant[]> => {
+    const out: PlatformTenant[] = [];
+    for (let page = 0; page < 100; page++) {   // 20,000 companies: a runaway guard
+      const r = await apiJson<Paged<PlatformTenant>>('/api/v1/platform/tenants', {
+        query: { ...params, page, size: TENANT_PAGE_SIZE },
+      });
+      if (Array.isArray(r)) return r;          // an unpaged reply is already everything
+      const rows = r?.data ?? [];
+      out.push(...rows);
+      if (rows.length < TENANT_PAGE_SIZE || page + 1 >= (r?.totalPages ?? 1)) break;
+    }
+    return out;
+  },
   get: (id: string): Promise<PlatformTenant> =>
     apiJson(`/api/v1/platform/tenants/${id}`),
   create: (req: CreateTenantRequest): Promise<PlatformTenant> =>

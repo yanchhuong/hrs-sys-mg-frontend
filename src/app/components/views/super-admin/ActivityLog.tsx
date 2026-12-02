@@ -154,7 +154,7 @@ export function ActivityLog() {
     let cancelled = false;
     (async () => {
       try {
-        const ts = await platformApi.tenants.list();
+        const ts = await platformApi.tenants.list({ lite: true });
         if (cancelled) return;
         setTenantOptions(ts.map(t => ({ id: t.id, name: t.name })));
       } catch { /* fall back to whatever is already in state */ }

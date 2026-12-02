@@ -54,7 +54,7 @@ function usePlatformStaff() {
     let cancelled = false;
     (async () => {
       try {
-        const tenants = await platformApi.tenants.list();
+        const tenants = await platformApi.tenants.list({ lite: true });
         const platform = tenants.find(t => t.slug === 'platform');
         const list = platform
           ? await platformApi.users.list({ tenantId: platform.id })
