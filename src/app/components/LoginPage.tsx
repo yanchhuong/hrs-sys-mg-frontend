@@ -337,7 +337,6 @@ export function LoginPage({ onBack, prefill }: LoginPageProps = {}) {
                 autoCapitalize="none"
                 autoCorrect="off"
                 autoComplete="username"
-                placeholder="admin@company.com  or  username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
