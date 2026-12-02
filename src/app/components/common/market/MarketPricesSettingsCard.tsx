@@ -193,9 +193,9 @@ export function MarketPricesSettingsCard() {
           Market Prices — Gold &amp; Currency
         </CardTitle>
         <CardDescription className="mt-1">
-          Buy In and Sell Out prices shown on the Dashboard, compared with the day before.
-          Copy a title to price it again: same title, new date and price. Every save is
-          its own entry — a day can hold several, and each is stamped with its time.
+          Today&apos;s gold and currency prices. Market Based items (gold, jewelry) are priced
+          from them by weight — Sell Out to sell, Buy In to buy. Add a new price whenever
+          the market moves.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
