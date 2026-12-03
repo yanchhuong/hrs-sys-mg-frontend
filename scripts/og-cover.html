@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  v-og-cover — source of public/og-cover.png, the 1200x630 picture shown
+  with links to www.hr-share.com (og:image in index.html). Fictional demo
+  data only. To change it, edit this file and render it:
+
+    chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 \
+      --window-size=1200,630 --virtual-time-budget=8000 \
+      --screenshot=public/og-cover.png scripts/og-cover.html
+
+  Telegram and Facebook keep the old picture for a while; Facebook's
+  Sharing Debugger ("Scrape Again") refreshes it there.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Hanken+Grotesk:wght@600;700;800&family=Inter:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    font-family: Inter, system-ui, sans-serif; color: #0f172a;
+    background:
+      radial-gradient(900px 520px at 1080px 120px, #dbeafe 0%, rgba(219,234,254,0) 70%),
+      linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+    position: relative;
+  }
+  .wrap { position: absolute; inset: 0; padding: 56px 64px; display: flex; gap: 40px; }
+  .left { width: 610px; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .mark { width: 56px; height: 56px; }
+  .brand .name { font-family: 'Hanken Grotesk', Inter, sans-serif; font-weight: 800; font-size: 30px; letter-spacing: -0.01em; }
+  .brand .by { font-size: 16px; color: #475569; margin-top: 2px; }
+  h1 { font-family: 'Hanken Grotesk', Inter, sans-serif; font-weight: 800; font-size: 58px; line-height: 1.04; letter-spacing: -0.02em; margin-top: 40px; }
+  h1 .accent { color: #2563eb; }
+  .km { font-family: Battambang, sans-serif; font-weight: 700; font-size: 23px; color: #334155; margin-top: 18px; line-height: 1.5; }
+  .chips { display: grid; grid-template-columns: max-content max-content; gap: 10px; margin-top: 26px; }
+  .chip { text-align: center; }
+  .chip { font-size: 17px; font-weight: 600; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 7px 14px; }
+  .foot { margin-top: auto; font-size: 20px; font-weight: 600; color: #2563eb; letter-spacing: 0.01em; }
+
+  .right { flex: 1; position: relative; }
+  .card {
+    position: absolute; top: 34px; right: 0; width: 446px;
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 22px;
+    box-shadow: 0 30px 60px -20px rgba(30,58,138,.28), 0 8px 20px -8px rgba(15,23,42,.12);
+    padding: 22px 22px 20px;
+  }
+  .card-h { display: flex; align-items: center; justify-content: space-between; }
+  .card-h .t { font-weight: 700; font-size: 17px; }
+  .card-h .s { font-size: 13px; color: #64748b; margin-top: 2px; }
+  .pill { font-size: 13px; font-weight: 600; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 999px; padding: 4px 10px; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+  .tile { border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px 14px; }
+  .tile .k { font-size: 12.5px; color: #64748b; font-weight: 500; }
+  .tile .v { font-family: 'Hanken Grotesk', Inter, sans-serif; font-size: 27px; font-weight: 800; margin-top: 4px; letter-spacing: -0.01em; }
+  .tile .v small { font-size: 15px; color: #94a3b8; font-weight: 700; }
+  .bars { display: flex; align-items: flex-end; gap: 9px; height: 92px; margin-top: 16px; padding: 0 4px; border-bottom: 1px solid #e2e8f0; }
+  .bar { flex: 1; border-radius: 6px 6px 0 0; background: linear-gradient(180deg, #60a5fa, #2563eb); }
+  .bar.dim { background: #dbeafe; }
+  .days { display: flex; gap: 9px; padding: 6px 4px 0; font-size: 11.5px; color: #94a3b8; }
+  .days span { flex: 1; text-align: center; }
+  .toast {
+    position: absolute; left: -26px; bottom: 34px; width: 280px;
+    background: #0f172a; color: #fff; border-radius: 16px; padding: 14px 16px;
+    display: flex; align-items: center; gap: 12px;
+    box-shadow: 0 20px 40px -14px rgba(15,23,42,.45);
+  }
+  .toast .ok { width: 34px; height: 34px; border-radius: 10px; background: #10b981; display: grid; place-items: center; flex: none; }
+  .toast .a { font-size: 14px; font-weight: 600; }
+  .toast .b { font-size: 12.5px; color: #cbd5e1; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="left">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#2563eb"/><path d="M18 16h6v14h16V16h6v32h-6V36H24v12h-6z" fill="#fff"/></svg>
+      <div>
+        <div class="name">Smart HRMS</div>
+        <div class="by">by HR-Share 360°</div>
+      </div>
+    </div>
+    <h1>HR, Payroll, POS &amp; Accounting <span class="accent">for Cambodia</span></h1>
+    <div class="km">ធនធានមនុស្ស ប្រាក់ខែ POS និងគណនេយ្យ សម្រាប់កម្ពុជា</div>
+    <div class="chips">
+      <span class="chip">Tax on Salary + NSSF</span>
+      <span class="chip">Fingerprint attendance</span>
+      <span class="chip">KHQR · PayWay</span>
+      <span class="chip">ខ្មែរ / English</span>
+    </div>
+    <div class="foot">www.hr-share.com</div>
+  </div>
+
+  <div class="right">
+    <div class="card">
+      <div class="card-h">
+        <div><div class="t">Today</div><div class="s">Demo company · Phnom Penh</div></div>
+        <span class="pill">Payroll ready</span>
+      </div>
+      <div class="tiles">
+        <div class="tile"><div class="k">Present</div><div class="v">45<small> / 48</small></div></div>
+        <div class="tile"><div class="k">Overtime</div><div class="v">36.5<small> h</small></div></div>
+        <div class="tile"><div class="k">Sales today</div><div class="v">$1,284</div></div>
+        <div class="tile"><div class="k">Invoices due</div><div class="v">3</div></div>
+      </div>
+      <div class="bars">
+        <div class="bar" style="height:55%"></div>
+        <div class="bar" style="height:72%"></div>
+        <div class="bar" style="height:48%"></div>
+        <div class="bar" style="height:86%"></div>
+        <div class="bar" style="height:64%"></div>
+        <div class="bar" style="height:94%"></div>
+        <div class="bar dim" style="height:30%"></div>
+      </div>
+      <div class="days"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+    </div>
+    <div class="toast">
+      <div class="ok"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+      <div><div class="a">KHQR payment received</div><div class="b">$12.50 · POS counter 1</div></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

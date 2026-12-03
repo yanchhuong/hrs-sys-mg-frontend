@@ -124,14 +124,18 @@
       <meta property="og:url" content="https://www.hr-share.com/" />
       <meta property="og:locale" content="en_US" />
       <meta property="og:locale:alternate" content="km_KH" />
-      <!-- No og:image / twitter:image yet: og-cover.png never existed on
-           this site. Add a 1200x630 cover (fictional demo data only) at
-           /og-cover.png, then point both tags at
-           https://www.hr-share.com/og-cover.png and set the card back to
-           summary_large_image. -->
+      <!-- v-og-cover (2026-12-03) — the picture Telegram, Facebook and X
+           show with a link: public/og-cover.png, 1200x630, fictional demo
+           data only. Every HR-Share page shares it; scripts/prerender.mjs
+           swaps in a shop's own picture on shop pages (or drops it). -->
+      <meta property="og:image" content="https://www.hr-share.com/og-cover.png" />
+      <meta property="og:image:width" content="1200" />
+      <meta property="og:image:height" content="630" />
+      <meta property="og:image:alt" content="Smart HRMS — HR, payroll, POS and accounting for Cambodia, in Khmer and English" />
 
       <!-- Twitter Card — same message, Twitter/X-shape preview. -->
-      <meta name="twitter:card" content="summary" />
+      <meta name="twitter:card" content="summary_large_image" />
+      <meta name="twitter:image" content="https://www.hr-share.com/og-cover.png" />
       <meta name="twitter:title" content="Smart HRMS — HR, Payroll, POS &amp; Accounting for Cambodia" />
       <meta name="twitter:description" content="Khmer &amp; English HR and payroll platform for Cambodian businesses. POS, accounting, attendance and OT management in one system." />
 
@@ -325,7 +329,7 @@
         <ul>
           <li><a href="/gold-shop-software-cambodia">Gold shop software</a> · <a href="/km/gold-shop-software-cambodia" hreflang="km">ខ្មែរ</a></li>
           <li><a href="/fuel-gas-sales-cambodia">Fuel &amp; gas sales software</a> · <a href="/km/fuel-gas-sales-cambodia" hreflang="km">ខ្មែរ</a></li>
-          <li><a href="/cambodia">Cambodia labour law guide: NSSF, Tax on Salary, seniority indemnity, annual leave</a></li>
+          <li><a href="/cambodia">Cambodia labour law guide: NSSF, Tax on Salary, seniority indemnity, annual leave</a> · <a href="/km/cambodia" hreflang="km">ខ្មែរ</a></li>
         </ul>
         <h2>Shops using Smart HRMS</h2>
         <ul>

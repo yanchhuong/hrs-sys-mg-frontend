@@ -9,7 +9,8 @@
 // Vercel serves a real file before the SPA fallback (and before the
 // social-preview rewrite), so no vercel.json change is needed.
 //
-// Pages: the industry pages (static data), and the public shops listed in
+// Pages: the industry pages and the Cambodia guide (static data), and the
+// public shops — the ones in the API's shop sitemap plus those listed in
 // src/app/marketing/searchShops.ts (fetched from the public API now, so as
 // fresh as the last deploy). If a page can't be written — a tag missing, the
 // API down — the build carries on and that path keeps the plain SPA shell,
@@ -66,14 +67,26 @@ async function writePage(h, html) {
   out = swap(out, /<meta property="og:locale" content="[^"]*"\s*\/?>/, `<meta property="og:locale" content="${h.ogLocale}" />`, 'og:locale', missing);
   out = swap(out, /<meta name="twitter:title" content="[^"]*"\s*\/?>/, `<meta name="twitter:title" content="${esc(h.title)}" />`, 'twitter:title', missing);
   out = swap(out, /<meta name="twitter:description" content="[^"]*"\s*\/?>/, `<meta name="twitter:description" content="${esc(h.description)}" />`, 'twitter:description', missing);
-  // A page with a picture (a shop) keeps the large link preview it had.
-  const image = h.image
-    ? `  <meta property="og:image" content="${esc(h.image)}" />\n  <meta name="twitter:image" content="${esc(h.image)}" />\n`
-    : '';
-  if (h.image) out = swap(out, /<meta name="twitter:card" content="[^"]*"\s*\/?>/, '<meta name="twitter:card" content="summary_large_image" />', 'twitter:card', missing);
+  // v-og-cover — index.html carries HR-Share's share picture (og-cover.png),
+  // which HR-Share's own pages keep. A shop is not HR-Share: it shows its
+  // own picture, or none — never HR-Share's advert on a shop's link. The
+  // cover's size and alt text go with it.
+  if (h.siteJsonLd === false) {
+    for (const k of ['width', 'height', 'alt']) {
+      out = swap(out, new RegExp(`[ \\t]*<meta property="og:image:${k}" content="[^"]*"\\s*\\/?>\\n?`), '', `og:image:${k}`, missing);
+    }
+    if (h.image) {
+      out = swap(out, /<meta property="og:image" content="[^"]*"\s*\/?>/, `<meta property="og:image" content="${esc(h.image)}" />`, 'og:image', missing);
+      out = swap(out, /<meta name="twitter:image" content="[^"]*"\s*\/?>/, `<meta name="twitter:image" content="${esc(h.image)}" />`, 'twitter:image', missing);
+    } else {
+      out = swap(out, /[ \t]*<meta property="og:image" content="[^"]*"\s*\/?>\n?/, '', 'og:image', missing);
+      out = swap(out, /[ \t]*<meta name="twitter:image" content="[^"]*"\s*\/?>\n?/, '', 'twitter:image', missing);
+      out = swap(out, /<meta name="twitter:card" content="[^"]*"\s*\/?>/, '<meta name="twitter:card" content="summary" />', 'twitter:card', missing);
+    }
+  }
   // JSON-LD is safe inside <script> only with "<" escaped.
   const ld = JSON.stringify(h.jsonLd).replace(/</g, '\\u003c');
-  out = swap(out, /<\/head>/, `${image}  <script type="application/ld+json" data-page>${ld}</script>\n  </head>`, '</head>', missing);
+  out = swap(out, /<\/head>/, `  <script type="application/ld+json" data-page>${ld}</script>\n  </head>`, '</head>', missing);
   out = swap(out, /<div id="root"><\/div>/, `<div id="root">${html}</div>`, 'root div', missing);
 
   if (missing.length) {
@@ -88,10 +101,26 @@ async function writePage(h, html) {
 
 for (const { head, html } of renderRoutes()) await writePage(head, html);
 
+// v-shop-prerender-all — every shop the API's shop sitemap lists, not only
+// SEARCH_SHOPS. A listed shop without its own file got the homepage's HTML,
+// canonical "/", so search engines took it for a copy of the homepage. The
+// codes become folder names, so only plain codes are used. If the sitemap
+// can't be read, SEARCH_SHOPS still get their pages.
+let listed = [];
+try {
+  const res = await fetch(`${PUBLIC_API}/api/v1/public/shop/sitemap.xml`, { signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const xml = await res.text();
+  listed = [...xml.matchAll(/<loc>https:\/\/www\.hr-share\.com\/shop\/([^<\/]+)\/?<\/loc>/g)].map(m => m[1]);
+} catch (e) {
+  console.warn(`[prerender] shop sitemap not read (${e.message}); only the listed search shops get pages`);
+}
+const shopCodes = [...new Set([...SEARCH_SHOPS, ...listed])].filter(c => /^[A-Za-z0-9]{1,32}$/.test(c));
+
 // Shops: the public shop data, plus the image and description the shop's own
 // link preview uses — Telegram/Facebook now get this file instead of that
 // preview, so it must say the same.
-for (const code of SEARCH_SHOPS) {
+for (const code of shopCodes) {
   try {
     const res = await fetch(`${PUBLIC_API}/api/v1/public/shop/${code}`, { signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

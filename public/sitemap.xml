@@ -11,9 +11,21 @@
   </url>
   <url>
     <loc>https://www.hr-share.com/cambodia</loc>
-    <lastmod>2026-11-28</lastmod>
+    <lastmod>2026-12-03</lastmod>
+    <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/cambodia"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/cambodia"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/cambodia"/>
     <changefreq>monthly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.hr-share.com/km/cambodia</loc>
+    <lastmod>2026-12-03</lastmod>
+    <xhtml:link rel="alternate" hreflang="km" href="https://www.hr-share.com/km/cambodia"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.hr-share.com/cambodia"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.hr-share.com/cambodia"/>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://www.hr-share.com/km/gold-shop-software-cambodia</loc>

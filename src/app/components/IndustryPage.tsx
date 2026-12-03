@@ -211,7 +211,8 @@ export function IndustryPage({ page, lang }: { page: IndustryPageData; lang: MLa
                 </li>
               ))}
               <li>
-                <a href="/cambodia" className="inline-flex items-center gap-1.5 text-slate-600 hover:text-blue-600">
+                <a href={lang === 'km' ? '/km/cambodia' : '/cambodia'} hrefLang={lang}
+                   className="inline-flex items-center gap-1.5 text-slate-600 hover:text-blue-600">
                   <ArrowRight className="h-3.5 w-3.5" /> {t(UI.labourGuide)}
                 </a>
               </li>

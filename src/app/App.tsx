@@ -31,6 +31,8 @@ import { POS_DISPLAY_PATH } from './utils/posCustomerDisplay';
 // the prerendered HTML, and a lazy chunk would blank it while loading.
 import { IndustryPage } from './components/IndustryPage';
 import { industryRoute } from './marketing/industryPages';
+// v-cambodia-prerender — eager for the same reason.
+import { CambodiaLearnPage, cambodiaRoute } from './components/CambodiaLearnPage';
 import { DesktopApiModeSwitch } from './components/DesktopApiModeSwitch';
 import { isTauri } from './utils/runtime';
 import { MOBILE_SITE, isPhoneOnProductionSite } from './utils/mobileSite';
@@ -49,7 +51,6 @@ const PosCustomerDisplay = lazyWithReload(() => import('./components/views/PosCu
 const PublicShopPage     = lazyWithReload(() => import('./components/views/PublicShopPage').then(m => ({ default: m.PublicShopPage })));
 const KitchenSharePage   = lazyWithReload(() => import('./components/views/KitchenSharePage').then(m => ({ default: m.KitchenSharePage })));
 const RequirementSurveyForm = lazyWithReload(() => import('./components/views/RequirementSurveyForm').then(m => ({ default: m.RequirementSurveyForm })));
-const CambodiaLearnPage  = lazyWithReload(() => import('./components/CambodiaLearnPage').then(m => ({ default: m.CambodiaLearnPage })));
 const ResetPasswordPage  = lazyWithReload(() => import('./components/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
 const PublicInvoiceView  = lazyWithReload(() => import('./components/views/PublicInvoiceView').then(m => ({ default: m.PublicInvoiceView })));
 const PublicRsvpPage     = lazyWithReload(() => import('./components/views/PublicRsvpPage').then(m => ({ default: m.PublicRsvpPage })));
@@ -112,13 +113,6 @@ const isPublicSurveyPath = (): boolean =>
   && (window.location.pathname === '/requirement-survey'
       || window.location.pathname.startsWith('/requirement-survey/'));
 
-/** /cambodia — standalone labour-law learning page (WorkingRule / NSSF /
- *  TOS / Seniority Indemnity / calculators). Moved off the marketing
- *  landing so the funnel stays tight; still reachable anonymously. */
-const isCambodiaLearnPath = (): boolean =>
-  typeof window !== 'undefined'
-  && (window.location.pathname === '/cambodia'
-      || window.location.pathname.startsWith('/cambodia/'));
 
 /** V271 — /reset-password?token=... — destination of the emailed reset
  *  link. Anonymous; runs outside the auth flow because the whole point
@@ -424,12 +418,15 @@ export default function App() {
   if (industry) {
     return <IndustryPage page={industry.page} lang={industry.lang} />;
   }
-  // /cambodia — standalone labour-law learning page. Same anonymous
-  // opt-out flavour; reuses I18nContext for the language toggle.
-  if (isCambodiaLearnPath()) {
+  // /cambodia — standalone labour-law learning page (WorkingRule / NSSF /
+  // TOS / Seniority Indemnity / calculators), and /km/cambodia, its Khmer
+  // URL (v-cambodia-prerender). Anonymous; reuses I18nContext for the
+  // language toggle.
+  const cambodia = typeof window !== 'undefined' ? cambodiaRoute(window.location.pathname) : null;
+  if (cambodia) {
     return (
       <I18nProvider>
-        <Suspense fallback={null}><CambodiaLearnPage /></Suspense>
+        <CambodiaLearnPage urlLang={cambodia.urlLang} />
         <Toaster />
       </I18nProvider>
     );

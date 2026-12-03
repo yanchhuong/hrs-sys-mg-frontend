@@ -499,8 +499,8 @@ function LandingNav({
           <a href="#how"         className="hover:text-slate-900">{t(T.nav.howItWorks, lang)}</a>
           {/* Labour-law deep-dive moved to /cambodia. Full-page link
               (not a #hash anchor) — the sections don't exist on this
-              page anymore. */}
-          <a href="/cambodia"    className="hover:text-slate-900">{t(T.nav.rules, lang)}</a>
+              page anymore. Khmer readers get its Khmer URL. */}
+          <a href={lang === 'km' ? '/km/cambodia' : '/cambodia'} className="hover:text-slate-900">{t(T.nav.rules, lang)}</a>
           <a href="#faq"         className="hover:text-slate-900">{t(T.nav.faq, lang)}</a>
         </nav>
 
@@ -559,7 +559,7 @@ function LandingNav({
         <div className="chip-row py-2 -mx-1 px-1 text-sm text-slate-600 border-t border-slate-100">
           <a href="#modules"                className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">{t(T.nav.modules, lang)}</a>
           <a href="#how"                    className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">{t(T.nav.howItWorks, lang)}</a>
-          <a href="/cambodia"               className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">{t(T.nav.rules, lang)}</a>
+          <a href={lang === 'km' ? '/km/cambodia' : '/cambodia'} className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">{t(T.nav.rules, lang)}</a>
           <a href="#faq"                    className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">{t(T.nav.faq, lang)}</a>
           <a href={REQUIREMENT_SURVEY_PATH} className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">{t(T.hero.contactUs, lang)}</a>
           <button type="button" onClick={onSignIn} className="px-3 py-1.5 rounded-full hover:bg-slate-100 whitespace-nowrap">
