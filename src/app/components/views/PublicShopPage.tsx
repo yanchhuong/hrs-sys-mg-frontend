@@ -21,6 +21,8 @@ import { deriveCategoryChips, normalCat, catLabel, KNOWN_LABELS } from '../../ut
 import { useI18n } from '../../i18n/I18nContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { DropdownSelect } from '../common/DropdownSelect';
+// v-shop-money-format — every price on this page reads "$1,234.50".
+import { formatUSD } from '../../utils/format';
 // v-perf-lazy-map — customer-facing storefront page; most customers
 // never open the delivery-location picker. Deferring leaflet keeps
 // the shop menu's cold-load fast on mobile.
@@ -191,9 +193,9 @@ function optionPrices(item: shopApi.PublicShopItem): number[] {
  *  (v-shop-unpriced). */
 function shopPriceLabel(item: shopApi.PublicShopItem, t: Translate): string {
   const base = Number(item.unitPrice) || 0;
-  if (base > 0) return `$${base.toFixed(2)}`;
+  if (base > 0) return formatUSD(base);
   const adds = optionPrices(item);
-  return adds.length ? fill(t('shop.from'), { price: `$${Math.min(...adds).toFixed(2)}` }) : '';
+  return adds.length ? fill(t('shop.from'), { price: formatUSD(Math.min(...adds)) }) : '';
 }
 
 /* v-shop-i18n — the shop speaks English / ខ្មែរ / 中文 (the globe in its
@@ -1364,7 +1366,7 @@ export function PublicShopPage() {
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium">
-                  {fill(t(cartCount === 1 ? 'shop.item_count' : 'shop.items_count'), { n: cartCount })} · ${cartTotal.toFixed(2)}
+                  {fill(t(cartCount === 1 ? 'shop.item_count' : 'shop.items_count'), { n: cartCount })} · {formatUSD(cartTotal)}
                 </p>
                 <p className="text-[11px] text-gray-500">{t('shop.review_submit')}</p>
               </div>
@@ -1426,7 +1428,7 @@ export function PublicShopPage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium truncate">{line.item.name}</p>
                         <p className="text-xs text-gray-500">
-                          ${unit.toFixed(2)} {line.item.weightChi
+                          {formatUSD(unit)} {line.item.weightChi
                             ? `· ${shopApi.unitText(line.item)}`
                             : line.item.unit && `/ ${line.item.unit}`}
                         </p>
@@ -1683,7 +1685,7 @@ export function PublicShopPage() {
                 {paymentMethod === 'khrqr' && !khqrEnabled && manualKhqr.length > 0 && (
                   <div className="rounded-md border bg-white p-3 space-y-3">
                     <div className="text-xs text-gray-500 text-center">
-                      {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">${cartTotal.toFixed(2)}</span>
+                      {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">{formatUSD(cartTotal)}</span>
                     </div>
                     <div className="flex gap-3 overflow-x-auto hover-scroll-x justify-center">
                       {manualKhqr.map((b, i) => (
@@ -1748,7 +1750,7 @@ export function PublicShopPage() {
                     {paywaySession?.qrDataUrl && (
                       <div className="flex flex-col items-center">
                         <div className="text-xs text-gray-500 mb-2">
-                          {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">${cartTotal.toFixed(2)}</span>
+                          {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">{formatUSD(cartTotal)}</span>
                         </div>
                         <div className="relative">
                           <img
@@ -1806,7 +1808,7 @@ export function PublicShopPage() {
           <DialogFooter className="px-5 py-3 border-t shrink-0 gap-2 sm:gap-2">
             <div className="flex-1 text-left">
               <p className="text-[11px] text-gray-500 uppercase tracking-wide">{t('shop.total')}</p>
-              <p className="text-lg font-bold text-emerald-700">${cartTotal.toFixed(2)}</p>
+              <p className="text-lg font-bold text-emerald-700">{formatUSD(cartTotal)}</p>
             </div>
             <Button
               variant="outline"
@@ -1957,7 +1959,7 @@ export function PublicShopPage() {
                     {!!l.detail && <p className="mt-0.5 text-xs text-slate-500">{l.detail}</p>}
                   </div>
                   <p className="shrink-0 text-right text-sm tabular-nums text-slate-900">
-                    {l.unit > 0 ? `$${(l.unit * l.qty).toFixed(2)}` : '—'}
+                    {l.unit > 0 ? formatUSD(l.unit * l.qty) : '—'}
                   </p>
                 </li>
               ))}
@@ -1966,7 +1968,7 @@ export function PublicShopPage() {
           <div className="flex items-baseline justify-between px-5 pt-3">
             <span className="text-sm font-semibold text-slate-900">{t('shop.total')}</span>
             <span className="text-xl font-bold tabular-nums text-emerald-700">
-              ${Number(confirmed?.total ?? 0).toFixed(2)}
+              {formatUSD(Number(confirmed?.total ?? 0))}
             </span>
           </div>
 
@@ -2398,7 +2400,7 @@ function ModifierPickerDialog({
                       <div className="font-medium">{o.label}</div>
                       {Number(o.priceAdj) !== 0 && (
                         <div className="text-[11px] text-gray-500 tabular-nums">
-                          {o.priceAdj > 0 ? '+' : '−'}${Math.abs(Number(o.priceAdj)).toFixed(2)}
+                          {o.priceAdj > 0 ? '+' : '−'}{formatUSD(Math.abs(Number(o.priceAdj)))}
                         </div>
                       )}
                     </button>
@@ -2412,7 +2414,7 @@ function ModifierPickerDialog({
         <DialogFooter className="border-t pt-3 gap-2">
           <div className="flex-1 text-left">
             <p className="text-[11px] text-gray-500 uppercase tracking-wide">{t('shop.line_total')}</p>
-            <p className="text-base font-bold text-emerald-700">${previewPrice.toFixed(2)}</p>
+            <p className="text-base font-bold text-emerald-700">{formatUSD(previewPrice)}</p>
           </div>
           <Button variant="outline" onClick={onCancel}>{t('shop.cancel')}</Button>
           <Button

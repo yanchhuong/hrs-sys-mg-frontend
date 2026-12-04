@@ -7,6 +7,7 @@ import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
 import * as api from '../../api/publicBooking';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { formatUSD } from '../../utils/format';
 
 /**
  * Anonymous /booking/{code} page (v-booking-public-link, V406).
@@ -108,9 +109,10 @@ function unitWord(u: api.RateUnit, n = 1): string {
   return n === 1 ? one : `${one}s`;
 }
 
+/** v-shop-money-format — "$1,234.50", same as the shop page. */
 function money(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
-  return `$${n.toFixed(2)}`;
+  return formatUSD(n);
 }
 
 /** The code sits in the path: /booking/{code}. */
