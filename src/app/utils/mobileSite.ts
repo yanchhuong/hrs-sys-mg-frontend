@@ -1,14 +1,11 @@
 /**
  * The mobile web app (hrs-pro-appl) and who gets sent to it.
  *
- * v-ai-visibility — anonymous phones stay on this site's landing page
- * (so Google's phone crawler, which indexes mobile-first, reads it), and
- * the landing page's Sign in sends them to the mobile app instead of
- * the desktop login. index.html's device script keeps redirecting
- * phones that are already signed in here, and (v-phone-app-mark) phones
- * carrying the hrs_app=1 cookie the mobile app sets on hr-share.com once
- * someone signs in there. Same rule for every visitor, crawler or
- * person — no bot exception.
+ * v-phone-all (2026-12-05) — index.html's device script sends every
+ * phone to the mobile app, signed in or not, except on the public pages
+ * it lists. The checks here catch what that script lets through (a page
+ * reached in-app, the landing page's Sign in). Same rule for every
+ * visitor, crawler or person — no bot exception.
  *
  * Keep MOBILE_SITE and the two patterns in step with the inline script
  * in index.html (it runs before this bundle loads, so it can't import).
