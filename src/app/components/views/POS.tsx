@@ -6,7 +6,7 @@ import {
   Package, Settings as SettingsIcon, StickyNote, Check, MonitorPlay, Share2,
   ClipboardList, Gift, Star, Stamp as StampIcon, Trash2, ChefHat,
   Maximize2, Minimize2, Warehouse as WarehouseIcon,
-  ChevronRight, ScanBarcode, Ticket, Paperclip,
+  ChevronRight, ScanBarcode, Ticket, Paperclip, UserPlus,
 } from 'lucide-react';
 import * as attachmentsApi from '../../api/attachments';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
@@ -949,6 +949,10 @@ export function POS() {
   // Save = POST /pos/orders (pos:create) or PUT (pos:update); Checkout
   // saves first, then POST …/checkout (pos:update); void = pos:delete.
   const canSaveOrder = currentOrder ? canUpdate('pos') : canCreate('pos');
+  // v-pos-add-customer — same rule as POST /customers (customer, encounter or
+  // enrollment create); without it neither the + button nor the picker's
+  // "Add …" row shows.
+  const canAddCustomer = canCreate('customer') || canCreate('encounter') || canCreate('enrollment');
   const canCheckout = canSaveOrder && canUpdate('pos');
 
   const saveDraft = async (): Promise<PosOrder | null> => {
@@ -1267,20 +1271,21 @@ export function POS() {
     <>
       <div className="p-3 border-b bg-white shrink-0">
         <Label className="text-xs text-gray-500">Customer</Label>
+        <div className="mt-1 flex items-center gap-1.5">
         {/* v-pos-customer-searchable — search-as-you-type customer
             picker with an inline "+ Create '<name>'" item that
             opens a Name + Phone dialog. Replaces the plain Select
             so a busy cashier can add a walk-in-turned-repeat in
             one flow without navigating away. */}
         <SearchablePicker
-          className="h-8 mt-1"
+          className="h-8 flex-1 min-w-0"
           placeholder="Walk-in"
           searchPlaceholder="Search name / phone…"
-          emptyResultsLabel="No customer matches — type a name to create."
+          emptyResultsLabel={canAddCustomer ? 'No customer matches — type a name to create.' : 'No customer matches.'}
           allowClear={false}
           value={customerId ?? '__walkin'}
           onChange={v => setCustomerId(v === '__walkin' ? null : v)}
-          onCreate={async (name) => {
+          onCreate={canAddCustomer ? async (name) => {
             // Open the Name+Phone dialog and wait for the operator
             // to fill in phone. Resolves with the picker option
             // when the create succeeds; rejects on Cancel so the
@@ -1291,7 +1296,7 @@ export function POS() {
               setNewCustomerPhone('');
               setNewCustomerOpen(true);
             });
-          }}
+          } : undefined}
           createLabel={q => `Add "${q}" as a new customer`}
           options={[
             { value: '__walkin', label: 'Walk-in' },
@@ -1336,6 +1341,27 @@ export function POS() {
               }),
           ]}
         />
+        {/* v-pos-add-customer — a visible way in; the picker's "Add …" row
+            only appears once a name is typed. Same Name + Phone dialog. */}
+        {canAddCustomer && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-8 w-8 shrink-0"
+            title="Add new customer"
+            aria-label="Add new customer"
+            onClick={() => {
+              pendingCustomerCreateRef.current = null;
+              setNewCustomerName('');
+              setNewCustomerPhone('');
+              setNewCustomerOpen(true);
+            }}
+          >
+            <UserPlus className="h-4 w-4" />
+          </Button>
+        )}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto min-h-0">
