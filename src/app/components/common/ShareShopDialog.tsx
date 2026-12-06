@@ -7,7 +7,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Copy, ExternalLink, RefreshCw, Loader2, Share2, Info, Eye, ShoppingCart, Utensils } from 'lucide-react';
+import { Copy, ExternalLink, RefreshCw, Loader2, Share2, Info, Eye, ShoppingCart, Utensils, Image as ImageIcon } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import * as shopApi from '../../api/shop';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -42,6 +42,7 @@ export function ShareShopDialog({ open, onOpenChange }: Props) {
    *  switch so the operator can't spam-flip while the request is
    *  in flight. */
   const [orderingBusy, setOrderingBusy] = useState(false);
+  const [wallBusy, setWallBusy] = useState(false);
   /** V315 — nested dialog for per-table QR management. */
   const [tablesOpen, setTablesOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -243,6 +244,45 @@ export function ShareShopDialog({ open, onOpenChange }: Props) {
                     toast.error(e instanceof Error ? e.message : 'Failed to update');
                   } finally {
                     setOrderingBusy(false);
+                  }
+                }}
+              />
+            </div>
+
+            {/* V433 — Photo wall: on, the public page shows only the item
+                photos (Pinterest-style; a tap opens the item to order). Off,
+                item cards like the POS grid — photo, name, price and a + to
+                order from the list. Same optimistic flip as Order Available.
+                Absent on an older API = on. */}
+            <div className="rounded-md border bg-white p-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-gray-800 inline-flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5 text-blue-600" />
+                  Photo wall
+                </div>
+                <div className="text-[11px] text-gray-500 mt-0.5">
+                  {info.photoWall !== false
+                    ? 'Photos only — customers tap a photo to see the price and order.'
+                    : 'Item cards with name, price and + to order, like the POS.'}
+                </div>
+              </div>
+              <Switch
+                checked={info.photoWall !== false}
+                disabled={wallBusy || rotating || loading || !canManageLink}
+                onCheckedChange={async (next) => {
+                  if (!info) return;
+                  const prev = info.photoWall !== false;
+                  setInfo({ ...info, photoWall: next });
+                  setWallBusy(true);
+                  try {
+                    const fresh = await shopApi.setShopLinkPhotoWall(next);
+                    setInfo(fresh);
+                    toast.success(next ? 'Photo wall turned on' : 'Photo wall turned off');
+                  } catch (e) {
+                    setInfo({ ...info, photoWall: prev });
+                    toast.error(e instanceof Error ? e.message : 'Failed to update');
+                  } finally {
+                    setWallBusy(false);
                   }
                 }}
               />

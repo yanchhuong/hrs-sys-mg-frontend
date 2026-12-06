@@ -20,6 +20,10 @@ export interface ShopLinkInfo {
    *  /shop/{code} page renders items read-only (no cart / no
    *  checkout). Independent of {@link enabled}. */
   orderingEnabled: boolean;
+  /** V433 — "Photo wall" on the shared shop page: photos only when true,
+   *  POS-style cards (name, price, +) when false. Absent (an older API) is
+   *  treated as true. */
+  photoWall?: boolean;
   updatedAt: string | null;
   /** V282 — running total of times the customer-facing /shop/{code}
    *  page has loaded the menu. Increments on every successful anonymous
@@ -114,6 +118,9 @@ export interface PublicShopPayload {
    *  the FE hides add-to-cart / cart / checkout so the page reads as
    *  a menu preview only. Absent (undefined) treated as true. */
   orderingEnabled?: boolean;
+  /** V433 — the owner's "Photo wall": photos only when true (or absent, on
+   *  an older API), POS-style cards with price and + when false. */
+  photoWall?: boolean;
   /** V303 — true when the tenant's PayWay is configured AND switched
    *  on (v-shop-khqr-proof; it used to be "credentials on file"). When
    *  false the PayWay KHQR is hidden. */
@@ -159,6 +166,12 @@ export async function setShopLinkEnabled(enabled: boolean): Promise<ShopLinkInfo
  *  public menu renders read-only (no cart, no checkout). */
 export async function setShopLinkOrderingEnabled(enabled: boolean): Promise<ShopLinkInfo> {
   return apiJson(`/api/v1/pos/shop-link/ordering-enabled?value=${enabled}`, { method: 'POST' });
+}
+
+/** V433 — "Photo wall" on the shared shop page. Off = POS-style item cards
+ *  with name, price and + to order. */
+export async function setShopLinkPhotoWall(on: boolean): Promise<ShopLinkInfo> {
+  return apiJson(`/api/v1/pos/shop-link/photo-wall?value=${on}`, { method: 'POST' });
 }
 
 /** Anonymous. Sends no Authorization header so a guest browser
