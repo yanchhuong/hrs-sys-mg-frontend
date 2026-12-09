@@ -30,6 +30,8 @@ import { PaymentMethodToggle, paymentMethodHint } from './PaymentMethodToggle';
 import { PayFrequencySelect, useCompanyPayFrequency } from './PayFrequencySelect';
 import { EDUCATION_OPTIONS } from '../../utils/education';
 import { DropdownSelect } from './DropdownSelect';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { payrollSymbol } from '../../utils/payrollMoney';
 
 interface Props {
   open: boolean;
@@ -85,6 +87,14 @@ export function AddEmployeeDialog({
   const [seatCapMessage, setSeatCapMessage] = useState<string | null>(null);
 
   const patch = (p: Partial<Employee>) => setForm({ ...form, ...p });
+  // v-payroll-primary-currency — a new salary starts in the company's
+  // primary; its other currency is the one alternative.
+  const primaryCcy = usePrimaryCurrency();
+  const asSalaryCcy = (c: string | null | undefined) =>
+    c === 'USD' || c === 'KHR' || c === 'KRW' ? c : null;
+  const salaryCcy = form.salaryCurrency || asSalaryCcy(primaryCcy.primary) || 'USD';
+  const salaryCcyChoices = [...new Set([asSalaryCcy(primaryCcy.primary), asSalaryCcy(primaryCcy.secondary)]
+    .filter((c): c is 'USD' | 'KHR' | 'KRW' => !!c))];
 
   // ---- Link an existing user account (the reverse of Create User's
   // employee picker). Admin-only, like user management itself; the
@@ -241,6 +251,9 @@ export function AddEmployeeDialog({
         paymentMethod: form.paymentMethod ?? 'transfer',
         // V383 — omitted = follow the company default.
         payFrequency: form.payFrequency || undefined,
+        // V438 — the salary's currency; the primary unless changed.
+        // Before the settings load, omitted: the server uses the primary.
+        salaryCurrency: form.salaryCurrency || (primaryCcy.known ? salaryCcy : undefined),
         // Omitted rather than sent empty when not picked — the column
         // stays unrecorded instead of claiming a level.
         education: form.education || undefined,
@@ -487,14 +500,27 @@ export function AddEmployeeDialog({
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Basic Salary ($)" required>
-                <Input
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={form.baseSalary ?? 0}
-                  onChange={(e) => patch({ baseSalary: parseFloat(maskNumber(e.target.value, NUM.salary)) })}
-                />
+              <Field label={`Basic Salary (${payrollSymbol(salaryCcy)})`} required>
+                <div className="flex gap-2">
+                  {/* The salary's currency — only when the company uses two. */}
+                  {salaryCcyChoices.length > 1 && (
+                    <select
+                      aria-label="Salary currency"
+                      value={salaryCcy}
+                      onChange={(e) => patch({ salaryCurrency: e.target.value as 'USD' | 'KHR' | 'KRW' })}
+                      className="h-9 shrink-0 rounded-md border px-2 text-sm"
+                    >
+                      {salaryCcyChoices.map(c => <option key={c} value={c}>{payrollSymbol(c)} {c}</option>)}
+                    </select>
+                  )}
+                  <Input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={form.baseSalary ?? 0}
+                    onChange={(e) => patch({ baseSalary: parseFloat(maskNumber(e.target.value, NUM.salary)) })}
+                  />
+                </div>
               </Field>
               {/* Only the direct leader is stored. The levels above are
                   derived by walking this chain (see utils/managerLadder),
@@ -519,7 +545,7 @@ export function AddEmployeeDialog({
             {/* Standing earnings on the Employee record. NOT NULL DEFAULT 0
                 on the server (V43): we always send a number, never blank. */}
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Position Allowance ($)">
+              <Field label={`Position Allowance (${payrollSymbol(salaryCcy)})`}>
                 <Input
                   type="number"
                   min={0}
@@ -529,7 +555,7 @@ export function AddEmployeeDialog({
                   onChange={(e) => patch({ positionAllowance: parseFloat(maskNumber(e.target.value, NUM.salary)) || 0 })}
                 />
               </Field>
-              <Field label="Evaluation Allowance ($)">
+              <Field label={`Evaluation Allowance (${payrollSymbol(salaryCcy)})`}>
                 <Input
                   type="number"
                   min={0}

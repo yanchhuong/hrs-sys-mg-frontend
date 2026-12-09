@@ -18,6 +18,14 @@ export interface NssfPreviewItem {
   totalKhr: number;
   eligible: boolean;
   reason?: string | null;
+  /** v-payroll-primary-currency — the salary's own currency ('USD' |
+   *  'KHR' | 'KRW') and amount in it; `baseSalaryUsd` is that salary in
+   *  dollars. Optional: an older API leaves them out (= USD). */
+  salaryCurrency?: string | null;
+  baseSalary?: number | null;
+  /** The employee's pension in the payroll currency (`NssfPreview.currency`),
+   *  rounded as a payroll line. */
+  employeePensionPay?: number | null;
 }
 
 export interface NssfPreview {
@@ -33,6 +41,9 @@ export interface NssfPreview {
   employeeTotalKhr: number;
   employerTotalKhr: number;
   grandTotalKhr: number;
+  /** v-payroll-primary-currency — the payroll (primary) currency the NSSF
+   *  batch is paid in; `employeePensionPay` is in it. Older API: absent (USD). */
+  currency?: string | null;
 }
 
 export async function preview(month: string, fx?: number): Promise<NssfPreview> {

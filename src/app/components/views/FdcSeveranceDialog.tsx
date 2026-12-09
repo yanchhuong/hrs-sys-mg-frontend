@@ -4,7 +4,7 @@ import { Calculator, Loader2, Scale, CheckCircle2 } from 'lucide-react';
 
 import * as fdcApi from '../../api/fdcSeverance';
 import { Employee } from '../../types/hrms';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney } from '../../utils/payrollMoney';
 import { useDateFormat } from '../../context/DateFormatContext';
 import {
   Dialog,
@@ -38,10 +38,6 @@ interface Props {
   onCreated?: () => void;
 }
 
-function money(n: number): string {
-  return `$${formatMoney(n)}`;
-}
-
 /** The rate actually sent to the API for an input string — undefined
  *  (server default) when blank / non-positive. */
 function effectiveRate(input: string): number | undefined {
@@ -63,6 +59,10 @@ export function FdcSeveranceDialog({ open, onOpenChange, onCreated }: Props) {
   const { formatDate } = useDateFormat();
   const [ratePercent, setRatePercent] = useState<string>('5');
   const [preview, setPreview] = useState<fdcApi.FdcSeveranceAll | null>(null);
+  // v-payroll-primary-currency — every amount in the preview (start
+  // salary included) and the batch is in the payroll (primary) currency
+  // the server names; an older API without `currency` means dollars.
+  const money = (n: number | null | undefined) => payrollMoney(n, preview?.currency || 'USD');
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Rate the current preview was computed with. Generate is blocked

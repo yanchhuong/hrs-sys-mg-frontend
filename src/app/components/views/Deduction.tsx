@@ -50,7 +50,7 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { useI18n } from '../../i18n/I18nContext';
 import { useDateFormat } from '../../context/DateFormatContext';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney, payrollMoneyByCurrency, payrollSymbol } from '../../utils/payrollMoney';
 import { loadPayrollCategories } from '../../utils/payrollCategories';
 import { PayrollCategory } from '../../types/settings';
 import { categoryDefaults } from '../../utils/payrollAdjust';
@@ -72,6 +72,7 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
+    salaryCurrency: e.salaryCurrency ?? 'USD',
     managerId: e.managerId ?? undefined,
     profileImage: e.profileImage ?? undefined,
     gender: (e.gender === 'male' || e.gender === 'female') ? e.gender : undefined,
@@ -329,6 +330,12 @@ export function Deduction() {
   // number rarely make sense (each person's tax differs).
   const isMultiTargetMode = !isFormulaDrivenType
     && (newUnit === 'percentage' || newUnit === 'day');
+
+  // A fixed amount is in the employee's own salary currency.
+  const ccyOfEmployee = (id: string | undefined) =>
+    id ? employees.find(e => e.id === id || e.apiId === id)?.salaryCurrency : undefined;
+  const newEmpCcy = ccyOfEmployee(newEmployeeId);
+  const editEmpCcy = ccyOfEmployee(editForm?.employeeId);
 
   const handleAddDeduction = async () => {
     // In multi-target mode (% / day) we ignore the single-picker value
@@ -767,7 +774,7 @@ export function Deduction() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="amount">Fixed Amount ($)</SelectItem>
+                      <SelectItem value="amount">Fixed Amount ({payrollSymbol(newEmpCcy)})</SelectItem>
                       <SelectItem value="percentage">Percentage (%)</SelectItem>
                       <SelectItem value="day">Day(s)</SelectItem>
                     </SelectContent>
@@ -858,15 +865,19 @@ export function Deduction() {
           const count = rows.length;
           // Only flat-amount rows can be summed in dollars. Percentage
           // rows are deferred to payroll-run-time (per-employee base).
-          const total = rows
+          // Summed per salary currency — dollars and riel never add up.
+          const total = payrollMoneyByCurrency(rows
             .filter((d) => !d.isPercentage)
-            .reduce((sum, d) => sum + d.amount, 0);
+            .map((d) => ({
+              amount: d.amount,
+              currency: employees.find(e => e.id === d.employeeId || e.apiId === d.employeeId)?.salaryCurrency,
+            })));
           return (
             <StatCard
               key={cat.id}
               label={cat.label}
               value={count}
-              hint={total > 0 ? `$${formatMoney(total)}/mo in active flat-amount rows` : 'No active rows'}
+              hint={total ? `${total}/mo in active flat-amount rows` : 'No active rows'}
               icon={Minus}
               tone="red"
             />
@@ -1024,7 +1035,7 @@ export function Deduction() {
                       </Badge>
                     </TableCell>
                     <TableCell className="font-semibold text-red-600 text-right">
-                      {deduction.isPercentage ? `${deduction.amount}%` : `$${formatMoney(deduction.amount)}`}
+                      {deduction.isPercentage ? `${deduction.amount}%` : payrollMoney(deduction.amount, employee?.salaryCurrency)}
                     </TableCell>
                     <TableCell className="text-xs text-gray-600">{formatDate(deduction.startDate)}</TableCell>
                     <TableCell className="text-xs text-gray-600">
@@ -1115,7 +1126,7 @@ export function Deduction() {
                   <span className="font-semibold text-red-600">
                     {detailsTarget.isPercentage
                       ? `${detailsTarget.amount}%`
-                      : `$${formatMoney(detailsTarget.amount)}`}
+                      : payrollMoney(detailsTarget.amount, employee?.salaryCurrency)}
                   </span>
                 </DetailRow>
                 <DetailRow label="Status">
@@ -1271,14 +1282,14 @@ export function Deduction() {
                     >
                       <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="amount">Fixed Amount ($)</SelectItem>
+                        <SelectItem value="amount">Fixed Amount ({payrollSymbol(editEmpCcy)})</SelectItem>
                         <SelectItem value="percentage">Percentage (%)</SelectItem>
                       </SelectContent>
                     </Select>
                     <p className="text-[11px] text-gray-500">
                       {editForm.isPercentage
                         ? `${editForm.amount}% of base salary per cycle`
-                        : `$${formatMoney(editForm.amount)} flat per cycle`}
+                        : `${payrollMoney(editForm.amount, editEmpCcy)} flat per cycle`}
                     </p>
                   </div>
                 </div>

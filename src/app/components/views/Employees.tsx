@@ -94,6 +94,8 @@ import { PaymentMethodToggle, paymentMethodHint } from '../common/PaymentMethodT
 import { PayFrequencySelect, useCompanyPayFrequency, payFrequencyText } from '../common/PayFrequencySelect';
 import { EDUCATION_OPTIONS, educationLabel } from '../../utils/education';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { payrollMoney, payrollSymbol } from '../../utils/payrollMoney';
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
   return (
@@ -524,6 +526,9 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     // education: the save below is a full replace, so a field missing
     // here would be sent empty and wipe the override on an unrelated edit.
     payFrequency: e.payFrequency || null,
+    // V438 — the salary's own currency. Carried so the full-replace PUT
+    // keeps it; a record from before V438 is in dollars.
+    salaryCurrency: e.salaryCurrency ?? 'USD',
     // Forward audit fields (createdAt/By/Name + updatedAt/By/Name) so
     // the Author/Modifier columns can read them. Cast to a dynamic
     // shape since the FE Employee type doesn't declare them yet.
@@ -847,6 +852,14 @@ export function Employees() {
   }, [recordsEmpId, canViewRecords]);
   const [isEditing, setIsEditing] = useState(false);
   const [editedEmployee, setEditedEmployee] = useState<typeof mockEmployees[0] | null>(null);
+  // v-payroll-primary-currency — a salary is in the company's primary or
+  // its other currency (plus the record's own, so an old dollar salary
+  // stays selectable).
+  const primaryCcy = usePrimaryCurrency();
+  const salaryCcyChoices = (own?: string | null) => [...new Set(
+    [primaryCcy.primary, primaryCcy.secondary, own]
+      .filter((c): c is 'USD' | 'KHR' | 'KRW' => c === 'USD' || c === 'KHR' || c === 'KRW'),
+  )];
 
   /**
    * Escalation levels above the direct leader, walked from the live
@@ -2786,7 +2799,22 @@ export function Employees() {
                       <FieldRow label="Experience" isEditing={false}>
                         <p>{calculateExperience(selectedEmployee.joinDate)}</p>
                       </FieldRow>
-                      <FieldRow label="Basic Salary ($)" required={isEditing} isEditing={isEditing}>
+                      <FieldRow label="Salary Currency" isEditing={isEditing}>
+                        {isEditing && editedEmployee ? (
+                          <DropdownSelect
+                            value={editedEmployee.salaryCurrency || 'USD'}
+                            onChange={(e) => setEditedEmployee({ ...editedEmployee, salaryCurrency: e.target.value as 'USD' | 'KHR' | 'KRW' })}
+                            className="w-full px-3 py-2 border rounded-md text-sm h-9"
+                          >
+                            {salaryCcyChoices(editedEmployee.salaryCurrency).map(c => (
+                              <option key={c} value={c}>{payrollSymbol(c)} {c}</option>
+                            ))}
+                          </DropdownSelect>
+                        ) : (
+                          <p>{selectedEmployee.salaryCurrency || 'USD'}</p>
+                        )}
+                      </FieldRow>
+                      <FieldRow label={`Basic Salary (${payrollSymbol((isEditing && editedEmployee ? editedEmployee : selectedEmployee).salaryCurrency)})`} required={isEditing} isEditing={isEditing}>
                         {isEditing && editedEmployee ? (
                           <Input
                             type="number"
@@ -2797,10 +2825,10 @@ export function Employees() {
                             className="h-9"
                           />
                         ) : (
-                          <p>${selectedEmployee.baseSalary.toLocaleString()}</p>
+                          <p>{payrollMoney(selectedEmployee.baseSalary, selectedEmployee.salaryCurrency)}</p>
                         )}
                       </FieldRow>
-                      <FieldRow label="Position Allowance ($)" isEditing={isEditing}>
+                      <FieldRow label={`Position Allowance (${payrollSymbol((isEditing && editedEmployee ? editedEmployee : selectedEmployee).salaryCurrency)})`} isEditing={isEditing}>
                         {isEditing && editedEmployee ? (
                           <Input
                             type="number"
@@ -2812,10 +2840,10 @@ export function Employees() {
                             placeholder="0.00"
                           />
                         ) : (
-                          <p>${(selectedEmployee.positionAllowance ?? 0).toLocaleString()}</p>
+                          <p>{payrollMoney(selectedEmployee.positionAllowance ?? 0, selectedEmployee.salaryCurrency)}</p>
                         )}
                       </FieldRow>
-                      <FieldRow label="Evaluation Allowance ($)" isEditing={isEditing}>
+                      <FieldRow label={`Evaluation Allowance (${payrollSymbol((isEditing && editedEmployee ? editedEmployee : selectedEmployee).salaryCurrency)})`} isEditing={isEditing}>
                         {isEditing && editedEmployee ? (
                           <Input
                             type="number"
@@ -2827,7 +2855,7 @@ export function Employees() {
                             placeholder="0.00"
                           />
                         ) : (
-                          <p>${(selectedEmployee.evaluationAllowance ?? 0).toLocaleString()}</p>
+                          <p>{payrollMoney(selectedEmployee.evaluationAllowance ?? 0, selectedEmployee.salaryCurrency)}</p>
                         )}
                       </FieldRow>
                       <FieldRow label="Status" isEditing={isEditing}>

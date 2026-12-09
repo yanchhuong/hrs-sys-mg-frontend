@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Calculator, Download, Info } from 'lucide-react';
 import { loadXlsx } from '../../utils/xlsxLoader';
-import { formatMoney, formatNumber } from '../../utils/format';
+import { formatNumber } from '../../utils/format';
+import { payrollConvert, payrollMoney, roundPayrollLine, missingRateMessage } from '../../utils/payrollMoney';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 
 import {
   Dialog,
@@ -59,14 +61,6 @@ interface Props {
   taxSettings: settingsApi.PayrollTaxSettings | null;
 }
 
-function money(n: number, locale: 'usd' | 'khr' = 'usd'): string {
-  // KHR uses no-decimal thousands grouping (#,###); USD uses #,###.00.
-  // Both go through the shared utility so the app-wide formatting
-  // convention is honoured.
-  if (locale === 'khr') return `${formatNumber(n)} KHR`;
-  return `$${formatMoney(n)}`;
-}
-
 /** Dependents = spouse (if married) + claimed children. Matches the
  *  payroll generator's dependentsFor() helper in Payroll.tsx.
  *
@@ -95,23 +89,30 @@ interface BracketHit {
 
 interface TaxRow {
   employee: Employee;
+  /** v-payroll-primary-currency — set when the salary's currency cannot
+   *  reach the payroll's (or riel) with the rates on hand; the row then
+   *  shows this message instead of figures and stays out of the totals. */
+  missingRate: string | null;
   /** Standing earnings components — exposed individually so HR can see
-   *  the gross breakdown rather than just the total. */
-  basicUsd: number;
-  positionAllowanceUsd: number;
-  evaluationAllowanceUsd: number;
-  /** Approved OT dollars for the selected month — base ÷ 160 × 1.5 ×
-   *  hours per approved OT request that lands in the month. (Workday
-   *  rate; weekend/holiday boosts aren't surfaced through the FE OT
-   *  API today — the projection slightly under-pays them, fine for
-   *  the dialog's what-if scope.) */
-  otUsd: number;
-  /** Flat-dollar earning increases (bonus / meal / petrol / …) whose
+   *  the gross breakdown rather than just the total. Every money figure
+   *  below is in the payroll (company primary) currency, converted from
+   *  the employee's salary currency and rounded as a payroll line —
+   *  exactly what the payroll auto-fill does. */
+  basic: number;
+  positionAllowance: number;
+  evaluationAllowance: number;
+  /** Approved OT for the selected month — base ÷ 160 × 1.5 × hours per
+   *  approved OT request that lands in the month. (Workday rate;
+   *  weekend/holiday boosts aren't surfaced through the FE OT API today —
+   *  the projection slightly under-pays them, fine for the dialog's
+   *  what-if scope.) */
+  ot: number;
+  /** Flat-amount earning increases (bonus / meal / petrol / …) whose
    *  active window covers the selected month. */
-  bonusUsd: number;
+  bonus: number;
   /** Monthly gross used as the basis — basic + position + evaluation
    *  + OT + bonus. All five components are taxable per Cambodian TOS. */
-  grossUsd: number;
+  gross: number;
   grossKhr: number;
   /** Dependents reduction is still applied to the taxable base (Cambodia
    *  TOS rule), but the column was removed from the table per UX
@@ -120,7 +121,8 @@ interface TaxRow {
   taxableKhr: number;
   bracket: BracketHit | null;
   taxKhr: number;
-  taxUsd: number;
+  /** Tax in the payroll currency, rounded as a payroll line. */
+  tax: number;
 }
 
 /** Apply the configured brackets to a taxable KHR amount. Returns the
@@ -244,43 +246,80 @@ export function TaxCalculatorDialog({ open, onOpenChange, employees, taxSettings
     [taxSettings],
   );
 
+  // v-payroll-primary-currency — the payroll is paid in the company's
+  // primary currency; each salary (and its OT / increases) is in the
+  // employee's own currency. Same path as Payroll.tsx handleComposeBatch:
+  // salary parts → payroll currency (rounded as payroll lines), gross →
+  // riel for the brackets, tax riel → payroll currency. Dollars ↔ riel
+  // move at the dialog's rate; won at the company pair (via the dollar).
+  const primaryCcy = usePrimaryCurrency();
+  const payCcy = (primaryCcy.primary || 'USD').toUpperCase();
+  const rates = useMemo(() => ({
+    khrPerUsd: fx,
+    company: { primary: primaryCcy.primary, secondary: primaryCcy.secondary, rate: primaryCcy.rate },
+  }), [fx, primaryCcy.primary, primaryCcy.secondary, primaryCcy.rate]);
+  /** Null when the payroll currency reaches riel (the brackets' unit);
+   *  otherwise what to set. A riel company never needs a rate here. */
+  const taxRateMissing = payrollConvert(1, payCcy, 'KHR', rates) == null
+    ? missingRateMessage(payCcy, 'KHR')
+    : null;
+
   const rows: TaxRow[] = useMemo(() => {
-    if (!fx || brackets.length === 0) return [];
+    if (!primaryCcy.known || brackets.length === 0 || taxRateMissing) return [];
+    const line = (n: number) => roundPayrollLine(n, payCcy);
     return activeEmployees.map(emp => {
       const apiId = (emp as { apiId?: string }).apiId ?? emp.id;
+      const salCcy = (emp.salaryCurrency || 'USD').toUpperCase();
       const base = emp.baseSalary || 0;
       const pa   = (emp as { positionAllowance?: number }).positionAllowance ?? 0;
       const ea   = (emp as { evaluationAllowance?: number }).evaluationAllowance ?? 0;
-      // Approved OT hours for the selected month → workday-rate dollars
-      // (1.5× the hourly base). The 2×/3× weekend/holiday boost isn't
-      // surfaced through the FE OT API today; the dialog under-counts
-      // those rare rows on purpose to stay simple.
+      // Approved OT hours for the selected month → workday-rate pay
+      // (1.5× the hourly base), in the salary currency. The 2×/3×
+      // weekend/holiday boost isn't surfaced through the FE OT API today;
+      // the dialog under-counts those rare rows on purpose to stay simple.
       const otHours = otHoursByEmp.get(apiId) ?? 0;
-      const otUsd   = base > 0 && otHours > 0
-        ? Math.round((base / 160) * 1.5 * otHours * 100) / 100
-        : 0;
-      const bonusUsd = bonusUsdByEmp.get(apiId) ?? 0;
-      const grossUsd = base + pa + ea + otUsd + bonusUsd;
-      const grossKhr = grossUsd * fx;
+      const otSal   = base > 0 && otHours > 0 ? (base / 160) * 1.5 * otHours : 0;
+      const bonusSal = bonusUsdByEmp.get(apiId) ?? 0;
       const dependents = dependentsFor(emp);
+      const toPay = (n: number) => payrollConvert(n, salCcy, payCcy, rates);
+      const blank: TaxRow = {
+        employee: emp, missingRate: null,
+        basic: 0, positionAllowance: 0, evaluationAllowance: 0, ot: 0, bonus: 0,
+        gross: 0, grossKhr: 0, dependents, taxableKhr: 0, bracket: null, taxKhr: 0, tax: 0,
+      };
+      if (toPay(1) == null) return { ...blank, missingRate: missingRateMessage(salCcy, payCcy) };
+      const basic = line(toPay(base) ?? 0);
+      const positionAllowance = line(toPay(pa) ?? 0);
+      const evaluationAllowance = line(toPay(ea) ?? 0);
+      const ot = line(toPay(otSal) ?? 0);
+      const bonus = line(toPay(bonusSal) ?? 0);
+      const gross = basic + positionAllowance + evaluationAllowance + ot + bonus;
+      // Brackets are in riel: riel stays riel, anything else converts.
+      const grossKhr = payrollConvert(gross, payCcy, 'KHR', rates) ?? 0;
       const taxableKhr = Math.max(0, grossKhr - dependents * 150_000);
       const { bracket, taxKhr } = applyBrackets(taxableKhr, brackets);
-      const taxUsd = Math.round((taxKhr / fx) * 100) / 100;
+      const tax = line(payrollConvert(taxKhr, 'KHR', payCcy, rates) ?? 0);
       return {
-        employee: emp,
-        basicUsd: base,
-        positionAllowanceUsd: pa,
-        evaluationAllowanceUsd: ea,
-        otUsd,
-        bonusUsd,
-        grossUsd, grossKhr, dependents, taxableKhr, bracket, taxKhr, taxUsd,
+        employee: emp, missingRate: null,
+        basic, positionAllowance, evaluationAllowance, ot, bonus,
+        gross, grossKhr, dependents, taxableKhr, bracket, taxKhr, tax,
       };
     });
-  }, [activeEmployees, brackets, fx, otHoursByEmp, bonusUsdByEmp]);
+  }, [activeEmployees, brackets, otHoursByEmp, bonusUsdByEmp, payCcy, rates,
+    primaryCcy.known, taxRateMissing]);
 
-  const totalTaxUsd = rows.reduce((s, r) => s + r.taxUsd, 0);
+  /** Rows with figures — a row whose salary cannot convert stays out of
+   *  every total and of the export's sums. */
+  const priced = rows.filter(r => !r.missingRate);
+  const totalTax = priced.reduce((s, r) => s + r.tax, 0);
   const periodLabel = year && month ? `${year}-${month}` : '—';
-  const ready = fx > 0 && brackets.length > 0;
+  const ready = brackets.length > 0 && !taxRateMissing;
+  /** At a riel company the payroll tax IS the riel tax (rounded to 100),
+   *  so the separate exact-riel column would only repeat it. */
+  const showTaxKhr = payCcy !== 'KHR';
+  const isWholeCcy = payCcy === 'KHR' || payCcy === 'KRW';
+  /** A payroll-currency figure for the export: whole riel / won, else cents. */
+  const xlsMoney = (n: number) => (isWholeCcy ? Math.round(n) : Number(n.toFixed(2)));
 
   /**
    * Build an .xlsx with the same shape as the on-screen table so HR can
@@ -290,47 +329,55 @@ export function TaxCalculatorDialog({ open, onOpenChange, employees, taxSettings
    */
   const handleDownloadExcel = () => {
     void loadXlsx().then(XLSX => {
+      // v-payroll-primary-currency — money columns are in the payroll
+      // (primary) currency; the riel columns stay riel (the brackets' unit).
+      const c = payCcy;
       const headers = [
         'Employee No', 'Employee Name', 'Position',
-        'Basic Salary (USD)', 'Position Allowance (USD)', 'Evaluation Allowance (USD)',
-        'OT (USD)', 'Bonus (USD)',
-        'Gross (USD)',
+        `Basic Salary (${c})`, `Position Allowance (${c})`, `Evaluation Allowance (${c})`,
+        `OT (${c})`, `Bonus (${c})`,
+        `Gross (${c})`,
         'Taxable (KHR)', 'Bracket (Rate)', 'Bracket Excess',
-        'Tax (KHR)', 'Tax (USD)',
+        'Tax (KHR)', `Tax (${c})`,
       ];
       const sheetRows: (string | number)[][] = [];
-      sheetRows.push([`Cambodia Tax on Salary (TOS) — Period ${periodLabel} · FX ${fx} KHR/USD`]);
+      sheetRows.push([`Cambodia Tax on Salary (TOS) — Period ${periodLabel} · Payroll currency ${c}`
+        + (fx > 0 ? ` · FX ${fx} KHR/USD` : '')]);
       sheetRows.push(headers);
       for (const r of rows) {
+        if (r.missingRate) {
+          sheetRows.push([r.employee.id, r.employee.name, r.employee.position ?? '', r.missingRate]);
+          continue;
+        }
         sheetRows.push([
           r.employee.id,
           r.employee.name,
           r.employee.position ?? '',
-          Number(r.basicUsd.toFixed(2)),
-          Number(r.positionAllowanceUsd.toFixed(2)),
-          Number(r.evaluationAllowanceUsd.toFixed(2)),
-          Number(r.otUsd.toFixed(2)),
-          Number(r.bonusUsd.toFixed(2)),
-          Number(r.grossUsd.toFixed(2)),
+          xlsMoney(r.basic),
+          xlsMoney(r.positionAllowance),
+          xlsMoney(r.evaluationAllowance),
+          xlsMoney(r.ot),
+          xlsMoney(r.bonus),
+          xlsMoney(r.gross),
           Math.round(r.taxableKhr),
           r.bracket ? `${r.bracket.ratePercent}%` : '',
           r.bracket ? r.bracket.excessAmount : 0,
           Math.round(r.taxKhr),
-          Number(r.taxUsd.toFixed(2)),
+          xlsMoney(r.tax),
         ]);
       }
-      // Totals row — sum every USD column so the file is audit-friendly.
+      // Totals row — sum every money column so the file is audit-friendly.
       sheetRows.push([
         'TOTAL', '', '',
-        Number(rows.reduce((s, r) => s + r.basicUsd, 0).toFixed(2)),
-        Number(rows.reduce((s, r) => s + r.positionAllowanceUsd, 0).toFixed(2)),
-        Number(rows.reduce((s, r) => s + r.evaluationAllowanceUsd, 0).toFixed(2)),
-        Number(rows.reduce((s, r) => s + r.otUsd, 0).toFixed(2)),
-        Number(rows.reduce((s, r) => s + r.bonusUsd, 0).toFixed(2)),
-        Number(rows.reduce((s, r) => s + r.grossUsd, 0).toFixed(2)),
+        xlsMoney(priced.reduce((s, r) => s + r.basic, 0)),
+        xlsMoney(priced.reduce((s, r) => s + r.positionAllowance, 0)),
+        xlsMoney(priced.reduce((s, r) => s + r.evaluationAllowance, 0)),
+        xlsMoney(priced.reduce((s, r) => s + r.ot, 0)),
+        xlsMoney(priced.reduce((s, r) => s + r.bonus, 0)),
+        xlsMoney(priced.reduce((s, r) => s + r.gross, 0)),
         '', '', '',
-        Math.round(rows.reduce((s, r) => s + r.taxKhr, 0)),
-        Number(totalTaxUsd.toFixed(2)),
+        Math.round(priced.reduce((s, r) => s + r.taxKhr, 0)),
+        xlsMoney(totalTax),
       ]);
 
       const ws = XLSX.utils.aoa_to_sheet(sheetRows);
@@ -343,12 +390,12 @@ export function TaxCalculatorDialog({ open, onOpenChange, employees, taxSettings
         { wch: 18 }, // Evaluation Allowance
         { wch: 10 }, // OT
         { wch: 12 }, // Bonus
-        { wch: 12 }, // Gross USD
+        { wch: 12 }, // Gross
         { wch: 14 }, // Taxable KHR
         { wch: 12 }, // Bracket
         { wch: 14 }, // Bracket Excess
         { wch: 12 }, // Tax KHR
-        { wch: 12 }, // Tax USD
+        { wch: 12 }, // Tax (payroll currency)
       ];
       ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
 
@@ -465,14 +512,22 @@ export function TaxCalculatorDialog({ open, onOpenChange, employees, taxSettings
                 </table>
               ) : (
                 <p className="text-xs text-amber-700">
-                  Tax brackets or KHR/USD rate aren't configured yet — set them under
-                  Settings → Tax Brackets first.
+                  {brackets.length === 0
+                    ? 'Tax brackets aren\'t configured yet — set them under Settings → Tax Brackets first.'
+                    : taxRateMissing}
                 </p>
               )}
               <p className="tabular-nums text-[11px] bg-gray-100 rounded px-2 py-1 mt-2 whitespace-pre-wrap">
-{`taxableKhr = (gross × khrPerUsd) − dependents × 150,000
+{payCcy === 'KHR'
+  ? `taxableKhr = gross − dependents × 150,000
+taxKhr     = (taxableKhr × ratePercent ÷ 100) − excessAmount`
+  : `taxableKhr = (gross in ${payCcy} → KHR) − dependents × 150,000
 taxKhr     = (taxableKhr × ratePercent ÷ 100) − excessAmount
-taxUsd     = taxKhr ÷ khrPerUsd`}
+tax        = taxKhr → ${payCcy}`}
+              </p>
+              <p className="text-[11px] text-gray-500">
+                Salaries convert into the payroll currency ({payCcy}) first; dollars ↔ riel at the rate above,
+                won at the company currency rate.
               </p>
               <p className="text-[11px] text-gray-500">
                 Gross used = Basic Salary + Position Allowance + Evaluation Allowance
@@ -504,7 +559,7 @@ taxUsd     = taxKhr ÷ khrPerUsd`}
                   <TableHead className="text-right">Evaluation</TableHead>
                   <TableHead className="text-right">OT</TableHead>
                   <TableHead className="text-right">Bonus</TableHead>
-                  <TableHead className="text-right">Gross (USD)</TableHead>
+                  <TableHead className="text-right">Gross ({payCcy})</TableHead>
                   <TableHead className="text-center">
                     <TooltipProvider delayDuration={150}>
                       <Tooltip>
@@ -537,32 +592,46 @@ taxUsd     = taxKhr ÷ khrPerUsd`}
                   </TableHead>
                   <TableHead className="text-right">Taxable (KHR)</TableHead>
                   <TableHead className="text-right">Bracket</TableHead>
-                  <TableHead className="text-right">Tax (KHR)</TableHead>
-                  <TableHead className="text-right">Tax (USD)</TableHead>
+                  {showTaxKhr && <TableHead className="text-right">Tax (KHR)</TableHead>}
+                  <TableHead className="text-right">Tax ({payCcy})</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={12} className="text-center text-sm text-gray-500 py-6">
-                      {ready
-                        ? 'No active employees to display.'
-                        : 'Configure Tax Brackets + KHR/USD rate to see the preview.'}
+                    <TableCell colSpan={showTaxKhr ? 12 : 11} className="text-center text-sm text-gray-500 py-6">
+                      {!primaryCcy.known
+                        ? 'Loading currency settings…'
+                        : ready
+                          ? 'No active employees to display.'
+                          : brackets.length === 0
+                            ? 'Configure Tax Brackets to see the preview.'
+                            : taxRateMissing}
                     </TableCell>
                   </TableRow>
                 )}
-                {rows.map(r => (
+                {rows.map(r => r.missingRate ? (
                   <TableRow key={r.employee.id}>
                     <TableCell className="w-44">
                       <div className="font-medium text-sm truncate">{r.employee.name}</div>
                       <div className="text-[11px] text-gray-500 truncate">{r.employee.id}</div>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{money(r.basicUsd)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{money(r.positionAllowanceUsd)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{money(r.evaluationAllowanceUsd)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-gray-600">{money(r.otUsd)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-gray-600">{money(r.bonusUsd)}</TableCell>
-                    <TableCell className="text-right font-medium tabular-nums">{money(r.grossUsd)}</TableCell>
+                    <TableCell colSpan={showTaxKhr ? 11 : 10} className="text-xs text-amber-700">
+                      {r.missingRate}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  <TableRow key={r.employee.id}>
+                    <TableCell className="w-44">
+                      <div className="font-medium text-sm truncate">{r.employee.name}</div>
+                      <div className="text-[11px] text-gray-500 truncate">{r.employee.id}</div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{payrollMoney(r.basic, payCcy)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{payrollMoney(r.positionAllowance, payCcy)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{payrollMoney(r.evaluationAllowance, payCcy)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-gray-600">{payrollMoney(r.ot, payCcy)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-gray-600">{payrollMoney(r.bonus, payCcy)}</TableCell>
+                    <TableCell className="text-right font-medium tabular-nums">{payrollMoney(r.gross, payCcy)}</TableCell>
                     <TableCell className="text-center text-xs">
                       {r.employee.decouple ? (() => {
                         const spouse   = r.employee.claimSpouse ? 1 : 0;
@@ -596,9 +665,9 @@ taxUsd     = taxKhr ÷ khrPerUsd`}
                         ? `${r.bracket.ratePercent}% (−${formatNumber(r.bracket.excessAmount)})`
                         : '—'}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(r.taxKhr)}</TableCell>
+                    {showTaxKhr && <TableCell className="text-right tabular-nums">{formatNumber(r.taxKhr)}</TableCell>}
                     <TableCell className="text-right font-semibold tabular-nums text-red-700">
-                      {money(r.taxUsd)}
+                      {payrollMoney(r.tax, payCcy)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -615,8 +684,8 @@ taxUsd     = taxKhr ÷ khrPerUsd`}
                 <strong>{rows.length}</strong>
               </div>
               <div className="text-sm">
-                <span className="text-gray-500">Total Tax (USD):</span>{' '}
-                <strong className="text-red-700">{money(totalTaxUsd)}</strong>
+                <span className="text-gray-500">Total Tax ({payCcy}):</span>{' '}
+                <strong className="text-red-700">{payrollMoney(totalTax, payCcy)}</strong>
               </div>
             </div>
           )}
@@ -626,8 +695,8 @@ taxUsd     = taxKhr ÷ khrPerUsd`}
           <Button
             variant="outline"
             onClick={handleDownloadExcel}
-            disabled={rows.length === 0}
-            title={rows.length === 0 ? 'Configure Tax Brackets to enable export' : undefined}
+            disabled={priced.length === 0}
+            title={priced.length === 0 ? 'Configure Tax Brackets to enable export' : undefined}
           >
             <Download className="mr-2 h-4 w-4" /> Download Excel
           </Button>

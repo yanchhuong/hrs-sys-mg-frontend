@@ -189,6 +189,9 @@ export interface Employee {
   /** V383 — own payout frequency; null / undefined = company default
    *  (Payroll Settings). Labels in utils/payFrequency.ts. */
   payFrequency?: 'monthly' | 'semi_monthly' | 'weekly' | 'daily' | null;
+  /** V438 — currency of baseSalary and the two allowances. Undefined on
+   *  an older server: USD. */
+  salaryCurrency?: 'USD' | 'KHR' | 'KRW';
   /** Spreadsheet-only: the bulk import / export still carries Bank and
    *  Account columns, but the employee API has no such fields — the
    *  account lives on the PayWay beneficiary. Not shown on any form. */

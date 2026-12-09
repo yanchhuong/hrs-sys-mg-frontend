@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { Calculator, Loader2, CalendarDays } from 'lucide-react';
 
 import * as alApi from '../../api/alRemain';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney } from '../../utils/payrollMoney';
 import {
   Dialog,
   DialogContent,
@@ -31,10 +31,6 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated?: () => void;
-}
-
-function money(n: number): string {
-  return `$${formatMoney(n)}`;
 }
 
 /** "2026-01" → "Jan '26" (single-year window keeps the column header
@@ -83,6 +79,10 @@ export function AlRemainDialog({ open, onOpenChange, onCreated }: Props) {
   const [year, setYear] = useState<number>(currentYear);
   const [period, setPeriod] = useState<Period>(defaultPeriod());
   const [preview, setPreview] = useState<alApi.AlRemainPreview | null>(null);
+  // v-payroll-primary-currency — every amount in the preview and the
+  // batch is in the payroll (primary) currency the server names; an
+  // older API without `currency` means dollars.
+  const money = (n: number | null | undefined) => payrollMoney(n, preview?.currency || 'USD');
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   /** Per-row include toggle keyed by employeeId. Seeded from eligible rows. */

@@ -34,30 +34,20 @@ import { usePagination } from '../../hooks/usePagination';
 import { useConfirm } from '../../context/ConfirmContext';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { ListEmpty, ListError } from '../common/ListStates';
-import * as currencyApi from '../../api/currencySettings';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { DropdownSelect } from '../common/DropdownSelect';
 
 /** Property prices carry no currency of their own — they're entered in
  *  the tenant's primary currency, so render them with that code instead
- *  of a hard-coded "$" (a KHR tenant used to see "$40000.00"). */
-function makePriceFormatter(code: string) {
-  const sym = currencyApi.currencySymbol(code);
-  return (n: number | null | undefined): string => {
-    const num = formatMoneyForCurrency(n, code);
-    return sym === code ? `${code} ${num}` : code === 'KHR' ? `${sym} ${num}` : `${sym}${num}`;
-  };
-}
+ *  of a hard-coded "$" (a KHR tenant used to see "$40000.00"). The
+ *  primary comes from usePrimaryCurrency, open to every signed-in user —
+ *  the settings read needed settings:view and fell back to "$". */
 function usePrimaryPriceFormatter() {
-  const [code, setCode] = useState('USD');
-  useEffect(() => {
-    let alive = true;
-    currencyApi.get()
-      .then(s => { if (alive && s?.primaryCurrency) setCode(s.primaryCurrency); })
-      .catch(() => { /* keep USD fallback */ });
-    return () => { alive = false; };
-  }, []);
-  return useMemo(() => makePriceFormatter(code), [code]);
+  const { primary } = usePrimaryCurrency();
+  return useMemo(
+    () => (n: number | null | undefined): string => formatCurrencyAmount(n, primary),
+    [primary]);
 }
 
 /**

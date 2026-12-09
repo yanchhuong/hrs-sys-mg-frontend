@@ -46,7 +46,7 @@ import * as increasesApi from '../../api/increases';
 import * as employeesApi from '../../api/employees';
 import * as contractsApi from '../../api/contracts';
 import * as categoriesApi from '../../api/payrollCategories';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney, payrollMoneyByCurrency, payrollSymbol } from '../../utils/payrollMoney';
 import { USE_MOCKS } from '../../api/client';
 import { TrendingUp, Plus, User as UserIcon, Search, Settings, Eye, Pencil } from 'lucide-react';
 import { statusBadgeClass } from '../../utils/statusTones';
@@ -84,6 +84,7 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
+    salaryCurrency: e.salaryCurrency ?? 'USD',
     managerId: e.managerId ?? undefined,
     profileImage: e.profileImage ?? undefined,
     gender: (e.gender === 'male' || e.gender === 'female') ? e.gender : undefined,
@@ -132,16 +133,17 @@ const UNIT_LABEL: Record<'amount' | 'percentage' | 'day', string> = {
   day:        'Day(s)',
 };
 
-function formatIncreaseAmount(inc: SalaryIncrease, locale = false): string {
+function formatIncreaseAmount(inc: SalaryIncrease, locale = false, currency?: string | null): string {
   const unit = inc.unit ?? (inc.isPercentage ? 'percentage' : 'amount');
-  // Currency uses formatMoney (#,###.00); day / percentage keep a plain
+  // A fixed amount is in the employee's own salary currency (riel / won
+  // whole); day / percentage keep a plain
   // number since they're not amounts (e.g. "7.5 days", "10%"). The
   // `locale` flag is retained for callers that still pass it but the
   // formatting is now driven by the unit.
   void locale;
   if (unit === 'day')        return `${inc.amount} days`;
   if (unit === 'percentage') return `${inc.amount}%`;
-  return `$${formatMoney(inc.amount)}`;
+  return payrollMoney(inc.amount, currency);
 }
 
 const CATEGORY_COLORS = [
@@ -364,6 +366,9 @@ export function Increase() {
     const end = contractEndByEmpId[newEmployeeId];
     if (end) setNewEffectiveDate(end);
   }, [isFdcSeverance, newEmployeeId, contractEndByEmpId, editingId]);
+
+  // A fixed amount is in the picked employee's salary currency.
+  const newEmpCcy = employees.find(e => ((e as { apiId?: string }).apiId ?? e.id) === newEmployeeId)?.salaryCurrency;
 
   const handleAddIncrease = async () => {
     // In multi-target mode (% / day) we ignore the single-picker value and
@@ -829,7 +834,7 @@ export function Increase() {
                   <Select value={newUnit} onValueChange={(v) => setNewUnit(v as 'amount' | 'percentage' | 'day')}>
                     <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="amount">Fixed Amount ($)</SelectItem>
+                      <SelectItem value="amount">Fixed Amount ({payrollSymbol(newEmpCcy)})</SelectItem>
                       <SelectItem value="percentage">Percentage (%)</SelectItem>
                       <SelectItem value="day">Day(s)</SelectItem>
                     </SelectContent>
@@ -957,15 +962,19 @@ export function Increase() {
           // Flat-amount rows contribute to the dollar total; percentage /
           // day-formula rows can't be summed in one currency, so we show
           // their count below the total instead.
-          const total = rows
+          // Summed per salary currency — dollars and riel never add up.
+          const total = payrollMoneyByCurrency(rows
             .filter((i) => (i.unit ?? (i.isPercentage ? 'percentage' : 'amount')) === 'amount')
-            .reduce((sum, i) => sum + i.amount, 0);
+            .map((i) => ({
+              amount: i.amount,
+              currency: employees.find(e => e.id === i.employeeId || (e as { apiId?: string }).apiId === i.employeeId)?.salaryCurrency,
+            })));
           return (
             <StatCard
               key={cat.id}
               label={cat.label}
               value={count}
-              hint={total > 0 ? `$${formatMoney(total)} total in flat-amount rows` : 'No entries yet'}
+              hint={total ? `${total} total in flat-amount rows` : 'No entries yet'}
               icon={TrendingUp}
               tone="green"
             />
@@ -1073,7 +1082,7 @@ export function Increase() {
                       {UNIT_LABEL[increase.unit ?? (increase.isPercentage ? 'percentage' : 'amount')]}
                     </TableCell>
                     <TableCell className="font-semibold text-green-600 text-right">
-                      +{formatIncreaseAmount(increase)}
+                      +{formatIncreaseAmount(increase, false, employee?.salaryCurrency)}
                     </TableCell>
                     <TableCell className="text-xs text-gray-600">
                       {formatDate(increase.effectiveDate)}
@@ -1174,7 +1183,7 @@ export function Increase() {
                   </DetailRow>
                   <DetailRow label="Amount">
                     <span className="font-semibold text-green-700">
-                      +{formatIncreaseAmount(detailsTarget, true)}
+                      +{formatIncreaseAmount(detailsTarget, true, employee?.salaryCurrency)}
                     </span>
                   </DetailRow>
                   <DetailRow label="Effective Date">

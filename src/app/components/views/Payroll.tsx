@@ -1,6 +1,5 @@
 import { useMemo, useState, useEffect } from 'react';
 import { loadPayrollCategories } from '../../utils/payrollCategories';
-import { formatMoney } from '../../utils/format';
 import { useAuth } from '../../context/AuthContext';
 import { mockPayroll, mockEmployees } from '../../data/mockData';
 import { mockPayrollBatches } from '../../data/settingsData';
@@ -84,6 +83,8 @@ import { useI18n } from '../../i18n/I18nContext';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { statusBadgeClass } from '../../utils/statusTones';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { payrollConvert, roundPayrollLine, PayrollRateError, missingRateMessage, payrollMoney } from '../../utils/payrollMoney';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 
 // ---------------------------------------------------------------------------
 // API → UI adapters
@@ -129,6 +130,8 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     // V383 — own payout frequency (null = company default). Decides
     // which Generate Payroll batch kind the employee is paid in.
     payFrequency: e.payFrequency || null,
+    // V438 — the salary's own currency; payroll converts it.
+    salaryCurrency: e.salaryCurrency ?? 'USD',
   };
 }
 
@@ -313,6 +316,32 @@ export function Payroll() {
   // the downloaded template. Loaded once on mount; in mock mode we ship a
   // hard-coded mirror of the NBC defaults so the math still demos.
   const [taxSettings, setTaxSettings] = useState<settingsApi.PayrollTaxSettings | null>(null);
+  // v-payroll-primary-currency — a new batch is made in this currency.
+  const primaryCcy = usePrimaryCurrency();
+  /** The upload / generate preview is in the batch-to-be's currency. */
+  const previewMoney = (n: number) => payrollMoney(n, primaryCcy.primary);
+  /** Per-currency sums shown in the primary, any other currency under it
+   *  ("+ $1,200.00") — runs before V438 stay in USD. */
+  const totalsByCcy = <T,>(rows: T[], ccyOf: (r: T) => string | null | undefined, pick: (r: T) => number) => {
+    const m: Record<string, number> = {};
+    for (const r of rows) {
+      const c = (ccyOf(r) || 'USD').toUpperCase();
+      m[c] = (m[c] ?? 0) + (Number(pick(r)) || 0);
+    }
+    const p = (primaryCcy.primary || 'USD').toUpperCase();
+    const rest = Object.entries(m)
+      .filter(([c, n]) => c !== p && Math.abs(n) >= 0.005)
+      .map(([c, n]) => `+ ${payrollMoney(n, c)}`).join(' · ');
+    return { value: payrollMoney(m[p] ?? 0, p), sub: rest || undefined };
+  };
+  /** Per-day pay's monthly base, in the batch's currency: the employee's
+   *  standing base when their salary is in it, else the base the batch
+   *  was generated with (already converted). */
+  const adjustMonthlyBase = (
+    emp: Employee | undefined, item: { baseSalary?: number | null }, fallback: number, batchCcy: string | null | undefined,
+  ) => emp && (emp.salaryCurrency || 'USD') === (batchCcy || 'USD')
+    ? Number(emp.baseSalary ?? 0)
+    : Number(item.baseSalary ?? fallback);
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedBatch, setSelectedBatch] = useState<PayrollBatch | null>(null);
@@ -1008,7 +1037,8 @@ export function Payroll() {
         monthYear: isPeriodBatch(batchType) ? periodFrom.slice(0, 7) : monthYear,
         type: batchType,
         subject: batchName,
-        currency: 'USD',
+        // The template's figures are in the primary (handleComposeBatch).
+        currency: primaryCcy.primary || 'USD',
         approverIds: batchApproverIds.some(Boolean) ? batchApproverIds.filter(Boolean) : undefined,
         items,
         ...(isPeriodBatch(batchType) ? { periodStart: periodFrom, periodEnd: periodTo } : {}),
@@ -1429,7 +1459,23 @@ export function Payroll() {
       ? workDaysInRange(periodFromIso, periodToIso, attendanceGeneral.weekendDays, attendanceGeneral.halfDayDays)
       : 0;
     const share = isPeriod ? (stdDays > 0 ? periodDays / stdDays : 0) : 1;
-    const r2 = (n: number) => Math.round(n * 100) / 100;
+    // v-payroll-primary-currency — the batch is made in the company's
+    // primary currency. Every line rounds by it (riel / won to the
+    // nearest 100, others to the cent) and each employee's salary,
+    // increases and deductions convert from the salary's own currency.
+    const payCcy = (primaryCcy.primary || 'USD').toUpperCase();
+    const payRates = {
+      khrPerUsd: taxSettings?.khrPerUsd,
+      company: { primary: primaryCcy.primary, secondary: primaryCcy.secondary, rate: primaryCcy.rate },
+    };
+    const r2 = (n: number) => roundPayrollLine(n, payCcy);
+    /** An amount in the employee's salary currency, in the batch's. */
+    const inPay = (emp: Employee, n: number): number => {
+      const from = (emp.salaryCurrency || 'USD').toUpperCase();
+      const v = payrollConvert(n, from, payCcy, payRates);
+      if (v == null) throw new PayrollRateError(missingRateMessage(from, payCcy));
+      return v;
+    };
 
     // Only active employees in the template — terminated / inactive rows
     // would just clutter the upload sheet with zero-amount lines — and
@@ -1440,6 +1486,19 @@ export function Payroll() {
       toast.error(`No active employee is paid ${payFrequencyLabel(frequencyOfBatchType(batchType)).toLowerCase()}. `
         + 'Change the payout type in Payroll Settings, or set it on the employee.');
       return;
+    }
+    if (!primaryCcy.known) {
+      toast.error('Currency settings are still loading — try again in a moment.');
+      return;
+    }
+    // A salary no rate can bring into the batch currency stops the run
+    // here, rather than being paid at face value.
+    for (const emp of activeEmployees) {
+      const from = (emp.salaryCurrency || 'USD').toUpperCase();
+      if (payrollConvert(1, from, payCcy, payRates) == null) {
+        toast.error(missingRateMessage(from, payCcy));
+        return;
+      }
     }
 
     // Settings decide what takes part: a category must be enabled under
@@ -1457,10 +1516,11 @@ export function Payroll() {
         c.kind === kind && (c.code.toLowerCase() === v || c.label.toLowerCase() === v),
       )?.code ?? null;
     };
-    /** A percentage row is a share of the employee's base salary. */
-    const moneyOf = (base: number, amount: unknown, isPct: boolean) => {
+    /** A percentage row is a share of the employee's base salary; both
+     *  in the salary currency, the result in the batch's. */
+    const moneyOf = (emp: Employee, amount: unknown, isPct: boolean) => {
       const n = Number(amount || 0);
-      return isPct ? Math.round(((base || 0) * n / 100) * 100) / 100 : n;
+      return isPct ? r2(inPay(emp, (emp.baseSalary || 0) * n / 100)) : inPay(emp, n);
     };
 
     // Resolve the canonical earnings codes (basic / allowances / ot) from
@@ -1529,10 +1589,13 @@ export function Payroll() {
      * (Cambodia TOS rule). Caller is responsible for resolving dependent
      * count from {@link Employee.maritalStatus} / {@link Employee.numberOfChildren}.
      */
-    const computeTosUsd = (grossUsd: number, dependents: number): number => {
-      if (!taxSettings || !(taxSettings.khrPerUsd > 0)) return 0;
+    const computeTos = (gross: number, dependents: number): number => {
+      if (!taxSettings) return 0;
       if (!taxSettings.brackets || taxSettings.brackets.length === 0) return 0;
-      const grossKhr = grossUsd * taxSettings.khrPerUsd;
+      // Brackets are in riel: price the batch-currency gross in riel.
+      // A dollar batch with no riel rate set leaves tax at 0, as before.
+      const grossKhr = payrollConvert(gross, payCcy, 'KHR', payRates);
+      if (grossKhr == null) return 0;
       const taxableKhr = Math.max(0, grossKhr - dependents * 150000);
       const sorted = [...taxSettings.brackets].sort((a, b) => Number(a.fromAmount) - Number(b.fromAmount));
       const bracket = sorted.find(b => {
@@ -1545,7 +1608,8 @@ export function Payroll() {
         0,
         (taxableKhr * Number(bracket.ratePercent) / 100) - Number(bracket.excessAmount),
       );
-      return Math.round((taxKhr / Number(taxSettings.khrPerUsd)) * 100) / 100;
+      const out = payrollConvert(taxKhr, 'KHR', payCcy, payRates);
+      return out == null ? 0 : r2(out);
     };
 
     /**
@@ -1564,12 +1628,13 @@ export function Payroll() {
      */
     const NSSF_CONTRIBUTORY_CAP_KHR = 1_200_000;
     const NSSF_EMPLOYEE_RATE = 0.02; // 2% — employee pension portion, first 5 years
-    const computeNssfUsd = (grossUsd: number): number => {
-      if (!taxSettings || !(taxSettings.khrPerUsd > 0)) return 0;
-      const grossKhr = grossUsd * taxSettings.khrPerUsd;
+    const computeNssf = (gross: number): number => {
+      const grossKhr = payrollConvert(gross, payCcy, 'KHR', payRates);
+      if (grossKhr == null) return 0;
       const contributoryKhr = Math.min(grossKhr, NSSF_CONTRIBUTORY_CAP_KHR);
       const nssfKhr = contributoryKhr * NSSF_EMPLOYEE_RATE;
-      return Math.round((nssfKhr / Number(taxSettings.khrPerUsd)) * 100) / 100;
+      const out = payrollConvert(nssfKhr, 'KHR', payCcy, payRates);
+      return out == null ? 0 : r2(out);
     };
 
     /** Dependents = (claimSpouse ? 1 : 0) + numberOfChildren — both
@@ -1728,7 +1793,7 @@ export function Payroll() {
       if (!emp) continue;
       const apiId = (emp as { apiId?: string }).apiId ?? emp.id;
       const pay = otPayFor(
-        emp.baseSalary || 0,
+        inPay(emp, emp.baseSalary || 0),
         Number(r.hours || 0),
         r.isWeekend,
         r.isHoliday,
@@ -1758,7 +1823,7 @@ export function Payroll() {
       // Weekly / Daily: a recurring (monthly) deduction is paid at the
       // period's share; a one-off dated in the period in full.
       const dScale = isPeriod && d.isRecurring ? share : 1;
-      bucket[code] = Math.round(((bucket[code] ?? 0) + moneyOf(emp.baseSalary, d.amount, !!d.isPercentage) * dScale) * 100) / 100;
+      bucket[code] = r2((bucket[code] ?? 0) + moneyOf(emp, d.amount, !!d.isPercentage) * dScale);
       deductionsByApiId.set(apiId, bucket);
     }
 
@@ -1793,7 +1858,7 @@ export function Payroll() {
       // Same rule as deductions: monthly-recurring at the period's share.
       const iScale = isPeriod && inc.recurrence === 'monthly' ? share : 1;
       const bucket = increasesByApiId.get(apiId) ?? {};
-      bucket[code] = Math.round(((bucket[code] ?? 0) + moneyOf(emp.baseSalary, inc.amount, isPct) * iScale) * 100) / 100;
+      bucket[code] = r2((bucket[code] ?? 0) + moneyOf(emp, inc.amount, isPct) * iScale);
       increasesByApiId.set(apiId, bucket);
     }
 
@@ -1811,9 +1876,10 @@ export function Payroll() {
     for (const emp of activeEmployees) {
       const apiId = (emp as { apiId?: string }).apiId ?? emp.id;
       const earnRow: Record<string, number> = { ...(increasesByApiId.get(apiId) ?? {}) };
-      const base = emp.baseSalary || 0;
-      const pa   = (emp as { positionAllowance?: number }).positionAllowance ?? 0;
-      const ea   = (emp as { evaluationAllowance?: number }).evaluationAllowance ?? 0;
+      // The employee's figures, in the batch currency.
+      const base = inPay(emp, emp.baseSalary || 0);
+      const pa   = inPay(emp, (emp as { positionAllowance?: number }).positionAllowance ?? 0);
+      const ea   = inPay(emp, (emp as { evaluationAllowance?: number }).evaluationAllowance ?? 0);
 
       if (isFirstSalaryBatch) {
         // Split-pay mid-month payslip: single "1st Salary" line at 50%
@@ -1821,15 +1887,15 @@ export function Payroll() {
         // typically don't apply mid-month; they remain in earnRow if
         // they were attached on a 1st-half date, but the three standing
         // earnings are intentionally absent.
-        const firstSalary = Math.round(((base + pa + ea) / 2) * 100) / 100;
+        const firstSalary = r2((base + pa + ea) / 2);
         if (firstSalaryCode) earnRow[firstSalaryCode] = firstSalary;
       } else {
         // Weekly / Daily pay the monthly figures at the period's share.
-        earnRow[BASIC_KEY]      = isPeriod ? r2(base * share) : base;
-        earnRow[POSITION_KEY]   = isPeriod ? r2(pa * share)   : pa;
-        earnRow[EVALUATION_KEY] = isPeriod ? r2(ea * share)   : ea;
+        earnRow[BASIC_KEY]      = r2(isPeriod ? base * share : base);
+        earnRow[POSITION_KEY]   = r2(isPeriod ? pa * share   : pa);
+        earnRow[EVALUATION_KEY] = r2(isPeriod ? ea * share   : ea);
       }
-      if (otCode)        earnRow[otCode]        = Math.round((otTotalByApiId.get(apiId) ?? 0) * 100) / 100;
+      if (otCode)        earnRow[otCode]        = r2(otTotalByApiId.get(apiId) ?? 0);
       // Seniority Indemnity is computed by the dedicated "Compute
       // Seniority Indemnity" dialog (June + December). The category
       // default is a day count (7.5), which the template util would
@@ -1850,7 +1916,7 @@ export function Payroll() {
       const dedBucket: Record<string, number> = isFirstSalaryBatch
         ? {}
         : { ...(deductionsByApiId.get(apiId) ?? {}) };
-      const grossUsd = Object.values(earnRow).reduce(
+      const gross = Object.values(earnRow).reduce(
         (s, n) => s + (Number.isFinite(Number(n)) ? Number(n) : 0),
         0,
       );
@@ -1858,8 +1924,8 @@ export function Payroll() {
         // TOS brackets are monthly: on a Weekly / Daily batch, price the
         // month this gross is a share of, then take that share back.
         dedBucket[taxCode] = isPeriod
-          ? (share > 0 ? r2(computeTosUsd(grossUsd / share, dependentsFor(emp)) * share) : 0)
-          : computeTosUsd(grossUsd, dependentsFor(emp));
+          ? (share > 0 ? r2(computeTos(gross / share, dependentsFor(emp)) * share) : 0)
+          : computeTos(gross, dependentsFor(emp));
       }
       // NSSF — 2% of min(gross_khr, 1,200,000 KHR cap), converted back
       // to USD. Same "don't stomp manual" guard as Tax so an HR-entered
@@ -1869,8 +1935,8 @@ export function Payroll() {
       if (!isFirstSalaryBatch && nssfDeductionCode && !(dedBucket[nssfDeductionCode] > 0)) {
         // NSSF's 1.2M KHR cap is monthly too — same share treatment.
         dedBucket[nssfDeductionCode] = isPeriod
-          ? (share > 0 ? r2(computeNssfUsd(grossUsd / share) * share) : 0)
-          : computeNssfUsd(grossUsd);
+          ? (share > 0 ? r2(computeNssf(gross / share) * share) : 0)
+          : computeNssf(gross);
       }
       // 2nd Salary clawback: deduct the half already paid mid-month so
       // the take-home only reflects the remaining half. Recomputed from
@@ -1878,7 +1944,7 @@ export function Payroll() {
       // user's "recompute" decision — keeps the flow deterministic even
       // if no 1st-half batch exists.
       if (isSecondSalaryBatch && firstSalaryDeductionCode) {
-        dedBucket[firstSalaryDeductionCode] = Math.round(((base + pa + ea) / 2) * 100) / 100;
+        dedBucket[firstSalaryDeductionCode] = r2((base + pa + ea) / 2);
       }
       deductionsByEmployee[emp.id] = dedBucket;
     }
@@ -1915,7 +1981,7 @@ export function Payroll() {
     }
     const items: payrollApi.CreateBatchItem[] = activeEmployees.map(emp => ({
       employeeId: (emp as { apiId?: string }).apiId ?? emp.id,
-      baseSalary: emp.baseSalary,
+      baseSalary: r2(inPay(emp, emp.baseSalary || 0)),
       earnings: earningsByEmployee[emp.id] ?? {},
       deductionsBreakdown: deductionsByEmployee[emp.id] ?? {},
     }));
@@ -1925,7 +1991,7 @@ export function Payroll() {
         monthYear,
         type: batchType,
         subject: batchName.trim(),
-        currency: 'USD',
+        currency: payCcy,
         approverIds: batchApproverIds.some(Boolean) ? batchApproverIds.filter(Boolean) : undefined,
         items,
         ...(isPeriod ? { periodStart: periodFromIso, periodEnd: periodToIso } : {}),
@@ -2000,7 +2066,7 @@ export function Payroll() {
       const emp = employees.find(
         e => e.id === adjustTarget.employeeId || (e as Employee).apiId === adjustTarget.employeeId,
       );
-      const monthlyBase = Number(emp?.baseSalary ?? adjustTarget.baseSalary ?? base);
+      const monthlyBase = adjustMonthlyBase(emp, adjustTarget, base, selectedBatch.currency);
       const std = calcStandardWorkDays(
         adjustTarget.month ?? selectedBatch.monthYear,
         attendanceGeneral.weekendDays,
@@ -2013,7 +2079,7 @@ export function Payroll() {
         // apply to a short-stint payout. Total earnings and net
         // salary land at the prorated base; deductions go to zero.
         const factor = wdNum / std;
-        base = Math.round(monthlyBase * factor * 100) / 100;
+        base = roundPayrollLine(monthlyBase * factor, selectedBatch.currency);
         proratedTotalEarnings = base;
         proratedDeductions = 0;
       }
@@ -2381,19 +2447,19 @@ export function Payroll() {
                             <div>
                               <p className="text-xs text-gray-600">Total Net Salary</p>
                               <p className={`text-lg font-bold ${totalNet === 0 ? 'text-gray-400' : ''}`}>
-                                ${formatMoney(totalNet)}
+                                {previewMoney(totalNet)}
                               </p>
                             </div>
                             <div>
                               <p className="text-xs text-gray-600">Total Earnings</p>
                               <p className={`text-lg font-bold ${totalEarnings === 0 ? 'text-gray-400' : 'text-green-600'}`}>
-                                ${formatMoney(totalEarnings)}
+                                {previewMoney(totalEarnings)}
                               </p>
                             </div>
                             <div>
                               <p className="text-xs text-gray-600">Total Deductions</p>
                               <p className={`text-lg font-bold ${totalDeductions === 0 ? 'text-gray-400' : 'text-red-600'}`}>
-                                ${formatMoney(totalDeductions)}
+                                {previewMoney(totalDeductions)}
                               </p>
                             </div>
                           </div>
@@ -2434,9 +2500,9 @@ export function Payroll() {
                                       <td className={`sticky left-[130px] px-3 py-2 whitespace-nowrap z-10 ${rowBg}`}>
                                         {emp.employeeName}
                                       </td>
-                                      <td className="text-right px-3 py-2 whitespace-nowrap text-green-700">${formatMoney(emp.totalEarnings)}</td>
-                                      <td className="text-right px-3 py-2 whitespace-nowrap text-red-700">${formatMoney(emp.totalDeductions)}</td>
-                                      <td className={`text-right px-3 py-2 whitespace-nowrap font-semibold ${emp.netSalary < 0 ? 'text-red-700' : ''}`}>${formatMoney(emp.netSalary)}</td>
+                                      <td className="text-right px-3 py-2 whitespace-nowrap text-green-700">{previewMoney(emp.totalEarnings)}</td>
+                                      <td className="text-right px-3 py-2 whitespace-nowrap text-red-700">{previewMoney(emp.totalDeductions)}</td>
+                                      <td className={`text-right px-3 py-2 whitespace-nowrap font-semibold ${emp.netSalary < 0 ? 'text-red-700' : ''}`}>{previewMoney(emp.netSalary)}</td>
                                     </tr>
                                   );
                                 })}
@@ -2709,13 +2775,13 @@ export function Payroll() {
                       <div className="bg-green-50 p-6 rounded-lg">
                         <p className="text-sm text-gray-600 mb-2">Total Earnings</p>
                         <p className="text-3xl font-bold text-green-600">
-                          ${formatMoney(previewData.employees.reduce((sum, emp) => sum + emp.totalEarnings, 0))}
+                          {previewMoney(previewData.employees.reduce((sum, emp) => sum + emp.totalEarnings, 0))}
                         </p>
                       </div>
                       <div className="bg-blue-50 p-6 rounded-lg">
                         <p className="text-sm text-gray-600 mb-2">Total Net Salary</p>
                         <p className="text-3xl font-bold text-blue-600">
-                          ${formatMoney(previewData.employees.reduce((sum, emp) => sum + emp.netSalary, 0))}
+                          {previewMoney(previewData.employees.reduce((sum, emp) => sum + emp.netSalary, 0))}
                         </p>
                       </div>
                     </div>
@@ -2760,14 +2826,14 @@ export function Payroll() {
                                 <td className={`px-4 py-3 font-semibold text-sm border-r sticky left-[48px] ${rowBg}`}>{emp.employeeNo}</td>
                                 <td className={`px-4 py-3 text-sm border-r sticky left-[148px] ${rowBg}`}>{emp.employeeName}</td>
                                 {earningCategories.map((c) => (
-                                  <td key={`e-${idx}-${c.id}`} className="px-4 py-3 text-sm whitespace-nowrap">${formatMoney(emp.earnings?.[c.code] ?? 0)}</td>
+                                  <td key={`e-${idx}-${c.id}`} className="px-4 py-3 text-sm whitespace-nowrap">{previewMoney(emp.earnings?.[c.code] ?? 0)}</td>
                                 ))}
-                                <td className="px-4 py-3 text-sm font-bold text-green-700 whitespace-nowrap bg-green-50 border-l-2 border-green-300">${formatMoney(emp.totalEarnings)}</td>
+                                <td className="px-4 py-3 text-sm font-bold text-green-700 whitespace-nowrap bg-green-50 border-l-2 border-green-300">{previewMoney(emp.totalEarnings)}</td>
                                 {deductionCategories.map((c) => (
-                                  <td key={`d-${idx}-${c.id}`} className="px-4 py-3 text-sm whitespace-nowrap">${formatMoney(emp.deductions?.[c.code] ?? 0)}</td>
+                                  <td key={`d-${idx}-${c.id}`} className="px-4 py-3 text-sm whitespace-nowrap">{previewMoney(emp.deductions?.[c.code] ?? 0)}</td>
                                 ))}
-                                <td className="px-4 py-3 text-sm font-bold text-red-700 whitespace-nowrap bg-red-50 border-l-2 border-red-300">${formatMoney(emp.totalDeductions)}</td>
-                                <td className={`px-4 py-3 text-sm font-bold whitespace-nowrap bg-blue-50 border-l-2 border-blue-300 ${emp.netSalary < 0 ? 'text-red-700' : 'text-blue-700'}`}>${formatMoney(emp.netSalary)}</td>
+                                <td className="px-4 py-3 text-sm font-bold text-red-700 whitespace-nowrap bg-red-50 border-l-2 border-red-300">{previewMoney(emp.totalDeductions)}</td>
+                                <td className={`px-4 py-3 text-sm font-bold whitespace-nowrap bg-blue-50 border-l-2 border-blue-300 ${emp.netSalary < 0 ? 'text-red-700' : 'text-blue-700'}`}>{previewMoney(emp.netSalary)}</td>
                               </tr>
                             );
                             })}
@@ -2861,25 +2927,27 @@ export function Payroll() {
         // batches (adminPayrollItems — loaded for the last 12 months).
         const periodBatchIds = new Set(periodBatches.map(b => b.id));
         const periodItems = adminPayrollItems.filter(it => periodBatchIds.has(it.batchId));
+        // v-payroll-primary-currency — each run in its own currency,
+        // shown in the primary with any other currency under it.
         const totalPayroll = USE_MOCKS
-          ? payrollRecords.reduce((sum, p) => sum + p.totalPay, 0)
-          : periodBatches.reduce((sum, b) => sum + b.netSalary, 0);
+          ? totalsByCcy(payrollRecords, p => p.currency, p => p.totalPay)
+          : totalsByCcy(periodBatches, b => b.currency, b => b.netSalary);
         const totalBase = USE_MOCKS
-          ? payrollRecords.reduce((sum, p) => sum + p.baseSalary, 0)
-          : periodItems.reduce((sum, it) => sum + Number(it.baseSalary ?? 0), 0);
+          ? totalsByCcy(payrollRecords, p => p.currency, p => p.baseSalary)
+          : totalsByCcy(periodItems, it => it.currency, it => Number(it.baseSalary ?? 0));
         const totalOt = USE_MOCKS
-          ? payrollRecords.reduce((sum, p) => sum + p.otPay, 0)
-          : periodItems.reduce((sum, it) => sum + Number(it.otPay ?? 0), 0);
+          ? totalsByCcy(payrollRecords, p => p.currency, p => p.otPay)
+          : totalsByCcy(periodItems, it => it.currency, it => Number(it.otPay ?? 0));
         const totalDeductions = USE_MOCKS
-          ? payrollRecords.reduce((sum, p) => sum + p.deductions, 0)
-          : periodBatches.reduce((sum, b) => sum + b.deductions, 0);
+          ? totalsByCcy(payrollRecords, p => p.currency, p => p.deductions)
+          : totalsByCcy(periodBatches, b => b.currency, b => b.deductions);
         const itemsHint = USE_MOCKS ? undefined : 'Summed from payslips of the last 12 months.';
         return (
         <div className="stat-strip stat-cols-4">
-          <StatCard label="Total Payroll"    value={`$${formatMoney(totalPayroll)}`}    icon={Wallet}     tone="purple" />
-          <StatCard label="Base Salaries"    value={`$${formatMoney(totalBase)}`}       icon={DollarSign} tone="green" hint={itemsHint} />
-          <StatCard label="OT Payments"      value={`$${formatMoney(totalOt)}`}         icon={Clock}      tone="blue"  hint={itemsHint} />
-          <StatCard label="Total Deductions" value={`$${formatMoney(totalDeductions)}`} icon={Coins}      tone="red" />
+          <StatCard label="Total Payroll"    value={totalPayroll.value}    sub={totalPayroll.sub}    icon={Wallet}     tone="purple" />
+          <StatCard label="Base Salaries"    value={totalBase.value}       sub={totalBase.sub}       icon={DollarSign} tone="green" hint={itemsHint} />
+          <StatCard label="OT Payments"      value={totalOt.value}         sub={totalOt.sub}         icon={Clock}      tone="blue"  hint={itemsHint} />
+          <StatCard label="Total Deductions" value={totalDeductions.value} sub={totalDeductions.sub} icon={Coins}      tone="red" />
         </div>
         );
       })()}
@@ -2893,14 +2961,14 @@ export function Payroll() {
               (never "$0") when nothing is on file. */}
           <StatCard
             label="Base Salary"
-            value={`$${formatMoney(currentEmployee.baseSalary)}`}
+            value={payrollMoney(currentEmployee.baseSalary, currentEmployee.salaryCurrency)}
             icon={DollarSign}
             tone="green"
             hint="Per month · configured on your profile"
           />
           <StatCard
             label="Last Payment"
-            value={payrollRecords[0] ? `$${formatMoney(payrollRecords[0].totalPay)}` : '—'}
+            value={payrollRecords[0] ? payrollMoney(payrollRecords[0].totalPay, payrollRecords[0].currency) : '—'}
             icon={Wallet}
             tone="purple"
             hint={payrollRecords[0]
@@ -2910,11 +2978,12 @@ export function Payroll() {
           {(() => {
             const currentYear = String(new Date().getFullYear());
             const annualRecords = payrollRecords.filter(r => r.month?.startsWith(currentYear));
-            const total = annualRecords.reduce((s, r) => s + (r.totalPay ?? 0), 0);
+            const total = totalsByCcy(annualRecords, r => r.currency, r => r.totalPay ?? 0);
             return (
               <StatCard
                 label="Total Annual Payroll"
-                value={annualRecords.length > 0 ? `$${formatMoney(total)}` : '—'}
+                value={annualRecords.length > 0 ? total.value : '—'}
+                sub={annualRecords.length > 0 ? total.sub : undefined}
                 icon={Coins}
                 tone="amber"
                 hint={annualRecords.length > 0
@@ -3074,7 +3143,7 @@ export function Payroll() {
                       </TableCell>
                       <TableCell className="text-right text-sm">{batch.totalEmployees}</TableCell>
                       <TableCell className="text-right font-semibold text-sm">
-                        ${formatMoney(batch.netSalary)}
+                        {payrollMoney(batch.netSalary, batch.currency)}
                       </TableCell>
                       <TableCell className="text-[11px] text-gray-600 leading-snug">
                         <p>📥 {uploaderName} · {formatDateTime(batch.uploadedAt)}</p>
@@ -3193,9 +3262,9 @@ export function Payroll() {
                     </TableCell>
                     <TableCell className="text-sm">{record.payrollAccount || '-'}</TableCell>
                     <TableCell>{record.currency}</TableCell>
-                    <TableCell className="font-semibold">${formatMoney(record.totalPay)}</TableCell>
-                    <TableCell className="text-green-600">${formatMoney(record.totalEarnings)}</TableCell>
-                    <TableCell className="text-red-600">${formatMoney(record.deductions)}</TableCell>
+                    <TableCell className="font-semibold">{payrollMoney(record.totalPay, record.currency)}</TableCell>
+                    <TableCell className="text-green-600">{payrollMoney(record.totalEarnings, record.currency)}</TableCell>
+                    <TableCell className="text-red-600">{payrollMoney(record.deductions, record.currency)}</TableCell>
                     {/* Who last edited THIS slip. The per-row amount edit and the
                         per-row remark each PATCH a single item, so the batch-level
                         modifier cannot answer it. Same AuditCell as the batch table. */}
@@ -3361,9 +3430,9 @@ export function Payroll() {
           <CardContent>
             <div className="stat-strip stat-cols-4 mb-6">
               <StatCard label="Total Employees" value={`${selectedBatch.totalEmployees} person`}            icon={Package}    tone="purple" />
-              <StatCard label="Net Salary"      value={`$${formatMoney(selectedBatch.netSalary)}`}      icon={Wallet}     tone="blue" />
-              <StatCard label="Total Earnings"  value={`$${formatMoney(selectedBatch.totalEarnings)}`}  icon={DollarSign} tone="green" />
-              <StatCard label="Deductions"      value={`$${formatMoney(selectedBatch.deductions)}`}     icon={Coins}      tone="red" />
+              <StatCard label="Net Salary"      value={payrollMoney(selectedBatch.netSalary, selectedBatch.currency)}      icon={Wallet}     tone="blue" />
+              <StatCard label="Total Earnings"  value={payrollMoney(selectedBatch.totalEarnings, selectedBatch.currency)}  icon={DollarSign} tone="green" />
+              <StatCard label="Deductions"      value={payrollMoney(selectedBatch.deductions, selectedBatch.currency)}     icon={Coins}      tone="red" />
             </div>
 
             {(() => {
@@ -3702,9 +3771,9 @@ export function Payroll() {
                           }}
                         />
                       </TableCell>
-                      <TableCell className="font-semibold">${formatMoney(record.totalPay)}</TableCell>
-                      <TableCell className="text-green-600">${formatMoney(record.totalEarnings)}</TableCell>
-                      <TableCell className="text-red-600">${formatMoney(record.deductions)}</TableCell>
+                      <TableCell className="font-semibold">{payrollMoney(record.totalPay, record.currency ?? selectedBatch?.currency)}</TableCell>
+                      <TableCell className="text-green-600">{payrollMoney(record.totalEarnings, record.currency ?? selectedBatch?.currency)}</TableCell>
+                      <TableCell className="text-red-600">{payrollMoney(record.deductions, record.currency ?? selectedBatch?.currency)}</TableCell>
                       {dispatchEnabled && <TableCell className="text-center">{yesNo(sentMail.has(record.id))}</TableCell>}
                       {dispatchEnabled && <TableCell className="text-center">{yesNo(sentBot.has(record.id))}</TableCell>}
                       {dispatchEnabled && <TableCell className="text-center">{yesNo(sentSms.has(record.id))}</TableCell>}
@@ -3787,7 +3856,8 @@ export function Payroll() {
             const emp = employees.find(
               e => e.id === adjustTarget.employeeId || (e as Employee).apiId === adjustTarget.employeeId,
             );
-            const monthlyBase = Number(emp?.baseSalary ?? adjustTarget.baseSalary ?? 0);
+            const monthlyBase = adjustMonthlyBase(emp, adjustTarget, 0, selectedBatch?.currency);
+            const adjMoney = (n: number) => payrollMoney(n, selectedBatch?.currency);
             const std = calcStandardWorkDays(
               adjustTarget.month ?? selectedBatch?.monthYear ?? '',
               attendanceGeneral.weekendDays,
@@ -3795,7 +3865,7 @@ export function Payroll() {
             );
             const wdNum = Number(adjustWorkDays);
             const previewBase = adjustPayType === 'day' && std > 0 && Number.isFinite(wdNum) && wdNum > 0
-              ? Math.round((monthlyBase * wdNum / std) * 100) / 100
+              ? roundPayrollLine(monthlyBase * wdNum / std, selectedBatch?.currency)
               : monthlyBase;
             return (
               <div className="space-y-4">
@@ -3841,13 +3911,13 @@ export function Payroll() {
                     </div>
                     <div className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-900 space-y-0.5">
                       <div>
-                        Monthly base: <span className="tabular-nums font-medium">${monthlyBase.toFixed(2)}</span>
+                        Monthly base: <span className="tabular-nums font-medium">{adjMoney(monthlyBase)}</span>
                       </div>
                       <div>
-                        Daily rate: <span className="tabular-nums">${(std > 0 ? monthlyBase / std : 0).toFixed(2)}</span> · workDays: <span className="tabular-nums">{wdNum || 0}</span>
+                        Daily rate: <span className="tabular-nums">{adjMoney(std > 0 ? monthlyBase / std : 0)}</span> · workDays: <span className="tabular-nums">{wdNum || 0}</span>
                       </div>
                       <div className="pt-1 border-t border-blue-200/60">
-                        Net pay: <span className="tabular-nums font-semibold">${previewBase.toFixed(2)}</span>
+                        Net pay: <span className="tabular-nums font-semibold">{adjMoney(previewBase)}</span>
                       </div>
                       <div className="text-[10px] text-blue-700/80 pt-0.5">
                         One-shot payout — no allowances, no monthly tax / NSSF applied.
@@ -3896,7 +3966,7 @@ export function Payroll() {
                     <p><span className="text-gray-500">Payroll:</span> <strong>{approveTarget.subject}</strong></p>
                     <p><span className="text-gray-500">Period:</span> {approveTarget.monthYear} · {approveTarget.type}</p>
                     <p><span className="text-gray-500">Employees:</span> {approveTarget.totalEmployees}</p>
-                    <p><span className="text-gray-500">Net Salary:</span> <strong>${formatMoney(approveTarget.netSalary)}</strong></p>
+                    <p><span className="text-gray-500">Net Salary:</span> <strong>{payrollMoney(approveTarget.netSalary, approveTarget.currency)}</strong></p>
                     <p><span className="text-gray-500">Uploaded by:</span> {employees.find(e => e.id === approveTarget.uploadedBy || (e as Employee).apiId === approveTarget.uploadedBy)?.name ?? '—'}</p>
                   </div>
                 )}
@@ -4229,6 +4299,9 @@ function PayslipBody({
    *  is the same note for everyone in the run. */
   remark?: string | null;
 }) {
+  // The run's currency: riel / won whole (v-payroll-primary-currency).
+  const slipMoney = (n: number | null | undefined) =>
+    payrollMoney(n, (payslip as { currency?: string | null }).currency);
   const employee = employees.find(
     e => e.id === payslip.employeeId || (e as Employee).apiId === payslip.employeeId,
   );
@@ -4311,20 +4384,20 @@ function PayslipBody({
                   <span className="text-gray-700">
                     {line.label} <span className="text-gray-500">({g.hours}h × {g.multiplier.toFixed(1)})</span>
                   </span>
-                  <span className="font-medium tabular-nums">${formatMoney(g.amount)}</span>
+                  <span className="font-medium tabular-nums">{slipMoney(g.amount)}</span>
                 </div>
               ));
             }
             return [(
               <div key={`e-${i}-${line.label}`} className="flex justify-between text-sm">
                 <span className="text-gray-700">{line.label}</span>
-                <span className="font-medium">${formatMoney(line.amount)}</span>
+                <span className="font-medium">{slipMoney(line.amount)}</span>
               </div>
             )];
           })}
           <div className="border-t pt-2 flex justify-between font-semibold">
             <span>Total Earnings</span>
-            <span>${formatMoney(payslip.totalEarnings)}</span>
+            <span>{slipMoney(payslip.totalEarnings)}</span>
           </div>
         </div>
       </div>
@@ -4338,12 +4411,12 @@ function PayslipBody({
           {deductions.map((line, i) => (
             <div key={`d-${i}-${line.label}`} className="flex justify-between text-sm">
               <span className="text-gray-700">{line.label}</span>
-              <span className="font-medium">${formatMoney(line.amount)}</span>
+              <span className="font-medium">{slipMoney(line.amount)}</span>
             </div>
           ))}
           <div className="border-t pt-2 flex justify-between font-semibold">
             <span>Total Deductions</span>
-            <span>${formatMoney(payslip.deductions)}</span>
+            <span>{slipMoney(payslip.deductions)}</span>
           </div>
         </div>
       </div>
@@ -4351,7 +4424,7 @@ function PayslipBody({
       <div className="border-t pt-4">
         <div className="flex justify-between items-center">
           <span className="text-lg font-semibold">Net Salary</span>
-          <span className="text-2xl font-bold text-blue-600">${formatMoney(payslip.totalPay)}</span>
+          <span className="text-2xl font-bold text-blue-600">{slipMoney(payslip.totalPay)}</span>
         </div>
       </div>
 
@@ -4378,7 +4451,11 @@ function PayslipBody({
         open={cashCountOpen}
         onOpenChange={setCashCountOpen}
         defaultAmount={payslip.totalPay}
-        defaultCurrency="USD"
+        // A riel / won run counts riel / won notes (v-payroll-primary-currency).
+        defaultCurrency={(() => {
+          const c = ((payslip as { currency?: string | null }).currency || 'USD').toUpperCase();
+          return c === 'KHR' || c === 'KRW' ? c : 'USD';
+        })()}
       />
     </div>
   );

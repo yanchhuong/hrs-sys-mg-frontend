@@ -10,7 +10,7 @@ import { Pagination } from '../common/Pagination';
 import { ListError } from '../common/ListStates';
 import { usePagination } from '../../hooks/usePagination';
 import { useDateFormat } from '../../context/DateFormatContext';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount } from '../../utils/format';
 import { TONE_CLASS, type Tone } from '../../utils/statusTones';
 import * as declApi from '../../api/agencyTaxDecl';
 import type { TaxDeclStatus, TaxDeclarationDto } from '../../api/agencyTaxDecl';
@@ -31,11 +31,10 @@ const STATUS_TONE: Record<TaxDeclStatus, Tone> = {
   rejected:  'danger',
 };
 
-/** Amount in its own currency — "$1,200.00" / "៛ 4,800,000", as on Invoices. */
+/** Amount in its own currency — "$1,200.00" / "៛ 4,800,000" / "₩ 1,300",
+ *  as on Invoices (the shared formatter). */
 function fmtAmount(n: number | null | undefined, currency: string | null | undefined): string {
-  const cur = currency || 'USD';
-  const num = formatMoneyForCurrency(n, cur);
-  return cur === 'USD' ? `$${num}` : cur === 'KHR' ? `៛ ${num}` : `${cur} ${num}`;
+  return formatCurrencyAmount(n, currency || 'USD');
 }
 
 /**

@@ -58,7 +58,7 @@ import { exportListToExcel } from '../../utils/excelExport';
 import { BulkUploadOtDialog } from '../common/BulkUploadOtDialog';
 import { useAuth } from '../../context/AuthContext';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney, payrollMoneyByCurrency, roundPayrollLine } from '../../utils/payrollMoney';
 import { format, isWithinInterval, parseISO } from 'date-fns';
 import { toast } from 'sonner';
 import { useI18n } from '../../i18n/I18nContext';
@@ -121,6 +121,9 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
+    // v-payroll-primary-currency — OT pay is a share of the base salary,
+    // so it is in the salary's own currency (USD for older rows).
+    salaryCurrency: e.salaryCurrency ?? undefined,
     managerId: e.managerId ?? undefined,
     profileImage: e.profileImage ?? undefined,
     gender: (e.gender === 'male' || e.gender === 'female') ? e.gender : undefined,
@@ -799,10 +802,16 @@ export function Overtime() {
         { header: 'End', value: r => r.endHour ?? '' },
         { header: 'Hours', value: r => r.hours },
         { header: 'Rate', value: r => calculateOTRate(r) },
-        { header: 'Amount (USD)', value: r => {
+        // v-payroll-primary-currency — each amount is in its employee's
+        // salary currency, so the currency rides in its own column.
+        { header: 'Amount', value: r => {
           const emp = employees.find(e => e.id === r.employeeId || (e as any).apiId === r.employeeId);
           const amt = calculateOTAmount(emp?.baseSalary, r);
-          return amt > 0 ? Number(amt.toFixed(2)) : '';
+          return amt > 0 ? roundPayrollLine(amt, emp?.salaryCurrency || 'USD') : '';
+        } },
+        { header: 'Currency', value: r => {
+          const emp = employees.find(e => e.id === r.employeeId || (e as any).apiId === r.employeeId);
+          return calculateOTAmount(emp?.baseSalary, r) > 0 ? (emp?.salaryCurrency || 'USD') : '';
         } },
         { header: 'Reason', value: r => r.reason ?? '' },
         { header: 'Status', value: r => r.status },
@@ -1315,7 +1324,7 @@ export function Overtime() {
                       {(() => {
                         const amount = calculateOTAmount(employee?.baseSalary, request);
                         return amount > 0
-                          ? `$${formatMoney(amount)}`
+                          ? payrollMoney(amount, employee?.salaryCurrency || 'USD')
                           : <span className="text-gray-300">—</span>;
                       })()}
                     </TableCell>
@@ -1486,7 +1495,7 @@ export function Overtime() {
                     <TableCell className="text-right tabular-nums">{row.holiday.toFixed(1)}h</TableCell>
                     <TableCell className="text-right tabular-nums font-medium">{totalHours.toFixed(1)}h</TableCell>
                     <TableCell className="text-right tabular-nums font-semibold text-green-700">
-                      ${formatMoney(row.totalAmount)}
+                      {payrollMoney(row.totalAmount, row.employee?.salaryCurrency || 'USD')}
                     </TableCell>
                   </TableRow>
                 );
@@ -1496,7 +1505,10 @@ export function Overtime() {
                 const sumWork = all.reduce((s, r) => s + r.workday, 0);
                 const sumWkd  = all.reduce((s, r) => s + r.weekend, 0);
                 const sumHol  = all.reduce((s, r) => s + r.holiday, 0);
-                const sumAmt  = all.reduce((s, r) => s + r.totalAmount, 0);
+                // One figure per salary currency — never a dollar+riel sum.
+                const sumAmt  = payrollMoneyByCurrency(all.map(r => ({
+                  amount: r.totalAmount, currency: r.employee?.salaryCurrency || 'USD',
+                })));
                 return (
                   <TableRow className="bg-gray-50 font-semibold">
                     <TableCell>Total ({all.length} employee{all.length !== 1 ? 's' : ''})</TableCell>
@@ -1505,7 +1517,7 @@ export function Overtime() {
                     <TableCell className="text-right tabular-nums">{sumHol.toFixed(1)}h</TableCell>
                     <TableCell className="text-right tabular-nums">{(sumWork + sumWkd + sumHol).toFixed(1)}h</TableCell>
                     <TableCell className="text-right tabular-nums text-green-700">
-                      ${formatMoney(sumAmt)}
+                      {sumAmt || '—'}
                     </TableCell>
                   </TableRow>
                 );

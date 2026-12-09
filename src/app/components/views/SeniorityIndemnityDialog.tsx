@@ -5,7 +5,7 @@ import { loadXlsx } from '../../utils/xlsxLoader';
 
 import * as seniorityApi from '../../api/seniorityIndemnity';
 import * as categoriesApi from '../../api/payrollCategories';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney } from '../../utils/payrollMoney';
 import { DateInput } from '../common/DateInput';
 import { NumericInput } from '../common/NumericInput';
 import { useDateFormat } from '../../context/DateFormatContext';
@@ -54,13 +54,6 @@ function defaultPeriod(): { startDate: string; endDate: string } {
     : { startDate: `${y}-07-01`, endDate: `${y}-12-31` };
 }
 
-// Local convenience that mirrors the app-wide formatUSD utility — kept
-// for backwards compatibility with the existing call sites in this
-// dialog. New code should prefer importing formatUSD directly.
-function money(n: number): string {
-  return `$${formatMoney(n)}`;
-}
-
 export function SeniorityIndemnityDialog({ open, onOpenChange, onCreated }: Props) {
   const { formatDate } = useDateFormat();
   const { canCreate } = useAuth();
@@ -82,6 +75,17 @@ export function SeniorityIndemnityDialog({ open, onOpenChange, onCreated }: Prop
    *  switching to 'all' surfaces non-UDC / FDC / Probation rows alongside
    *  with their reason badge. */
   const [statusFilter, setStatusFilter] = useState<'eligible' | 'all'>('eligible');
+
+  // v-payroll-primary-currency — every amount in the preview (and the
+  // batch it creates) is in the payroll (primary) currency the server
+  // names; an older API without `currency` means dollars.
+  const ccy = (preview?.currency || 'USD').toUpperCase();
+  const money = (n: number | null | undefined) => payrollMoney(n, ccy);
+  /** Export cells: whole riel / won, else cents. */
+  const xlsMoney = (n: number) => (ccy === 'KHR' || ccy === 'KRW' ? Math.round(n) : Number(n.toFixed(2)));
+  /** The row's payout as the batch pays it — the server's rounded line. */
+  const rowAmount = (i: { amount?: number | null; dailyWage: number }, daysPaid: number) =>
+    i.amount ?? i.dailyWage * daysPaid;
 
   // Reset state every time the dialog opens — stops a stale preview from a
   // previous session bleeding into the next one. Also re-reads the
@@ -151,14 +155,15 @@ export function SeniorityIndemnityDialog({ open, onOpenChange, onCreated }: Prop
   // Selected count/total cover exactly the rows Create sends: checked AND
   // eligible. handleCreate filters on both, so counting ineligible ticks
   // here made the footer and the button promise money that was never
-  // created. Same dailyWage × daysPaid formula as the per-row cell.
+  // created. Same server-rounded amount (dailyWage × daysPaid as a payroll
+  // line) as the per-row cell and the batch.
   const isSent = (i: { eligible: boolean; employeeId: string }) =>
     i.eligible && included.has(i.employeeId);
   const selectedTotal = useMemo(() => {
     if (!preview) return 0;
     return preview.items
       .filter(isSent)
-      .reduce((sum, i) => sum + i.dailyWage * preview.daysPaid, 0);
+      .reduce((sum, i) => sum + rowAmount(i, preview.daysPaid), 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview, included]);
 
@@ -192,7 +197,7 @@ export function SeniorityIndemnityDialog({ open, onOpenChange, onCreated }: Prop
         'Employee No', 'Employee Name',
         ...monthKeys.map(xlsxShortLabel),
         'Months found',
-        'Daily wage (USD)', `Seniority (${preview.daysPaid} days)`,
+        `Daily wage (${ccy})`, `Seniority (${preview.daysPaid} days, ${ccy})`,
         'Included',
       ];
       const sheetRows: (string | number)[][] = [];
@@ -203,30 +208,31 @@ export function SeniorityIndemnityDialog({ open, onOpenChange, onCreated }: Prop
       // verify the average without re-summing each column by hand.
       const monthTotals: Record<string, number> = {};
       for (const r of preview.items) {
-        const seniorityUsd = r.dailyWage * preview.daysPaid;
+        const seniority = rowAmount(r, preview.daysPaid);
         const isIncluded = r.eligible && included.has(r.employeeId);
-        if (isIncluded) totalSeniority += seniorityUsd;
+        if (isIncluded) totalSeniority += seniority;
         const monthCells = monthKeys.map(k => {
           const v = r.monthlyGross?.[k] ?? 0;
           if (isIncluded) monthTotals[k] = (monthTotals[k] ?? 0) + v;
-          return Number(v.toFixed(2));
+          return xlsMoney(v);
         });
         sheetRows.push([
           r.empNo ?? '',
           r.name ?? '',
           ...monthCells,
           r.monthsFound,
+          // Daily wage keeps cents even in riel — it is a rate, not a line.
           Number(r.dailyWage.toFixed(2)),
-          Number(seniorityUsd.toFixed(2)),
+          xlsMoney(seniority),
           isIncluded ? 'Yes' : 'No',
         ]);
       }
       sheetRows.push([
         'TOTAL (selected)', '',
-        ...monthKeys.map(k => Number((monthTotals[k] ?? 0).toFixed(2))),
+        ...monthKeys.map(k => xlsMoney(monthTotals[k] ?? 0)),
         '',
         '',
-        Number(totalSeniority.toFixed(2)),
+        xlsMoney(totalSeniority),
         '',
       ]);
 
@@ -372,21 +378,21 @@ export function SeniorityIndemnityDialog({ open, onOpenChange, onCreated }: Prop
 daily_wage  = avg_monthly ÷ working_days
 indemnity   = daily_wage × days_to_pay
 
-Jan-May (H1) / Jul-Nov (H2): read from payslip; $0 if no batch yet
+Jan-May (H1) / Jul-Nov (H2): read from payslip; 0 if no batch yet
 Closing month (Jun or Dec):  projected from base + position +
                              evaluation + approved OT + bonus
-Zero months drop out of the divisor — Apr $500 + May $500 averages
-to $500/mo, not $167.`}
+Zero months drop out of the divisor — Apr 500 + May 500 averages
+to 500/mo, not 167. Amounts are in the payroll currency${preview ? ` (${ccy})` : ''}.`}
               </p>
               <div className="grid md:grid-cols-2 gap-x-6 gap-y-1 text-[11px] text-gray-600 pt-1">
                 <div>
                   <p className="font-semibold text-gray-800">Wage base</p>
                   Average <strong>gross earnings</strong> across the 6-month
                   window. Earlier months (Jan–May or Jul–Nov) read from
-                  <code>monthly_gross_earnings</code> — <strong>$0 when no payslip
+                  <code>monthly_gross_earnings</code> — <strong>0 when no payslip
                   exists yet</strong>. The closing month (Jun or Dec) is
                   always <strong>projected</strong> from Basic + Position +
-                  Evaluation + approved OT + active flat-dollar earnings.
+                  Evaluation + approved OT + active flat-amount earnings.
                   Zero months are excluded from the divisor.
                 </div>
                 <div>
@@ -554,7 +560,7 @@ to $500/mo, not $167.`}
                               </TableCell>
                               <TableCell className="text-right tabular-nums">{money(row.dailyWage)}</TableCell>
                               <TableCell className="text-right font-semibold tabular-nums text-green-700">
-                                {money(row.dailyWage * preview.daysPaid)}
+                                {money(rowAmount(row, preview.daysPaid))}
                               </TableCell>
                             </TableRow>
                           );

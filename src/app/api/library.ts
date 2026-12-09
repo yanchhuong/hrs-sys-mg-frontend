@@ -49,7 +49,7 @@ export interface MemberInput {
 export interface RenewInput {
   membershipType?: string;
   amount: number;
-  currency?: 'USD' | 'KHR';
+  currency?: 'USD' | 'KHR' | 'KRW';
   method?: 'cash' | 'bank' | 'card' | 'cheque' | 'khqr' | 'other';
   paymentDate?: string;
   effectiveDate?: string;

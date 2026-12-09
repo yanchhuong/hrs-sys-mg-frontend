@@ -15,12 +15,17 @@ import {
  * no persistence — the parent opens this with a default amount (e.g.
  * the payslip's net salary) and closes it when the operator is done.
  */
-type Currency = 'USD' | 'KHR';
+type Currency = 'USD' | 'KHR' | 'KRW';
 
 const DENOMS: Record<Currency, number[]> = {
   USD: [100, 50, 20, 10, 5, 1],
   KHR: [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 100],
+  // Won notes 50,000 / 10,000 / 5,000 / 1,000, coins 500 / 100 — payroll
+  // lines in won round to the nearest 100, so nothing smaller is needed.
+  KRW: [50000, 10000, 5000, 1000, 500, 100],
 };
+
+const SYMBOL: Record<Currency, string> = { USD: '$', KHR: '៛', KRW: '₩' };
 
 interface Props {
   open: boolean;
@@ -53,7 +58,7 @@ export function CashCountDialog({
       return DENOMS[currency].map(d => ({ denom: d, qty: 0, amount: 0 }));
     }
     // Work in whole minor units so 0.10 + 0.20 doesn't become 0.30000004
-    // and eat a cent. USD keeps two decimals → cents; KHR is whole riel.
+    // and eat a cent. USD keeps two decimals → cents; KHR / KRW are whole.
     const factor = currency === 'USD' ? 100 : 1;
     let remainder = Math.round(amt * factor);
     return DENOMS[currency].map(d => {
@@ -65,7 +70,7 @@ export function CashCountDialog({
   }, [amountInput, currency]);
 
   const total = rows.reduce((s, r) => s + r.amount, 0);
-  const symbol = currency === 'USD' ? '$' : '៛';
+  const symbol = SYMBOL[currency];
   const fmt = (n: number) => currency === 'USD'
     ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : n.toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -100,6 +105,7 @@ export function CashCountDialog({
               <SelectContent>
                 <SelectItem value="USD">USD</SelectItem>
                 <SelectItem value="KHR">KHR</SelectItem>
+                <SelectItem value="KRW">KRW</SelectItem>
               </SelectContent>
             </Select>
           </div>

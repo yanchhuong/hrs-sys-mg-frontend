@@ -14,6 +14,11 @@ import { toast } from 'sonner';
 import * as settingsApi from '../../api/settings';
 import { USE_MOCKS } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { payrollConvert, payrollMoney, missingRateMessage } from '../../utils/payrollMoney';
+
+/** A believable sample monthly salary in each payroll currency. */
+const SAMPLE_SALARY: Record<string, number> = { USD: 800, KHR: 3_200_000, KRW: 1_000_000 };
 
 interface Props {
   embedded?: boolean;
@@ -63,8 +68,13 @@ export function TaxBrackets({ embedded = false }: Props = {}) {
   const [loaded, setLoaded] = useState<boolean>(USE_MOCKS);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Test-formula playground at the bottom of the page.
-  const [testSalaryUsd, setTestSalaryUsd] = useState<number>(800);
+  // Test-formula playground at the bottom of the page. The sample salary
+  // is in the company's primary (payroll) currency — a riel company tries
+  // a riel salary; null = the untouched sample for that currency.
+  const primaryCcy = usePrimaryCurrency();
+  const testCcy = (primaryCcy.primary || 'USD').toUpperCase();
+  const [testSalaryInput, setTestSalaryInput] = useState<number | null>(null);
+  const testSalary = testSalaryInput ?? SAMPLE_SALARY[testCcy] ?? 800;
 
   useEffect(() => {
     if (USE_MOCKS) return;
@@ -211,10 +221,19 @@ export function TaxBrackets({ embedded = false }: Props = {}) {
     }
   };
 
-  // Live preview of the formula on a sample USD salary so HR can sanity-check
-  // changes before saving. Pure math; no side effects.
+  // Live preview of the formula on a sample salary so HR can sanity-check
+  // changes before saving. Pure math; no side effects. The salary converts
+  // to riel the way payroll does (riel stays riel; dollars at the rate on
+  // this page; won through the company currency rate).
+  const testRates = {
+    khrPerUsd,
+    company: { primary: primaryCcy.primary, secondary: primaryCcy.secondary, rate: primaryCcy.rate },
+  };
+  const testKhr = payrollConvert(testSalary, testCcy, 'KHR', testRates);
+  const testRateMissing = testKhr == null ? missingRateMessage(testCcy, 'KHR') : null;
   const taxPreview = (() => {
-    const monthlyKhr = testSalaryUsd * khrPerUsd;
+    if (testKhr == null) return null;
+    const monthlyKhr = testKhr;
     const sorted = [...rows].sort((a, b) => a.fromAmount - b.fromAmount);
     const bracket = sorted.find(r => monthlyKhr >= r.fromAmount && (r.toAmount == null || monthlyKhr <= r.toAmount));
     if (!bracket) return null;
@@ -223,7 +242,8 @@ export function TaxBrackets({ embedded = false }: Props = {}) {
       monthlyKhr,
       bracket,
       taxKhr,
-      taxUsd: khrPerUsd > 0 ? taxKhr / khrPerUsd : 0,
+      /** The tax back in the sample salary's currency; null = no rate. */
+      tax: payrollConvert(taxKhr, 'KHR', testCcy, testRates),
     };
   })();
 
@@ -413,8 +433,8 @@ export function TaxBrackets({ embedded = false }: Props = {}) {
       </Card>
 
       {/* Live calc preview. Pure UI helper — doesn't write anything. Lets HR
-          plug in a sample USD salary and see exactly which bracket applies
-          and what the resulting TOS would be. */}
+          plug in a sample salary (company currency) and see exactly which
+          bracket applies and what the resulting TOS would be. */}
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
@@ -422,26 +442,28 @@ export function TaxBrackets({ embedded = false }: Props = {}) {
             Try the formula
           </CardTitle>
           <CardDescription>
-            Enter a sample monthly salary in USD to verify the configured
+            Enter a sample monthly salary in {testCcy} to verify the configured
             brackets produce the expected TOS.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="filter-strip items-end">
             <div className="flex flex-col gap-1 shrink-0">
-              <Label htmlFor="testSalary" className="text-xs">Monthly salary (USD)</Label>
+              <Label htmlFor="testSalary" className="text-xs">Monthly salary ({testCcy})</Label>
               <Input
                 id="testSalary"
                 type="number"
                 min={0}
                 step="1"
-                value={testSalaryUsd}
-                onChange={e => setTestSalaryUsd(Number(e.target.value))}
+                value={testSalary}
+                onChange={e => setTestSalaryInput(Number(e.target.value))}
                 className="w-40 h-9"
               />
             </div>
             <div className="text-sm text-gray-700 shrink-0">
-              {taxPreview ? (
+              {testRateMissing ? (
+                <span className="text-amber-700">{testRateMissing}</span>
+              ) : taxPreview ? (
                 <div className="flex flex-col gap-0.5">
                   <span>
                     Monthly KHR: <span className="font-medium">{fmtKhr(taxPreview.monthlyKhr)}</span>
@@ -454,8 +476,12 @@ export function TaxBrackets({ embedded = false }: Props = {}) {
                     Tax: <span className="font-medium text-red-600">
                       ≈ {fmtKhr(Math.round(taxPreview.taxKhr))} KHR
                     </span>
-                    {' '}
-                    (<span className="font-medium">${taxPreview.taxUsd.toFixed(2)}</span>)
+                    {testCcy !== 'KHR' && taxPreview.tax != null && (
+                      <>
+                        {' '}
+                        (<span className="font-medium">{payrollMoney(taxPreview.tax, testCcy)}</span>)
+                      </>
+                    )}
                   </span>
                 </div>
               ) : (

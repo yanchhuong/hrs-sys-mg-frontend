@@ -15,7 +15,7 @@ import { ListEmpty, ListError } from '../common/ListStates';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '../../context/DateFormatContext';
-import { formatMoney } from '../../utils/format';
+import { usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 import * as recordsApi from '../../api/employeeRecords';
 import type { EmployeeRecord, RecordType } from '../../api/employeeRecords';
 import {
@@ -40,6 +40,8 @@ export function EmployeeRecordsTab({ employees, onOpenEmployee }: {
 }) {
   const { canCreate, canView } = useAuth();
   const { formatDate } = useDateFormat();
+  // Record amounts are entered in the company's primary currency.
+  const money = usePrimaryMoney();
   const [rows, setRows] = useState<EmployeeRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -170,7 +172,7 @@ export function EmployeeRecordsTab({ employees, onOpenEmployee }: {
                   </span>
                   {r.restricted && <ShieldAlert className="inline h-3.5 w-3.5 ml-1 text-gray-400" aria-label="Medical details hidden" />}
                 </TableCell>
-                <TableCell className="text-right text-sm tabular-nums">{r.amount != null ? formatMoney(r.amount) : '—'}</TableCell>
+                <TableCell className="text-right text-sm tabular-nums">{r.amount != null ? money(r.amount) : '—'}</TableCell>
                 <TableCell>
                   <RecordStatusBadge status={r.status} />
                   {r.decidedByName && (r.status === 'approved' || r.status === 'rejected') && (

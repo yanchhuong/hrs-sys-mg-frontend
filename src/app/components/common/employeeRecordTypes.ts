@@ -54,7 +54,8 @@ export interface RecordTypeMeta {
   approvalHint: string;
 }
 
-/** Welfare above this needs approval — RecordTypes.WELFARE_APPROVAL_THRESHOLD. */
+/** Welfare above this many dollars (the server reads it in the company's
+ *  primary currency) needs approval — RecordTypes.WELFARE_APPROVAL_THRESHOLD. */
 export const WELFARE_APPROVAL_THRESHOLD = 100;
 
 /** The three a named approver can be asked for. Mirrors
@@ -105,7 +106,8 @@ export const RECORD_TYPES: Record<RecordType, RecordTypeMeta> = {
       { key: 'joinDate', label: 'Join date', kind: 'date' },
       { key: 'expireDate', label: 'Expire date', kind: 'date' },
     ],
-    amountLabel: 'Fee / company subsidy ($)',
+    // The form appends the company currency's symbol (EmployeeRecords).
+    amountLabel: 'Fee / company subsidy',
     approvalHint: 'Needs approval only when the company pays a subsidy (amount above 0).',
   },
   promoted: {
@@ -144,8 +146,8 @@ export const RECORD_TYPES: Record<RecordType, RecordTypeMeta> = {
       ] },
       { key: 'payrollLink', label: 'Payroll link', kind: 'text', placeholder: 'e.g. Oct 2026 payroll, increase ref.' },
     ],
-    amountLabel: 'Amount ($)',
-    approvalHint: `Needs approval above $${WELFARE_APPROVAL_THRESHOLD}; smaller amounts are approved on save.`,
+    amountLabel: 'Amount',
+    approvalHint: `Needs approval above $${WELFARE_APPROVAL_THRESHOLD} or its equivalent.`,
   },
   sick: {
     label: 'Sick',

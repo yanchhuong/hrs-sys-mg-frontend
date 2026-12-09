@@ -33,6 +33,9 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
+    // v-payroll-primary-currency — the TOS dialog converts each salary
+    // from its own currency; dropping this read every riel salary as USD.
+    salaryCurrency: e.salaryCurrency ?? undefined,
     managerId: e.managerId ?? undefined,
     profileImage: e.profileImage ?? undefined,
     gender: (e.gender === 'male' || e.gender === 'female') ? e.gender : undefined,

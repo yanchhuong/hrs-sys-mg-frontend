@@ -22,13 +22,13 @@ import { Pagination } from '../common/Pagination';
 import { StatCard } from '../common/StatCard';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { ListEmpty, ListError } from '../common/ListStates';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 
-/** Salary in its own currency — "$800.00" / "៛ 3,200,000", as on Invoices. */
+/** Salary in its own currency — "$800.00" / "៛ 3,200,000" / "₩ 900,000",
+ *  as on Invoices. */
 function fmtSalary(n: number, currency: string | null | undefined): string {
-  const cur = currency || 'USD';
-  const num = formatMoneyForCurrency(n, cur);
-  return cur === 'USD' ? `$${num}` : cur === 'KHR' ? `៛ ${num}` : `${cur} ${num}`;
+  return formatCurrencyAmount(n, currency || 'USD');
 }
 import * as salaryRulesApi from '../../api/salaryRules';
 import { USE_MOCKS } from '../../api/client';
@@ -81,6 +81,8 @@ export function SalaryRules({ embedded = false }: Props = {}) {
   const canCreateRule = canCreate('settings');
   const canUpdateRule = canUpdate('settings');
   const canDeleteRule = canDelete('settings');
+  // v-single-currency-tenants — a new tier starts in the company's money.
+  const { primary } = usePrimaryCurrency();
   const [rules, setRules] = useState<SalaryRule[]>(USE_MOCKS ? buildMockSeed() : []);
   const [loading, setLoading] = useState(false);
 
@@ -145,7 +147,7 @@ export function SalaryRules({ embedded = false }: Props = {}) {
 
   const openAdd = () => {
     setEditing(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, currency: primary || 'USD' });
     setDialogOpen(true);
   };
 

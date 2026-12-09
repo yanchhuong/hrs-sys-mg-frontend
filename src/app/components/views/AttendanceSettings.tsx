@@ -43,6 +43,9 @@ import {
   evaluate, previewScenarios, EvaluatedSession,
 } from '../../utils/scanRule';
 import { FlexibleWorkCard } from '../common/FlexibleWorkCard';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount } from '../../utils/format';
+import { payrollSymbol } from '../../utils/payrollMoney';
 
 /** Workday OT example derived from the live settings: a check-out 90
  *  minutes after `otStartAfter`, rounded to the configured step. Keeps
@@ -104,6 +107,9 @@ export function AttendanceSettings() {
   const { canUpdate, canCreate } = useAuth();
   const confirm = useConfirm();
   const canEditSettings = canUpdate('settings');
+  // v-single-currency-tenants — the holiday bonus is company money, so it
+  // reads in the company's primary currency ("៛ 20,000" at a riel firm).
+  const { primary: primaryCcy } = usePrimaryCurrency();
   const [otSettings, setOtSettings] = useState<OTSettings>(USE_MOCKS ? defaultOTSettings : { ...defaultOTSettings });
   const [, setLoadingOt] = useState(false);
   const [scanRule, setScanRule] = useState<ScanRule>(DEFAULT_SCAN_RULE);
@@ -834,9 +840,9 @@ export function AttendanceSettings() {
                     </div>
                     {otSettings.holidayRule.specialBonusEnabled && (
                       <div className="mt-3 space-y-2 pl-4 border-l-2 border-red-200">
-                        <Label className="text-sm">Bonus Amount (USD)</Label>
+                        <Label className="text-sm">Bonus Amount ({primaryCcy})</Label>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm text-gray-500">$</span>
+                          <span className="text-sm text-gray-500">{payrollSymbol(primaryCcy)}</span>
                           <Input type="number" value={otSettings.holidayRule.specialBonusAmount} onChange={e => setOtSettings({ ...otSettings, holidayRule: { ...otSettings.holidayRule, specialBonusAmount: parseFloat(e.target.value) || 0 } })} className="h-9 w-32" />
                         </div>
                       </div>
@@ -857,7 +863,7 @@ export function AttendanceSettings() {
                     <div className="tabular-nums text-xs space-y-1.5 text-red-900">
                       <p>if date = Holiday (from calendar)</p>
                       <p className="pl-4">→ All work hours = OT × {otSettings.holidayRule.rate}</p>
-                      {otSettings.holidayRule.specialBonusEnabled && <p className="pl-4 text-red-600">+ ${otSettings.holidayRule.specialBonusAmount} bonus</p>}
+                      {otSettings.holidayRule.specialBonusEnabled && <p className="pl-4 text-red-600">+ {formatCurrencyAmount(otSettings.holidayRule.specialBonusAmount, primaryCcy)} bonus</p>}
                     </div>
                   </div>
                   <div className="bg-gray-50 rounded-lg p-4">
@@ -868,7 +874,7 @@ export function AttendanceSettings() {
                       <div className="flex justify-between"><span className="text-gray-600">Total hours</span><span className="font-medium">5h</span></div>
                       <div className="border-t pt-2 flex justify-between bg-red-100 -mx-4 px-4 py-2 rounded">
                         <span className="font-medium text-red-800">OT Pay</span>
-                        <span className="font-semibold text-red-800">5h × {otSettings.holidayRule.rate}x = {(5 * otSettings.holidayRule.rate).toFixed(1)}h{otSettings.holidayRule.specialBonusEnabled ? ` + $${otSettings.holidayRule.specialBonusAmount}` : ''}</span>
+                        <span className="font-semibold text-red-800">5h × {otSettings.holidayRule.rate}x = {(5 * otSettings.holidayRule.rate).toFixed(1)}h{otSettings.holidayRule.specialBonusEnabled ? ` + ${formatCurrencyAmount(otSettings.holidayRule.specialBonusAmount, primaryCcy)}` : ''}</span>
                       </div>
                     </div>
                   </div>
@@ -1313,7 +1319,7 @@ export function AttendanceSettings() {
                 <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-3">
                   <div className="flex items-center gap-2"><PartyPopper className="h-4 w-4 text-red-600" /><p className="font-medium text-sm text-red-800">Holiday</p></div>
                   <div className="text-2xl font-bold text-red-700">{otSettings.holidayRule.rate}x</div>
-                  <div className="text-xs text-red-600 space-y-1"><p>Highest priority rule</p><p>{otSettings.holidayRule.specialBonusEnabled ? `+ $${otSettings.holidayRule.specialBonusAmount} bonus` : 'No special bonus'}</p></div>
+                  <div className="text-xs text-red-600 space-y-1"><p>Highest priority rule</p><p>{otSettings.holidayRule.specialBonusEnabled ? `+ ${formatCurrencyAmount(otSettings.holidayRule.specialBonusAmount, primaryCcy)} bonus` : 'No special bonus'}</p></div>
                   <div className="tabular-nums text-xs text-red-900 bg-white rounded p-2">5h work → 5h × {otSettings.holidayRule.rate} = {(5 * otSettings.holidayRule.rate).toFixed(1)}h</div>
                 </div>
                 {/* Night Work — when in window, the night rate replaces

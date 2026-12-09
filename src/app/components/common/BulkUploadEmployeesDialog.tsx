@@ -20,6 +20,8 @@ import * as employeesApi from '../../api/employees';
 import * as departmentsApi from '../../api/departments';
 import { USE_MOCKS, ApiError as ApiClientError } from '../../api/client';
 import { SeatCapDialog } from './SeatCapDialog';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount } from '../../utils/format';
 
 interface Props {
   open: boolean;
@@ -153,6 +155,11 @@ async function runWithConcurrency<T, R>(
 export function BulkUploadEmployeesDialog({
   open, onOpenChange, onImported, departments, existingEmpNos, existingEmails, existingEmployees,
 }: Props) {
+  // v-payroll-primary-currency — the import sends no salary currency, so
+  // the server saves each salary in the company's primary (USD when the
+  // primary is not one a salary can be in). Preview in that currency.
+  const { primary } = usePrimaryCurrency();
+  const salaryCcy = primary === 'KHR' || primary === 'KRW' ? primary : 'USD';
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parsed, setParsed] = useState<ParsedEmployeeData | null>(null);
@@ -716,7 +723,7 @@ export function BulkUploadEmployeesDialog({
                         <th className="text-left px-3 py-2 font-medium">Email</th>
                         <th className="text-left px-3 py-2 font-medium">Position</th>
                         <th className="text-left px-3 py-2 font-medium">Department</th>
-                        <th className="text-right px-3 py-2 font-medium">Salary</th>
+                        <th className="text-right px-3 py-2 font-medium">Salary ({salaryCcy})</th>
                         <th className="text-left px-3 py-2 font-medium">Bank</th>
                         <th className="text-left px-3 py-2 font-medium">Issues</th>
                       </tr>
@@ -773,7 +780,7 @@ export function BulkUploadEmployeesDialog({
                             <td className="px-3 py-2">{row.data.position ?? ''}</td>
                             <td className="px-3 py-2">{row.data.department ?? ''}</td>
                             <td className="text-right px-3 py-2 tabular-nums">
-                              {row.data.baseSalary != null ? `$${row.data.baseSalary.toLocaleString()}` : ''}
+                              {row.data.baseSalary != null ? formatCurrencyAmount(row.data.baseSalary, salaryCcy) : ''}
                             </td>
                             <td className="px-3 py-2">
                               {row.data.bankName ? `${row.data.bankName} ${row.data.bankAccount ? '· ' + row.data.bankAccount : ''}` : ''}

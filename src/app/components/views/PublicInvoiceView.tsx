@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Input } from '../ui/input';
 import { Loader2, Printer, ShieldCheck } from 'lucide-react';
 import { LinkifiedText } from '../common/LinkifiedText';
+import { formatCurrencyAmount } from '../../utils/format';
+import { convertAmount, otherCompanyCurrency } from '../../utils/currencyMath';
 
 /** V271 — /invoice/view/:id — anonymous invoice view rendered from the
  *  same Cambodian tax invoice template that {@code
@@ -36,6 +38,10 @@ interface CompanyLite {
   email?: string | null;
   website?: string | null;
   logoUrl?: string | null;
+  /** The company's currencies, when the API sends them (an older one
+   *  does not). A null secondary = a one-currency company. */
+  primaryCurrency?: string | null;
+  secondaryCurrency?: string | null;
 }
 
 interface PublicInvoiceBundle {
@@ -174,7 +180,6 @@ export function PublicInvoiceView() {
   const { invoice: inv, customer, company } = data;
   const paid = (inv.total - inv.paidAmount) <= 0.001;
   const currency = inv.currency || 'USD';
-  const currencySymbol = currency === 'USD' ? '$' : currency === 'KHR' ? '៛' : `${currency} `;
 
   const fmtDate = (iso?: string | null) => {
     if (!iso) return '';
@@ -182,14 +187,21 @@ export function PublicInvoiceView() {
     return m ? `${m[3]}-${m[2]}-${m[1]}` : iso;
   };
 
-  const fmtMoney = (n: number) => {
-    if (currency === 'KHR' || currency === 'KRW') {
-      return `${currencySymbol} ${Math.round(n).toLocaleString('en-US')}`;
-    }
-    return `${currencySymbol}${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  // "$12.50", "៛ 20,000", "₩ 1,300" — riel and won in whole units.
+  const fmtMoney = (n: number) => formatCurrencyAmount(n, currency);
 
-  const grandKhr = Math.round(inv.total * (inv.exchangeRate || 0));
+  // The second Grand Total (and the rate line) belong only to a company
+  // with a second currency, and only when the invoice carries a rate.
+  // When the API names the company's currencies, they decide; an older
+  // API does not, and then only a dollar invoice gets the riel line, as
+  // before (a won invoice used to print "Grand Total (KHR)" = total × 4100).
+  const otherCurrency: string | null = company && company.secondaryCurrency !== undefined
+    ? otherCompanyCurrency(currency, company.primaryCurrency
+      ? { primaryCurrency: company.primaryCurrency, secondaryCurrency: company.secondaryCurrency ?? null }
+      : null)
+    : (currency === 'USD' ? 'KHR' : null);
+  const otherTotal = otherCurrency ? convertAmount(inv.total, currency, otherCurrency, inv.exchangeRate) : null;
+  const showOther = otherCurrency != null && otherTotal != null && otherTotal > 0;
 
   return (
     <div className="min-h-screen bg-slate-100 py-6 px-2 sm:py-10 print:bg-white print:py-0 print:px-0">
@@ -323,10 +335,10 @@ export function PublicInvoiceView() {
                 <Td colSpan={4} align="right" bold>សរុប ({currency}) / Grand Total ({currency})</Td>
                 <Td align="right" bold>{fmtMoney(inv.total)}</Td>
               </tr>
-              {currency !== 'KHR' && grandKhr > 0 && (
+              {showOther && (
                 <tr>
-                  <Td colSpan={4} align="right" bold>សរុប (KHR) / Grand Total (KHR)</Td>
-                  <Td align="right" bold>៛ {grandKhr.toLocaleString('en-US')}</Td>
+                  <Td colSpan={4} align="right" bold>សរុប ({otherCurrency}) / Grand Total ({otherCurrency})</Td>
+                  <Td align="right" bold>{formatCurrencyAmount(otherTotal, otherCurrency)}</Td>
                 </tr>
               )}
             </tbody>
@@ -335,7 +347,7 @@ export function PublicInvoiceView() {
           {/* Notes block */}
           <div style={{ marginTop: '20px' }}>
             <div style={{ fontWeight: 600 }}>សម្គាល់ / Notes</div>
-            {!!inv.exchangeRate && currency !== 'KHR' && (
+            {showOther && (
               <div style={{ fontSize: '11px', marginTop: '2px' }}>
                 អត្រាប្តូរប្រាក់ / Exchange rate : {inv.exchangeRate}
               </div>

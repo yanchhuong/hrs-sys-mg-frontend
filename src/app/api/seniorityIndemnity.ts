@@ -40,6 +40,10 @@ export interface SeniorityIndemnityPreview {
   rosterCount: number;
   totalAmount: number;
   items: SeniorityIndemnityPreviewItem[];
+  /** v-payroll-primary-currency — the payroll (primary) currency every
+   *  amount here (wages, amount, totalAmount, monthlyGross) is in, and the
+   *  batch is created in. Older API: absent (USD). */
+  currency?: string | null;
 }
 
 export interface CreateSeniorityBatchRequest {

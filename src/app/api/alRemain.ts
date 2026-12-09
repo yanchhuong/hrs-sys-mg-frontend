@@ -38,6 +38,9 @@ export interface AlRemainPreview {
   rosterSize: number;
   totalAmount: number;
   items: AlRemainPreviewItem[];
+  /** v-payroll-primary-currency — the payroll (primary) currency every
+   *  amount is in and the batch is created in. Older API: absent (USD). */
+  currency?: string | null;
 }
 
 export async function preview(fromMonth: string, toMonth: string): Promise<AlRemainPreview> {

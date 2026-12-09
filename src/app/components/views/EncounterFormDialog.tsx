@@ -20,6 +20,8 @@ import * as invoicesApi from '../../api/invoices';
 import * as customersApi from '../../api/customers';
 import * as currencyApi from '../../api/currencySettings';
 import * as employeesApi from '../../api/employees';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount } from '../../utils/format';
 import * as appointmentsApi from '../../api/appointments';
 
 /**
@@ -112,7 +114,7 @@ export function EncounterFormDialog({
   const [issueDate, setIssueDate]       = useState(() => fnsFormat(new Date(), 'yyyy-MM-dd'));
   const [dueDate, setDueDate]           = useState('');
   const [currency, setCurrency]         = useState('USD');
-  const [exchangeRate, setExchangeRate] = useState('4100');
+  const [exchangeRate, setExchangeRate] = useState('');
   const [diagnosis, setDiagnosis]       = useState('');
   const [notes, setNotes]               = useState('');
   const [doctorId, setDoctorId]         = useState('');
@@ -150,10 +152,30 @@ export function EncounterFormDialog({
   const [sections, setSections] = useState<SectionMap>(emptySectionMap());
 
   const [saving, setSaving] = useState(false);
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, []);
+  // The company's currencies, read through usePrimaryCurrency — open to
+  // every signed-in user, where the full settings need settings:view
+  // and a 403 used to leave a riel / won clinic's encounter in USD.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary, secondaryRate: companyCcy.rate }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary, companyCcy.rate]);
+  /** The company's rate for a fresh encounter — none at a one-currency
+   *  company, which has nothing to convert to. */
+  const companyRateText = currencySettings?.secondaryCurrency && currencySettings.secondaryRate
+    ? String(currencySettings.secondaryRate) : '';
+  // The company's currencies, plus the encounter's own when it is in
+  // one the company no longer uses (editing an older encounter).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
+  /** A rate means something when the company has a second currency,
+   *  or the encounter is in a currency other than the primary. */
+  const showRate = !!currencySettings
+    && (!!currencySettings.secondaryCurrency || currency !== currencySettings.primaryCurrency);
 
   // Reset every field when the dialog opens. Fresh create = empty
   // sections with ONE blank medicine line prepped so the doctor can
@@ -167,7 +189,7 @@ export function EncounterFormDialog({
       setIssueDate(editing.issueDate);
       setDueDate(editing.dueDate ?? '');
       setCurrency(editing.currency);
-      setExchangeRate(String(editing.exchangeRate ?? 4100));
+      setExchangeRate(editing.exchangeRate != null ? String(editing.exchangeRate) : '');
       setDiagnosis(editing.diagnosis ?? '');
       setNotes(editing.notes ?? '');
       setDoctorId(editing.doctorId ?? '');
@@ -195,10 +217,10 @@ export function EncounterFormDialog({
       setInvoiceNo('');
       setIssueDate(fnsFormat(new Date(), 'yyyy-MM-dd'));
       setDueDate('');
-      // Tenant currency default lands via the follow-up effect below —
-      // start with 'USD' + 4100 so the field isn't blank on first open.
-      setCurrency('USD');
-      setExchangeRate('4100');
+      // The company's primary and, with a second currency, its rate.
+      // When they are not known yet the follow-up effect below sets them.
+      setCurrency(currencySettings?.primaryCurrency ?? 'USD');
+      setExchangeRate(companyRateText);
       setDiagnosis('');
       setNotes('');
       setDoctorId('');
@@ -265,8 +287,8 @@ export function EncounterFormDialog({
   useEffect(() => {
     if (!open || editing || !currencySettings) return;
     setCurrency(currencySettings.primaryCurrency);
-    setExchangeRate(String(currencySettings.secondaryRate ?? 4100));
-  }, [open, editing, currencySettings]);
+    setExchangeRate(companyRateText);
+  }, [open, editing, currencySettings, companyRateText]);
 
   const customerOptions = useMemo(
     () => customers.map(c => ({
@@ -394,7 +416,11 @@ export function EncounterFormDialog({
       issueDate,
       dueDate: dueDate || null,
       currency,
-      exchangeRate: parseFloat(exchangeRate) || 4100,
+      // A one-currency company has no rate: send none rather than a
+      // made-up 4100 (the server keeps what it has).
+      exchangeRate: currencySettings?.secondaryCurrency
+        ? (parseFloat(exchangeRate) || 4100)
+        : (parseFloat(exchangeRate) || undefined),
       // Tax + discount default off for medical bills — hospital users
       // said they don't want a tax matrix on encounters. Leave the
       // fields unset and the server clamps them to zero.
@@ -431,10 +457,8 @@ export function EncounterFormDialog({
     }
   };
 
-  const fmtMoney = (n: number): string => {
-    const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `${currency} ${abs}`;
-  };
+  // "$12.50", "៛ 120,000", "₩ 1,300" — riel and won in whole units.
+  const fmtMoney = (n: number): string => formatCurrencyAmount(Math.abs(n), currency);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -559,28 +583,33 @@ export function EncounterFormDialog({
               <Label className="text-xs">End date</Label>
               <DateInput value={dueDate || null} onChange={v => setDueDate(v ?? '')} min={issueDate} clearable />
             </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Currency</Label>
-              <Select value={currency} onValueChange={setCurrency}>
-                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {/* An older encounter may carry a currency outside the
-                      USD / KHR pair; keep it selectable so editing
-                      doesn't silently change it. */}
-                  {Array.from(new Set(['USD', 'KHR', currency].filter(Boolean))).map(c => (
-                    <SelectItem key={c} value={c}>{c}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Exchange rate</Label>
-              <NumericInput
-                value={exchangeRate}
-                onChange={setExchangeRate}
-                decimals={4}
-              />
-            </div>
+            {/* The company's currencies; an older encounter may carry a
+                currency outside them — it stays selectable so editing
+                doesn't silently change it. One currency → no picker. */}
+            {currencySettings && currencyOptions.length > 1 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Currency</Label>
+                <Select value={currency} onValueChange={setCurrency}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {currencyOptions.map(c => (
+                      <SelectItem key={c} value={c}>{currencyApi.currencyLabel(c)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {showRate && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Exchange rate</Label>
+                <NumericInput
+                  value={exchangeRate}
+                  onChange={setExchangeRate}
+                  decimals={4}
+                  placeholder={companyRateText || undefined}
+                />
+              </div>
+            )}
           </div>
 
           {/* Diagnosis — always visible so it never gets forgotten. */}

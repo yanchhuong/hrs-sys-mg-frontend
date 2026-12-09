@@ -92,6 +92,10 @@ export interface Employee {
   /** V383 — own payout frequency; null = company default. Omitted /
    *  null on update leaves it unchanged; '' clears it to the default. */
   payFrequency?: 'monthly' | 'semi_monthly' | 'weekly' | 'daily' | '' | null;
+  /** V438 — USD | KHR | KRW: the currency of baseSalary and the two
+   *  allowances. On create, omitted = the company's primary currency;
+   *  on update, omitted / null leaves it unchanged. */
+  salaryCurrency?: 'USD' | 'KHR' | 'KRW' | null;
   /** Author + modifier audit. Display names resolved server-side. */
   createdAt?: string | null;
   createdById?: string | null;

@@ -28,6 +28,9 @@ export interface FdcSeverancePreview {
   items: FdcSeverancePreviewItem[];
   eligibleCount: number;
   totalSeverance: number;
+  /** v-payroll-primary-currency — the payroll (primary) currency every
+   *  amount is in and the batch is created in. Older API: absent (USD). */
+  currency?: string | null;
 }
 
 export async function preview(
@@ -71,6 +74,9 @@ export interface FdcSeveranceEmployeePreview {
   quarters: Array<{ number: number; monthRange: string; amount: number }>;
   eligible: boolean;
   reason?: string | null;
+  /** v-payroll-primary-currency — the payroll (primary) currency every
+   *  amount is in. Older API: absent (USD). */
+  currency?: string | null;
 }
 
 export async function previewByEmployee(
@@ -113,6 +119,9 @@ export interface FdcSeveranceAll {
   rosterSize: number;
   totalSeverance: number;
   items: FdcSeveranceAllRow[];
+  /** v-payroll-primary-currency — the payroll (primary) currency every
+   *  amount is in. Older API: absent (USD). */
+  currency?: string | null;
 }
 
 export async function previewAll(ratePercent?: number): Promise<FdcSeveranceAll> {

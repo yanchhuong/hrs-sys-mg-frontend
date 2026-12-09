@@ -20,7 +20,8 @@ import { TableBodySkeletonRows } from './LoadingSkeletons';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '../../context/DateFormatContext';
-import { formatMoney } from '../../utils/format';
+import { usePrimaryCurrency, usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
+import { payrollSymbol } from '../../utils/payrollMoney';
 import * as clubApi from '../../api/clubPrograms';
 import type { ClubProgram } from '../../api/clubPrograms';
 import type { EmployeeRecord } from '../../api/employeeRecords';
@@ -48,6 +49,8 @@ export function ClubProgramsDialog({ open, onOpenChange, employees }: {
   const { canUpdate, canDelete } = useAuth();
   const confirm = useConfirm();
   const { formatDate } = useDateFormat();
+  // A club fee is company money — it reads in the primary currency.
+  const money = usePrimaryMoney();
   const [rows, setRows] = useState<ClubProgram[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +117,7 @@ export function ClubProgramsDialog({ open, onOpenChange, employees }: {
                   <p className="text-[11px] text-gray-500">{subtypeLabel('club', p.subtype)}</p>
                 </TableCell>
                 <TableCell className="text-sm">{p.personInChargeName ?? <span className="text-gray-400">Reports-to manager</span>}</TableCell>
-                <TableCell className="text-right text-sm tabular-nums">{p.fee != null ? formatMoney(p.fee) : '—'}</TableCell>
+                <TableCell className="text-right text-sm tabular-nums">{p.fee != null ? money(p.fee) : '—'}</TableCell>
                 <TableCell className="text-sm">{p.expireDate ? formatDate(p.expireDate) : '—'}</TableCell>
                 <TableCell className="text-right text-sm tabular-nums">
                   {p.memberCount}{p.pendingCount > 0 && <span className="text-amber-600"> (+{p.pendingCount} pending)</span>}
@@ -158,6 +161,7 @@ function ProgramFormDialog({ open, onOpenChange, program, employees, onSaved }: 
   employees: RecordEmployeeOption[];
   onSaved: () => void;
 }) {
+  const { primary } = usePrimaryCurrency();
   const [name, setName] = useState('');
   const [subtype, setSubtype] = useState('sport');
   const [pic, setPic] = useState('');
@@ -218,7 +222,7 @@ function ProgramFormDialog({ open, onOpenChange, program, employees, onSaved }: 
             </DropdownSelect>
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-gray-600">Fee / company subsidy ($)</Label>
+            <Label className="text-xs text-gray-600">Fee / company subsidy ({payrollSymbol(primary)})</Label>
             <Input inputMode="decimal" value={fee} placeholder="0.00" onChange={e => setFee(e.target.value.replace(/[^\d.]/g, ''))} />
           </div>
           <div className="space-y-1.5 sm:col-span-2">
@@ -264,6 +268,7 @@ function ProgramFormDialog({ open, onOpenChange, program, employees, onSaved }: 
  */
 export function MyClubsPanel() {
   const { formatDate } = useDateFormat();
+  const money = usePrimaryMoney();
   const [programs, setPrograms] = useState<ClubProgram[]>([]);
   const [mine, setMine] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -343,7 +348,7 @@ export function MyClubsPanel() {
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium">{p.name}</p>
-                      <p className="text-[11px] text-gray-500">{subtypeLabel('club', p.subtype)}{p.fee != null && p.fee > 0 ? ` · ${formatMoney(p.fee)}` : ''}</p>
+                      <p className="text-[11px] text-gray-500">{subtypeLabel('club', p.subtype)}{p.fee != null && p.fee > 0 ? ` · ${money(p.fee)}` : ''}</p>
                     </div>
                     {held ? (
                       <RecordStatusBadge status={held} />

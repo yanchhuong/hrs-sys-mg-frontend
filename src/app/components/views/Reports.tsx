@@ -7,7 +7,8 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { DateInput } from '../common/DateInput';
 import { StatCard, STAT_CARD_TONES } from '../common/StatCard';
-import { formatMoneyForCurrency, formatNumber } from '../../utils/format';
+import { formatCurrencyAmount, formatNumber } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import {
   ListTable, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -76,13 +77,10 @@ import { DropdownSelect } from '../common/DropdownSelect';
 
 const TODAY = new Date();
 
-/** Money in its own currency — "$1,200.00" / "៛ 4,800,000", as on Invoices. */
+/** Money in its own currency — "$1,200.00" / "៛ 4,800,000" / "₩ 1,300",
+ *  as on Invoices (the shared formatter). */
 function fmtCur(n: number | null | undefined, currency: string | undefined): string {
-  const cur = currency || 'USD';
-  const v = Number(n ?? 0);
-  const num = formatMoneyForCurrency(Math.abs(v), cur);
-  const body = cur === 'USD' ? `$${num}` : cur === 'KHR' ? `៛ ${num}` : `${cur} ${num}`;
-  return v < 0 ? `− ${body}` : body;
+  return formatCurrencyAmount(n, currency || 'USD');
 }
 
 /** Sum a payroll field per currency and render "$1,000.00 + ៛ 400,000"
@@ -91,13 +89,14 @@ function fmtCur(n: number | null | undefined, currency: string | undefined): str
 const DEFAULT_FROM = format(subMonths(TODAY, 1), 'yyyy-MM-dd');
 const DEFAULT_TO = format(TODAY, 'yyyy-MM-dd');
 
-function fmtPayTotals(rows: PayrollItem[], pick: (p: PayrollItem) => number): string {
+function fmtPayTotals(rows: PayrollItem[], pick: (p: PayrollItem) => number, emptyCurrency = 'USD'): string {
   const by = new Map<string, number>();
   rows.forEach(p => {
     const c = p.currency || 'USD';
     by.set(c, (by.get(c) ?? 0) + (pick(p) || 0));
   });
-  if (by.size === 0) return fmtCur(0, 'USD');
+  // Nothing to add up: a zero in the company's primary, not "$0.00".
+  if (by.size === 0) return fmtCur(0, emptyCurrency);
   return Array.from(by.entries()).map(([c, v]) => fmtCur(v, c)).join(' + ');
 }
 
@@ -859,6 +858,8 @@ function PayrollReport({
   sharedLoading: boolean;
   categories: payrollCategoriesApi.PayrollCategory[];
 }) {
+  // Empty totals read as a zero in the company's primary.
+  const { primary: primaryCcy } = usePrimaryCurrency();
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [departmentFilter, setDepartmentFilter] = useState<string>('all');
   const [detailDept, setDetailDept] = useState<string | null>(null);
@@ -989,9 +990,9 @@ function PayrollReport({
           numbers land first, matching the Attendance and Compliance tabs. */}
       <div className="stat-strip stat-cols-4">
         <StatCard label="Records" value={stats.count} icon={FileText} tone="blue" />
-        <StatCard label="Total Earnings" value={fmtPayTotals(filtered, p => p.totalEarnings)} icon={TrendingUp} tone="green" />
-        <StatCard label="Total Deductions" value={fmtPayTotals(filtered, p => p.deductions)} icon={DollarSign} tone="red" />
-        <StatCard label="Net Salary" value={fmtPayTotals(filtered, p => p.totalPay)} icon={DollarSign} tone="purple" />
+        <StatCard label="Total Earnings" value={fmtPayTotals(filtered, p => p.totalEarnings, primaryCcy)} icon={TrendingUp} tone="green" />
+        <StatCard label="Total Deductions" value={fmtPayTotals(filtered, p => p.deductions, primaryCcy)} icon={DollarSign} tone="red" />
+        <StatCard label="Net Salary" value={fmtPayTotals(filtered, p => p.totalPay, primaryCcy)} icon={DollarSign} tone="purple" />
       </div>
 
       {/* Filter bar — same compact single-row treatment as the
@@ -1071,13 +1072,13 @@ function PayrollReport({
                     </TableCell>
                     <TableCell className="text-right">{formatNumber(v.count)}</TableCell>
                     <TableCell className="text-right text-green-700">
-                      {fmtPayTotals(v.rows, p => p.totalEarnings)}
+                      {fmtPayTotals(v.rows, p => p.totalEarnings, primaryCcy)}
                     </TableCell>
                     <TableCell className="text-right text-red-700">
-                      {fmtPayTotals(v.rows, p => p.deductions)}
+                      {fmtPayTotals(v.rows, p => p.deductions, primaryCcy)}
                     </TableCell>
                     <TableCell className="text-right font-semibold">
-                      {fmtPayTotals(v.rows, p => p.totalPay)}
+                      {fmtPayTotals(v.rows, p => p.totalPay, primaryCcy)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -1731,6 +1732,8 @@ function PayrollDeptDialog({
   deptName?: (id: string) => string;
 }) {
   const resolveDept = deptName ?? ((s: string) => s);
+  // Empty totals read as a zero in the company's primary.
+  const { primary: primaryCcy } = usePrimaryCurrency();
   const empById = useMemo(
     () => new Map(employees.map(e => [e.id, e])),
     [employees],
@@ -1757,9 +1760,9 @@ function PayrollDeptDialog({
         </DialogHeader>
         <div className="space-y-4">
           <div className="stat-strip stat-cols-3">
-            <StatCard label="Total Earnings" value={fmtPayTotals(myRecords, p => p.totalEarnings)} icon={TrendingUp} tone="green" />
-            <StatCard label="Total Deductions" value={fmtPayTotals(myRecords, p => p.deductions)} icon={DollarSign} tone="red" />
-            <StatCard label="Net Salary" value={fmtPayTotals(myRecords, p => p.totalPay)} icon={DollarSign} tone="purple" />
+            <StatCard label="Total Earnings" value={fmtPayTotals(myRecords, p => p.totalEarnings, primaryCcy)} icon={TrendingUp} tone="green" />
+            <StatCard label="Total Deductions" value={fmtPayTotals(myRecords, p => p.deductions, primaryCcy)} icon={DollarSign} tone="red" />
+            <StatCard label="Net Salary" value={fmtPayTotals(myRecords, p => p.totalPay, primaryCcy)} icon={DollarSign} tone="purple" />
           </div>
 
           <ListTable className="max-h-96">

@@ -24,7 +24,9 @@ import { useConfirm } from '../../context/ConfirmContext';
 import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { statusBadgeClass } from '../../utils/statusTones';
-import { formatMoney } from '../../utils/format';
+import { isWholeUnitCurrency } from '../../utils/format';
+import { usePrimaryCurrency, usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
+import { payrollSymbol } from '../../utils/payrollMoney';
 import * as recordsApi from '../../api/employeeRecords';
 import * as usersApi from '../../api/users';
 import { ApproverChainPicker } from './ApproverChainPicker';
@@ -194,6 +196,8 @@ export function RecordFormDialog({ open, onOpenChange, record, employeeId, emplo
   onSaved: (rec: EmployeeRecord) => void;
 }) {
   const { canUpdate, currentUser } = useAuth();
+  // A record's amount (club fee, welfare) is company money — primary currency.
+  const { primary } = usePrimaryCurrency();
   const [empId, setEmpId] = useState('');
   const [type, setType] = useState<RecordType>('accident');
   const [subtype, setSubtype] = useState('');
@@ -349,9 +353,9 @@ export function RecordFormDialog({ open, onOpenChange, record, employeeId, emplo
             {meta.amountLabel && (
               <div className="space-y-1.5">
                 <Label className="text-xs text-gray-600">
-                  {meta.amountLabel} {type === 'welfare' && <span className="text-red-500">*</span>}
+                  {meta.amountLabel} ({payrollSymbol(primary)}) {type === 'welfare' && <span className="text-red-500">*</span>}
                 </Label>
-                <Input inputMode="decimal" value={amount} placeholder="0.00"
+                <Input inputMode="decimal" value={amount} placeholder={isWholeUnitCurrency(primary) ? '0' : '0.00'}
                   onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))} />
               </div>
             )}
@@ -468,6 +472,7 @@ export function EmployeeRecordsPanel({ employeeId, onCount }: {
 }) {
   const { canCreate } = useAuth();
   const { formatDate } = useDateFormat();
+  const money = usePrimaryMoney();
   const [rows, setRows] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -549,7 +554,7 @@ export function EmployeeRecordsPanel({ employeeId, onCount }: {
                 </span>
                 {r.restricted && <ShieldAlert className="inline h-3.5 w-3.5 ml-1 text-gray-400" aria-label="Medical details hidden" />}
               </TableCell>
-              <TableCell className="text-right text-sm tabular-nums">{r.amount != null ? formatMoney(r.amount) : '—'}</TableCell>
+              <TableCell className="text-right text-sm tabular-nums">{r.amount != null ? money(r.amount) : '—'}</TableCell>
               <TableCell>
                 <RecordStatusBadge status={r.status} />
                 {r.decidedByName && (r.status === 'approved' || r.status === 'rejected') && (

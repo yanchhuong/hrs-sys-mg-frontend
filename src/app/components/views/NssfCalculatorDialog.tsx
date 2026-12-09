@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { Calculator, Loader2, ShieldCheck } from 'lucide-react';
 
 import * as nssfApi from '../../api/nssf';
-import { formatMoney } from '../../utils/format';
+import { payrollMoney } from '../../utils/payrollMoney';
 import { TONE_CLASS } from '../../utils/statusTones';
 import {
   Dialog,
@@ -40,10 +40,6 @@ function defaultMonth(): string {
 
 function fmtKhr(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 0 });
-}
-
-function money(n: number): string {
-  return `$${formatMoney(n)}`;
 }
 
 /**
@@ -156,6 +152,14 @@ export function NssfCalculatorDialog({ open, onOpenChange, onCreated }: Props) {
   const includedEmployerTotalKhr = preview?.items
     .filter(i => included.has(i.employeeId))
     .reduce((s, i) => s + (i.employerTotalKhr || 0), 0) ?? 0;
+  // v-payroll-primary-currency — the batch is paid in the payroll
+  // (primary) currency; an older API without `currency` means dollars.
+  const payCcy = (preview?.currency || 'USD').toUpperCase();
+  /** The employee's pension as the batch pays it (rounded payroll line). */
+  const pensionPay = (i: nssfApi.NssfPreviewItem) => i.employeePensionPay ?? i.employeePensionUsd ?? 0;
+  const includedEmployeeTotalPay = preview?.items
+    .filter(i => included.has(i.employeeId))
+    .reduce((s, i) => s + (Number(pensionPay(i)) || 0), 0) ?? 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -218,8 +222,12 @@ export function NssfCalculatorDialog({ open, onOpenChange, onCreated }: Props) {
                 <span className="text-gray-400 mx-2">·</span>
                 <span className="font-medium text-emerald-700">{preview.eligibleCount}</span> eligible
                 <span className="text-gray-400 mx-2">·</span>
-                <span className="text-gray-600">FX {preview.khrPerUsd} KHR/$</span>
-                <span className="text-gray-400 mx-2">·</span>
+                {preview.khrPerUsd > 0 && (
+                  <>
+                    <span className="text-gray-600">FX {preview.khrPerUsd} KHR/$</span>
+                    <span className="text-gray-400 mx-2">·</span>
+                  </>
+                )}
                 <span className="text-gray-600">Cap {fmtKhr(preview.wageCapKhr)} KHR</span>
               </div>
               <div className="flex items-center gap-1 ml-2">
@@ -250,6 +258,9 @@ export function NssfCalculatorDialog({ open, onOpenChange, onCreated }: Props) {
             <div className="text-sm space-x-3">
               <span>
                 Employee total: <span className="font-semibold tabular-nums">{fmtKhr(includedEmployeeTotalKhr)} KHR</span>
+                {payCcy !== 'KHR' && (
+                  <span className="text-gray-500 tabular-nums"> (≈ {payrollMoney(includedEmployeeTotalPay, payCcy)})</span>
+                )}
               </span>
               <span className="text-gray-400">·</span>
               <span>
@@ -317,13 +328,21 @@ export function NssfCalculatorDialog({ open, onOpenChange, onCreated }: Props) {
                             <TableCell>
                               <div className="text-sm font-medium">{row.name}</div>
                               {row.empNo && <div className="text-[11px] text-gray-500">{row.empNo}</div>}
-                              <div className="text-[11px] text-gray-500">{money(row.baseSalaryUsd)} base</div>
+                              <div className="text-[11px] text-gray-500">
+                                {row.baseSalary != null
+                                  ? payrollMoney(row.baseSalary, row.salaryCurrency || 'USD')
+                                  : payrollMoney(row.baseSalaryUsd, 'USD')} base
+                              </div>
                             </TableCell>
                             <TableCell className="text-right tabular-nums text-sm">{fmtKhr(row.grossKhr)}</TableCell>
                             <TableCell className="text-right tabular-nums text-sm">{fmtKhr(row.contributoryKhr)}</TableCell>
                             <TableCell className="text-right tabular-nums text-sm">
                               <div className="font-medium">{fmtKhr(row.employeePensionKhr)}</div>
-                              <div className="text-[10px] text-gray-500">≈ {money(row.employeePensionUsd)}</div>
+                              {/* The batch line, in the payroll currency. At a riel
+                                  company it only differs by the 100-riel rounding. */}
+                              {(payCcy !== 'KHR' || Math.round(Number(pensionPay(row))) !== Math.round(row.employeePensionKhr || 0)) && (
+                                <div className="text-[10px] text-gray-500">≈ {payrollMoney(pensionPay(row), payCcy)}</div>
+                              )}
                             </TableCell>
                             <TableCell className="text-right tabular-nums text-sm">
                               <div className="font-medium">{fmtKhr(row.employerTotalKhr)}</div>
