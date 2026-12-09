@@ -27,6 +27,7 @@ import { usePagination } from '../../hooks/usePagination';
 import { Pagination } from '../common/Pagination';
 import { DateInput } from '../common/DateInput';
 import { SearchablePicker } from '../common/SearchablePicker';
+import { useVendorQuickAdd } from '../common/VendorQuickAddDialog';
 import { NumericInput } from '../common/NumericInput';
 import {
   PaymentCurrencyButtons, PaymentRateField, paymentRateText,
@@ -1021,6 +1022,7 @@ export function Bills() {
         onOpenChange={(o) => { setFormOpen(o); if (!o) { setFormEditing(null); setFormParentPrefill(null); } }}
         kind={formKind}
         vendors={vendors}
+        onVendorCreated={v => setVendors(prev => (prev.some(x => x.id === v.id) ? prev : [...prev, v]))}
         bills={rows}
         editing={formEditing}
         parentPrefill={formParentPrefill}
@@ -1109,12 +1111,15 @@ interface FormItem {
 const blankItem: FormItem = { name: '', description: '', unit: '', quantity: '1', unitPrice: '0', stockItemId: null };
 
 function BillFormDialog({
-  open, onOpenChange, kind, vendors, bills, editing, parentPrefill, settings, onCreated,
+  open, onOpenChange, kind, vendors, onVendorCreated, bills, editing, parentPrefill, settings, onCreated,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   kind: billsApi.BillKind;
   vendors: vendorsApi.Vendor[];
+  /** v-vendor-quickadd — a vendor added from the picker joins the page's
+   *  list, so the picker, the info card and the list rows all know it. */
+  onVendorCreated?: (vendor: vendorsApi.Vendor) => void;
   bills: billsApi.Bill[];
   /** When set, the dialog runs in edit mode against this invoice
    *  instead of creating a new one. Submit calls PUT /invoices/{id}
@@ -1134,6 +1139,14 @@ function BillFormDialog({
   const isEdit = !!editing;
 
   const [vendorId, setVendorId] = useState('');
+  // v-vendor-quickadd — "Add vendor" from the picker, as an invoice's
+  // "Add customer": shown only to roles that may create a vendor.
+  const { canCreate } = useAuth();
+  const canAddVendor = canCreate('vendor');
+  const vendorAdd = useVendorQuickAdd({
+    onCreated: v => onVendorCreated?.(v),
+    onSelect: id => setVendorId(id),
+  });
   const [parentBillId, setParentInvoiceId] = useState('');
   /** Document number — pre-filled from /invoices/next-number on open
    *  for fresh creates and from the row on edit. Free-form input so
@@ -1587,6 +1600,9 @@ function BillFormDialog({
                 onChange={setVendorId}
                 placeholder="Pick vendor"
                 searchPlaceholder="Search by name, phone, or TIN…"
+                emptyResultsLabel={canAddVendor ? 'No vendor matches — type a name to create.' : undefined}
+                createLabel={q => `Add "${q}" as a new vendor`}
+                onCreate={canAddVendor ? vendorAdd.onCreate : undefined}
                 allowClear={false}
                 options={vendors.map(c => ({
                   value: c.id,
@@ -2160,6 +2176,7 @@ function BillFormDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {vendorAdd.dialog}
       {/* Per-row barcode scanner — mounted once at the form level. */}
       <CameraBarcodeScanner
         open={scanTargetIdx !== null}

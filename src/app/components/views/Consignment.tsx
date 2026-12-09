@@ -34,7 +34,7 @@ import { StatCard } from '../common/StatCard';
 import { StockItemPicker } from '../common/StockItemPicker';
 import { SearchablePicker, type PickerOption } from '../common/SearchablePicker';
 import { formatCurrencyAmount, formatNumber, isWholeUnitCurrency } from '../../utils/format';
-import { convertAtCompanyRate, primaryTotalText, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { convertAtCompanyRate, primaryTotalText, roundConvertedPrice, type CompanyCurrencyPair } from '../../utils/currencyMath';
 import { compactCurrencyAmount } from '../../utils/compactMoney';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import * as consignmentsApi from '../../api/consignments';
@@ -66,7 +66,9 @@ function moneyStr(n: number, currency: string): string {
 }
 
 /** v-item-currency-any — an item's price in the consignment's currency,
- *  at the company rate. Null when there is no rate. */
+ *  at the company rate. Null when there is no rate. v-round-100 — a
+ *  converted price lands on riel / won hundreds; one already in the
+ *  consignment's currency is kept. */
 function itemPriceIn(
   price: number | null | undefined,
   itemCurrency: string | null | undefined,
@@ -74,7 +76,8 @@ function itemPriceIn(
   ccy: CompanyCurrencyPair,
 ): number | null {
   const v = convertAtCompanyRate(price, itemCurrency, docCurrency, ccy);
-  return v == null ? null : roundMoney(v, docCurrency);
+  if (v == null) return null;
+  return (itemCurrency || 'USD') === docCurrency ? roundMoney(v, docCurrency) : roundConvertedPrice(v, docCurrency);
 }
 
 /** The currencies a consignment can be kept in at this company: its

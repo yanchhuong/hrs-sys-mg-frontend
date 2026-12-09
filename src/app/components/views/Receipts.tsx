@@ -24,6 +24,7 @@ import { exportListToExcel } from '../../utils/excelExport';
 import { toast } from 'sonner';
 import { LEN } from '../../utils/validation';
 import { SearchablePicker } from '../common/SearchablePicker';
+import { useVendorQuickAdd } from '../common/VendorQuickAddDialog';
 import { NumericInput } from '../common/NumericInput';
 import {
   PaymentCurrencyButtons, PaymentRateField, paymentRateText,
@@ -499,6 +500,14 @@ function ReceiptFormDialog({
   const [savedReceiptId, setSavedReceiptId] = useState<string | null>(null);
   const [receiptNo, setReceiptNo] = useState('');
   const [vendorId, setVendorId] = useState('');
+  // v-vendor-quickadd — "Add vendor" from the picker: the same Name +
+  // Phone dialog as a bill's (and an invoice's "Add customer"), shown
+  // only to roles that may create a vendor (POST /vendors).
+  const canAddVendor = canCreate('vendor');
+  const vendorAdd = useVendorQuickAdd({
+    onCreated: v => onVendorCreated?.(v),
+    onSelect: id => setVendorId(id),
+  });
   const [issueDate, setIssueDate] = useState(todayLocal);
   const [supplierType, setSupplierType] = useState<receiptsApi.SupplierType>('taxable_person');
   const [taxId, setTaxId] = useState('');
@@ -755,29 +764,18 @@ function ReceiptFormDialog({
               value={vendorId}
               onChange={setVendorId}
               placeholder="Pick vendor"
+              searchPlaceholder="Search by name, phone, or TIN…"
               options={vendors.map(v => ({
                 value: v.id,
                 label: v.name,
                 searchKey: `${v.name} ${v.phone ?? ''} ${v.tin ?? ''}`,
               }))}
-              // Inline-create: typing a name not in the list shows
-              // a "Create '{name}'" item. Defaults the new vendor to
-              // type=individual since that's the lighter form
-              // (business needs TIN + representative which the
-              // operator should fill in via the Vendors page later).
-              createLabel={(q) => `+ Create vendor "${q}"`}
-              // Inline vendor create = POST /vendors → vendor:create.
-              onCreate={canCreate('vendor') ? async (label) => {
-                try {
-                  const v = await vendorsApi.create({ type: 'individual', name: label });
-                  onVendorCreated?.(v);
-                  toast.success(`Vendor "${v.name}" created`);
-                  return { value: v.id, label: v.name, searchKey: v.name };
-                } catch (e) {
-                  toast.error(e instanceof Error ? e.message : 'Create vendor failed');
-                  throw e;
-                }
-              } : undefined}
+              // Typing a name not in the list offers "Add … as a new
+              // vendor": the shared dialog (individual vendor; a business
+              // one with TIN + representative is added on Vendors).
+              emptyResultsLabel={canAddVendor ? 'No vendor matches — type a name to create.' : undefined}
+              createLabel={q => `Add "${q}" as a new vendor`}
+              onCreate={canAddVendor ? vendorAdd.onCreate : undefined}
             />
           </div>
 
@@ -1006,6 +1004,7 @@ function ReceiptFormDialog({
           )}
         </DialogFooter>
       </DialogContent>
+      {vendorAdd.dialog}
     </Dialog>
   );
 }

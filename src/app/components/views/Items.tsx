@@ -25,7 +25,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { usePagination } from '../../hooks/usePagination';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
-import { primaryTotalText, toPrimary, totalInPrimary, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { primaryTotalText, switchItemAmountText, toPrimary, totalInPrimary, type CompanyCurrencyPair } from '../../utils/currencyMath';
 import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
 import { compactCurrencyAmount } from '../../utils/compactMoney';
 import { Pagination } from '../common/Pagination';
@@ -3261,7 +3261,23 @@ function MarketBasedFields({ form, setForm, goldPrices, quickTypes, editingId, q
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Currency">
             {currencyChoices.map(c => (
               <button key={c} type="button" role="radio" aria-checked={form.currency === c} className={chip(form.currency === c)}
-                onClick={() => setForm({ ...form, currency: c })}>
+                onClick={() => {
+                  // v-item-currency-switch — keep the item's value: price,
+                  // cost and modifier ±prices convert at the company rate
+                  // ($19 → ៛77,900 at 4,100), as the list shows it.
+                  if (c === form.currency) return;
+                  const sw = (s: string) => switchItemAmountText(s, form.currency, c, ccy);
+                  setForm({
+                    ...form,
+                    currency: c,
+                    unitPrice: sw(form.unitPrice),
+                    unitCost: sw(form.unitCost),
+                    modifierGroups: form.modifierGroups.map(mg => ({
+                      ...mg,
+                      options: mg.options.map(o => ({ ...o, priceAdj: Number(sw(String(o.priceAdj))) || 0 })),
+                    })),
+                  });
+                }}>
                 {ITEM_CURRENCY_LABEL[c]}
               </button>
             ))}

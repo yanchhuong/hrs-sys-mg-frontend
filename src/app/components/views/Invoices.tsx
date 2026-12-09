@@ -1359,14 +1359,26 @@ const freqLabel = (t: (key: string, fallback?: string) => string, f: invoicesApi
  *  for "One-time" plus the chevron, so the row switches to 24 tracks with
  *  the same proportions (Item 6/24 = 3/12 …) and Frequency takes half a
  *  column from Specification and one from Total. Header and rows read the
- *  same map, so they cannot drift apart. */
+ *  same map, so they cannot drift apart.
+ *
+ *  v-invoice-stock-column — the *_STOCK sets add a one-track "Stock"
+ *  column right before Qty (what is left of a stock-capped line's item).
+ *  Plain gives it one track of Specification's; recurring one of Item's. */
 const LINE_COLS_PLAIN = {
-  grid: 'grid-cols-12', name: 'col-span-3', freq: '', spec: 'col-span-2',
+  grid: 'grid-cols-12', name: 'col-span-3', freq: '', spec: 'col-span-2', stock: '',
   qty: 'col-span-1', uom: 'col-span-1', price: 'col-span-2', total: 'col-span-3', under: 'col-span-9',
 } as const;
+const LINE_COLS_PLAIN_STOCK = {
+  grid: 'grid-cols-24', name: 'col-span-6', freq: '', spec: 'col-span-3', stock: 'col-span-1',
+  qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-6', under: 'col-span-18',
+} as const;
 const LINE_COLS_RECURRING = {
-  grid: 'grid-cols-24', name: 'col-span-6', freq: 'col-span-3', spec: 'col-span-3',
+  grid: 'grid-cols-24', name: 'col-span-6', freq: 'col-span-3', spec: 'col-span-3', stock: '',
   qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-4', under: 'col-span-18',
+} as const;
+const LINE_COLS_RECURRING_STOCK = {
+  grid: 'grid-cols-24', name: 'col-span-5', freq: 'col-span-3', spec: 'col-span-3', stock: 'col-span-1',
+  qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-4', under: 'col-span-19',
 } as const;
 
 const isoOfUtc = (d: Date): string => d.toISOString().slice(0, 10);
@@ -1548,7 +1560,6 @@ function InvoiceFormDialog({
   /** An issued invoice being edited: its schedules change only on the
    *  operator's explicit "Apply" (see askApplyRecurring). */
   const isLive = isEdit && editing?.status !== 'draft';
-  const LINE = showFrequency ? LINE_COLS_RECURRING : LINE_COLS_PLAIN;
 
   const [customerId, setCustomerId] = useState('');
   /** Whether the picked customer has linked Telegram, which repeating
@@ -2044,6 +2055,14 @@ function InvoiceFormDialog({
     ), 0);
     return { cap, remaining: Math.max(0, cap - others) };
   };
+  /** v-invoice-stock-column — the Stock column shows whenever this form can
+   *  cap stock and lines can link to catalog items, so picking an item
+   *  doesn't reflow the row; also if a line is already capped (barcode). */
+  const showStockCol = capsStock
+    && (pickerEnabled || items.some((_, i) => Number.isFinite(stockLimit(i).remaining)));
+  const LINE = showFrequency
+    ? (showStockCol ? LINE_COLS_RECURRING_STOCK : LINE_COLS_RECURRING)
+    : (showStockCol ? LINE_COLS_PLAIN_STOCK : LINE_COLS_PLAIN);
 
   const validate = (): boolean => {
     if (!invoiceNo) { toast.error('Invoice No. is required'); return false; }
@@ -2497,6 +2516,7 @@ function InvoiceFormDialog({
               <div className={LINE.name}>Item Name</div>
               {showFrequency && <div className={LINE.freq}>{t('invoice.recurring.frequency', 'Frequency')}</div>}
               <div className={LINE.spec}>Specification</div>
+              {showStockCol && <div className={`${LINE.stock} text-right`}>Stock</div>}
               <div className={`${LINE.qty} text-right`}>Qty</div>
               <div className={LINE.uom}>UOM</div>
               <div className={`${LINE.price} text-right`}>Unit price</div>
@@ -2671,36 +2691,42 @@ function InvoiceFormDialog({
                     placeholder="Model, size, variant…"
                     maxLength={LEN.longText}
                   />
-                  <div className={`${LINE.qty} flex flex-col gap-0.5`}>
-                    {/* v-numeric-input-common — NumericInput handles
-                        masking + focus-toggle format; the stock-cap
-                        side effect lives in onChange as before. */}
-                    <NumericInput
-                      className={`h-8 text-sm ${overStock ? 'border-red-400 text-red-700' : ''}`}
-                      value={it.quantity}
-                      decimals={2}
-                      onChange={raw => {
-                        let next = raw;
-                        const n = parseFloat(raw);
-                        if (Number.isFinite(n) && Number.isFinite(stockRemaining) && n > stockRemaining) {
-                          next = String(stockRemaining);
-                          toast.error(`Only ${stockCap} on hand for "${it.name || 'this item'}" — capped at ${stockRemaining}.`);
-                        }
-                        updateItem(idx, {
-                          quantity: next,
-                          // Changing qty invalidates a stale Total
-                          // override — fall back to the canonical
-                          // qty × unitPrice display.
-                          totalEditing: undefined,
-                        });
-                      }}
-                    />
-                    {Number.isFinite(stockRemaining) && (
-                      <span className={`text-[10px] text-right ${overStock ? 'text-red-600 font-medium' : 'text-gray-400'}`}>
-                        {overStock ? `Only ${stockRemaining} left` : `Stock: ${stockRemaining}`}
-                      </span>
-                    )}
-                  </div>
+                  {/* v-invoice-stock-column — always rendered while the
+                      column shows (empty for uncapped lines) so the
+                      grid's auto-placement keeps Qty under its header. */}
+                  {showStockCol && (
+                    <div
+                      className={`${LINE.stock} text-right text-sm tabular-nums truncate ${overStock ? 'text-red-600 font-medium' : 'text-gray-500'}`}
+                      title={Number.isFinite(stockRemaining)
+                        ? (overStock ? `Only ${stockRemaining} left` : `${stockRemaining} in stock`)
+                        : undefined}
+                    >
+                      {Number.isFinite(stockRemaining) ? stockRemaining.toLocaleString('en-US') : ''}
+                    </div>
+                  )}
+                  {/* v-numeric-input-common — NumericInput handles
+                      masking + focus-toggle format; the stock-cap
+                      side effect lives in onChange as before. */}
+                  <NumericInput
+                    className={`${LINE.qty} h-8 text-sm ${overStock ? 'border-red-400 text-red-700' : ''}`}
+                    value={it.quantity}
+                    decimals={2}
+                    onChange={raw => {
+                      let next = raw;
+                      const n = parseFloat(raw);
+                      if (Number.isFinite(n) && Number.isFinite(stockRemaining) && n > stockRemaining) {
+                        next = String(stockRemaining);
+                        toast.error(`Only ${stockCap} on hand for "${it.name || 'this item'}" — capped at ${stockRemaining}.`);
+                      }
+                      updateItem(idx, {
+                        quantity: next,
+                        // Changing qty invalidates a stale Total
+                        // override — fall back to the canonical
+                        // qty × unitPrice display.
+                        totalEditing: undefined,
+                      });
+                    }}
+                  />
                   <Input
                     className={`${LINE.uom} h-8 text-sm`}
                     value={it.unit ?? ''}

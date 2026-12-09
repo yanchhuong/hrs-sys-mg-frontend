@@ -13,7 +13,7 @@
  * The server does the same in com.hrms.currency.CurrencyConversion;
  * keep the two in step.
  */
-import { formatCurrencyAmount } from './format';
+import { formatCurrencyAmount, isWholeUnitCurrency } from './format';
 
 /** Value of one unit, biggest first: 1 USD > 1 KRW > 1 KHR. */
 const UNIT_RANK: Record<string, number> = { USD: 3, KRW: 2, KHR: 1 };
@@ -54,8 +54,8 @@ export function convertAmount(
  * v-item-price-in-doc — a catalogue item's price on a document line, in
  * the document's currency. An item priced in another currency converts
  * at the document's rate: at 4,100, a $2.00 item on a riel invoice is
- * ៛ 8,200, not ៛ 2. Riel and won round to whole units, the rest to
- * cents. Without a usable rate, the item's own number is kept.
+ * ៛ 8,200, not ៛ 2. Riel and won round to the nearest 100 (v-round-100),
+ * the rest to cents. Without a usable rate, the item's own number is kept.
  */
 export function itemPriceInDoc(
   price: number | null | undefined,
@@ -69,7 +69,22 @@ export function itemPriceInDoc(
   if (from === to) return n;
   const v = convertAmount(n, from, to, Number(docRate) || 0);
   if (v == null) return n;
-  return to === 'KHR' || to === 'KRW' ? Math.round(v) : Math.round(v * 100) / 100;
+  return roundConvertedPrice(v, to);
+}
+
+/**
+ * v-round-100 — a price converted into another currency, as it is
+ * charged: riel and won to the nearest 100 (their smallest amount in use;
+ * halves away from zero), anything else to the cent. Only for converted
+ * amounts: a price typed in riel keeps its own number. Server twin:
+ * CurrencyConversion.roundConvertedPrice.
+ */
+export function roundConvertedPrice(v: number, currency: string | null | undefined): number {
+  const n = Number(v) || 0;
+  const r = isWholeUnitCurrency(currency || 'USD')
+    ? Math.sign(n) * Math.round(Math.abs(n) / 100) * 100
+    : Math.sign(n) * Math.round(Math.abs(n) * 100) / 100;
+  return r === 0 ? 0 : r;
 }
 
 /** Below this an amount is zero for display and "is it paid?" checks:
@@ -165,6 +180,31 @@ export function convertAtCompanyRate(
   const t = to || 'USD';
   if (f === t) return n;
   return convertAmount(n, f, t, companyRateBetween(f, t, company));
+}
+
+/**
+ * v-item-currency-switch — a typed item amount (price, cost, a modifier's
+ * ±price) when the item's currency chip flips: converted at the company
+ * rate, the one the items list shows the item at, so $19 at 4,100 becomes
+ * 77900 and back to 19. Riel / won round to the nearest 100 (their
+ * smallest note / coin in use; halves away from zero), others to the
+ * cent. Blank, unreadable or unconvertible (no rate) text comes back
+ * unchanged.
+ * Mobile twin: hrs-mobile-app src/lib/currencyMath.ts.
+ */
+export function switchItemAmountText(
+  text: string,
+  from: string,
+  to: string,
+  company: CompanyCurrencyPair,
+): string {
+  const raw = String(text ?? '').replace(/,/g, '').trim();
+  if (!raw || from === to) return text;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return text;
+  const v = convertAtCompanyRate(n, from, to, company);
+  if (v == null) return text;
+  return String(roundConvertedPrice(v, to));
 }
 
 /** A total in the primary, plus what could not be converted, by currency. */

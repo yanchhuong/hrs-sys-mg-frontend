@@ -72,7 +72,7 @@ import {
 } from '../../utils/posCustomerDisplay';
 import type { PosOrder, PosOrderItem, PosPaymentMethod } from '../../api/pos';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
-import { companyRateBetween, convertAmount, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { companyRateBetween, convertAmount, roundConvertedPrice, type CompanyCurrencyPair } from '../../utils/currencyMath';
 import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
 
 /**
@@ -123,7 +123,10 @@ function priceInCart(
 ): number | null {
   const from = itemCurrency || 'USD';
   const v = convertAmount(Number(price) || 0, from, cartCurrency, cartRateBetween(from, cartCurrency, rates));
-  return v == null ? null : roundCartMoney(v, cartCurrency);
+  if (v == null) return null;
+  // v-round-100 — a converted amount lands on riel / won hundreds (their
+  // smallest amount in use); one already in the cart's currency is kept.
+  return from === cartCurrency ? roundCartMoney(v, cartCurrency) : roundConvertedPrice(v, cartCurrency);
 }
 
 /** The toast when an item's currency has no rate into the cart's. */
@@ -4322,9 +4325,14 @@ function ModifierPickerDialog({
               <div className="grid grid-cols-3 gap-1.5">
                 {g.options.map((o, oi) => {
                   const active = picks[gi] === oi;
-                  const adj = converted == null
-                    ? o.priceAdj
-                    : (priceInCart(o.priceAdj, item.currency, currency, rates) ?? o.priceAdj);
+                  // v-round-100 — the option's step as the line charges it:
+                  // rounded (base + option) less the rounded base, so the
+                  // label never says +៛492 on a line that moves by ៛500.
+                  const withOpt = converted == null ? null
+                    : priceInCart(item.unitPrice + o.priceAdj, item.currency, currency, rates);
+                  const base = converted == null ? null
+                    : priceInCart(item.unitPrice, item.currency, currency, rates);
+                  const adj = withOpt != null && base != null ? withOpt - base : o.priceAdj;
                   return (
                     <button
                       key={oi}
