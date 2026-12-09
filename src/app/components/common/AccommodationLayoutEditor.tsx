@@ -4,6 +4,9 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { toast } from 'sonner';
 import type * as itemsApi from '../../api/paymentPlanItems';
+import { currencySymbol } from '../../api/currencySettings';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount } from '../../utils/format';
 
 /**
  * v-accommodation-layout (V299) — Manage-Layout renderer for
@@ -294,6 +297,8 @@ function RoomTile({
   onTogglePrice: (next: number | null) => void;
 }) {
   const [editing, setEditing] = useState<'name' | 'price' | null>(null);
+  // Prices carry no currency: the company's own money, in its primary.
+  const { primary } = usePrimaryCurrency();
   const short = (option.name ?? '').replace(/^.*?[\s\-_.]+/, '') || (option.name ?? '');
   const isAccessible = /(accessible|wheelchair|handicap)/i.test(
     (option.description ?? '') + ' ' + (option.name ?? ''),
@@ -334,7 +339,7 @@ function RoomTile({
           if (e.key === 'Escape') setEditing(null);
         }}
         className="h-11 w-20 text-xs text-right tabular-nums"
-        placeholder="$"
+        placeholder={currencySymbol(primary)}
       />
     );
   }
@@ -345,7 +350,7 @@ function RoomTile({
           ? 'bg-gray-100 text-gray-400 line-through border-gray-200'
           : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 border-indigo-200'
       }`}
-      title={`${option.name}${option.price != null ? ` — $${Number(option.price).toFixed(2)}` : ''}\nClick to rename · Right-click to edit price`}
+      title={`${option.name}${option.price != null ? ` — ${formatCurrencyAmount(Number(option.price), primary)}` : ''}\nClick to rename · Right-click to edit price`}
     >
       <button
         type="button"
@@ -357,7 +362,7 @@ function RoomTile({
         <span className="truncate max-w-[3.5rem]">{short}</span>
         {option.price != null && (
           <span className="text-[9px] font-normal text-current opacity-70">
-            ${Number(option.price).toFixed(0)}
+            {currencySymbol(primary)}{Math.round(Number(option.price)).toLocaleString('en-US')}
           </span>
         )}
       </button>

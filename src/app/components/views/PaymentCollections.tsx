@@ -19,9 +19,10 @@ import { format as fmtDate, parseISO } from 'date-fns';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { useI18n } from '../../i18n/I18nContext';
-import { formatMoney } from '../../utils/format';
 import * as collectionsApi from '../../api/collections';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { usePrimaryCurrency, usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
 
 /**
  * Collections — unified income report combining Payment Plan
@@ -30,6 +31,10 @@ import { DropdownSelect } from '../common/DropdownSelect';
  * only. See CollectionsController for the BE aggregation.
  */
 export function PaymentCollections() {
+  const money = usePrimaryMoney();
+  // Card totals: riel / won shortened ("៛ 40.5M"); rows keep money().
+  const { primary: primaryCcy } = usePrimaryCurrency();
+  const card = (n: number) => compactCurrencyAmount(n, primaryCcy);
   const { formatDate } = useDateFormat();
   // v-collections-title-i18n — page header uses the same i18n key as
   // the sidebar leaf so the two labels stay in lockstep across
@@ -135,9 +140,9 @@ export function PaymentCollections() {
       </div>
 
       <div className="stat-strip stat-cols-3">
-        <StatCard label={`Total Income (${counts.all})`}    value={`$${formatMoney(sums.all)}`}     icon={Wallet}        tone="green" />
-        <StatCard label={`Plan Payments (${counts.plan})`}  value={`$${formatMoney(sums.plan)}`}    icon={Layers}        tone="purple" />
-        <StatCard label={`Bookings (${counts.booking})`}    value={`$${formatMoney(sums.booking)}`} icon={CalendarCheck} tone="green" />
+        <StatCard label={`Total Income (${counts.all})`}    value={card(sums.all)}     icon={Wallet}        tone="green" />
+        <StatCard label={`Plan Payments (${counts.plan})`}  value={card(sums.plan)}    icon={Layers}        tone="purple" />
+        <StatCard label={`Bookings (${counts.booking})`}    value={card(sums.booking)} icon={CalendarCheck} tone="green" />
       </div>
 
       <Card>
@@ -254,7 +259,7 @@ export function PaymentCollections() {
                     </TableCell>
                     {/* v-booking-phase1 — a refund is a negative line: red, −$. */}
                     <TableCell className={`text-right tabular-nums font-medium ${Number(r.amount) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
-                      {Number(r.amount) < 0 ? '−' : ''}${formatMoney(Math.abs(Number(r.amount)))}
+                      {Number(r.amount) < 0 ? '−' : ''}{money(Math.abs(Number(r.amount)))}
                     </TableCell>
                   </TableRow>
                 );
@@ -265,7 +270,7 @@ export function PaymentCollections() {
                     Filtered total ({filtered.length} row{filtered.length === 1 ? '' : 's'})
                   </TableCell>
                   <TableCell className="text-right tabular-nums text-emerald-700 text-lg">
-                    ${formatMoney(filteredSum)}
+                    {card(filteredSum)}
                   </TableCell>
                 </TableRow>
               )}

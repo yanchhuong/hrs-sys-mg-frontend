@@ -42,7 +42,7 @@ import { DocAuditLine } from '../common/DocAuditLine';
 import { Pagination } from '../common/Pagination';
 import { DateInput } from '../common/DateInput';
 import { usePagination } from '../../hooks/usePagination';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount, formatMoneyForCurrency } from '../../utils/format';
 import * as vouchersApi from '../../api/vouchers';
 import { addRecentLineItems, getRecentLineItems } from '../../utils/recentLineItems';
 import { StockItemPicker } from '../common/StockItemPicker';
@@ -55,6 +55,8 @@ import * as customersApi from '../../api/customers';
 import * as usersApi from '../../api/users';
 import * as settingsApi from '../../api/settings';
 import * as currencyApi from '../../api/currencySettings';
+import { convertAmount, itemPriceInDoc, otherCompanyCurrency, primaryFirst } from '../../utils/currencyMath';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { loadBankAccounts } from '../../utils/bankAccount';
 import { printWithKhmerFonts } from '../../utils/printFonts';
 import { useAuth } from '../../context/AuthContext';
@@ -64,15 +66,9 @@ import { useOpenIntent } from '../../utils/openIntent';
 import { DropdownSelect } from '../common/DropdownSelect';
 
 
-const fmtMoney = (n: number, currency: string): string => {
-  const epsilon = currency === 'KHR' ? 0.5 : 0.005;
-  if (Math.abs(n) < epsilon) n = 0;
-  const num = formatMoneyForCurrency(Math.abs(n), currency);
-  const body = currency === 'USD' ? `$${num}`
-    : currency === 'KHR' ? `៛ ${num}`
-    : `${currency} ${num}`;
-  return n < 0 ? `− ${body}` : body;
-};
+// v-primary-currency — the shared formatter: "$55.00", "៛ 20,000",
+// "₩ 1,300" (won used to read "KRW 1,300").
+const fmtMoney = (n: number, currency: string): string => formatCurrencyAmount(n, currency);
 
 // One palette app-wide (utils/statusTones): pending amber, progress
 // blue, done/approved green, rejected red, void slate (struck through).
@@ -143,6 +139,7 @@ const TAX_TYPE_BY_KEY: Record<string, typeof TAX_TYPES[number]> =
 export function Vouchers() {
   const { canView, canCreate, canUpdate, canDelete, currentUser } = useAuth();
   const { formatDate } = useDateFormat();
+  const company = usePrimaryCurrency();
   const canAdd    = canCreate('voucher');
   const canEdit   = canUpdate('voucher');
   const canRemove = canDelete('voucher');
@@ -244,9 +241,11 @@ export function Vouchers() {
     for (const v of filtered) {
       sums.set(v.currency, (sums.get(v.currency) ?? 0) + (v.subtotal ?? 0));
     }
+    // Primary-currency line first, then the secondary.
+    const order = primaryFirst(company);
     return Array.from(sums.entries())
-      .sort(([a], [b]) => a.localeCompare(b));
-  }, [filtered]);
+      .sort(([a], [b]) => order(a, b));
+  }, [filtered, company]);
   useEffect(() => {
     pagination.goToPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -570,7 +569,7 @@ function VoucherFormDialog({
   });
   const [issueDate, setIssueDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
   const [currency, setCurrency] = useState('USD');
-  const [exchangeRate, setExchangeRate] = useState('4100');
+  const [exchangeRate, setExchangeRate] = useState('');
   const [purpose, setPurpose] = useState<vouchersApi.VoucherPurpose>('free_service');
   const [approverId, setApproverId] = useState<string>('');
   const [taxType, setTaxType] = useState('');
@@ -597,15 +596,28 @@ function VoucherFormDialog({
   // when the tenant hasn't opted in for Voucher.
   const [pickerEnabled, setPickerEnabled] = useState(false);
   // Tenant currency settings (V166). Drives the dropdown options +
-  // the default new-document currency / exchange rate. Refetched on
-  // every dialog open so a Settings > Currency change is picked up
-  // without a page reload.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
-  const currencyOptions = currencyApi.enabledCurrencies(currencySettings);
+  // the default new-document currency / exchange rate. Read through
+  // usePrimaryCurrency — open to every signed-in user, where the full
+  // settings need settings:view and a 403 used to leave a riel / won
+  // company's voucher in USD. A Settings > Currency save in this tab
+  // reaches the hook at once.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary, secondaryRate: companyCcy.rate }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary, companyCcy.rate]);
+  /** The company's rate for a fresh voucher — none at a one-currency
+   *  company, which has nothing to convert to. */
+  const companyRateText = currencySettings?.secondaryCurrency && currencySettings.secondaryRate
+    ? String(currencySettings.secondaryRate) : '';
+  // The company's currencies, plus the voucher's own when it is in one
+  // the company no longer uses (editing an older voucher).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
   /** V302 phase 2 — barcode scan input gate. */
   const [barcodeFeatureOn, setBarcodeFeatureOn] = useState(false);
   useEffect(() => {
@@ -659,7 +671,7 @@ function VoucherFormDialog({
       setCustomerId('');
       setIssueDate(format(new Date(), 'yyyy-MM-dd'));
       setCurrency(currencySettings?.primaryCurrency ?? 'USD');
-      setExchangeRate(String(currencySettings?.secondaryRate ?? 4100));
+      setExchangeRate(companyRateText);
       setPurpose(initialPurpose);
       setApproverId('');
       setTaxType('');
@@ -679,8 +691,8 @@ function VoucherFormDialog({
   useEffect(() => {
     if (!open || editing || !currencySettings) return;
     setCurrency(currencySettings.primaryCurrency);
-    setExchangeRate(String(currencySettings.secondaryRate ?? 4100));
-  }, [open, editing, currencySettings]);
+    setExchangeRate(companyRateText);
+  }, [open, editing, currencySettings, companyRateText]);
 
   /** Subtotal / tax / discount(=subtotal, 100%) / total(=0). The
    *  display mirrors Invoice's totals block so the operator sees
@@ -720,7 +732,8 @@ function VoucherFormDialog({
         stockItemId: si.id,
         name: si.name,
         unit: si.unit ?? '',
-        unitPrice: String(si.unitPrice ?? 0),
+        // v-item-price-in-doc — in the voucher's currency, at its rate.
+        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `No item found for barcode ${code}`);
@@ -754,7 +767,11 @@ function VoucherFormDialog({
       customerId,
       issueDate,
       currency: currency.trim().toUpperCase(),
-      exchangeRate: Number(exchangeRate) || 0,
+      // A one-currency company has no rate: send none rather than a
+      // made-up 4100 (the server keeps what it has).
+      exchangeRate: currencySettings?.secondaryCurrency
+        ? (Number(exchangeRate) || 0)
+        : (Number(exchangeRate) || undefined),
       purpose,
       approverId: approverId || null,
       taxType: taxType || undefined,
@@ -998,7 +1015,7 @@ function VoucherFormDialog({
                         stockItemId: si.id,
                         name: si.name,
                         unit: si.unit ?? l.unit ?? '',
-                        unitPrice: String(si.unitPrice ?? 0),
+                        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
                       })}
                     />
                     )}
@@ -1098,7 +1115,7 @@ function VoucherFormDialog({
                       too far apart. */}
                   <div className="col-span-3 flex items-center gap-1 justify-end">
                     <div className="flex-1 text-right text-sm tabular-nums">
-                      {lineTotal.toFixed(2)}
+                      {formatMoneyForCurrency(lineTotal, currency)}
                     </div>
                     <Button
                       size="sm" variant="ghost"
@@ -1165,7 +1182,7 @@ function VoucherFormDialog({
                   Discount <span className="text-[10px] text-gray-400">(locked at 100%)</span>
                 </Label>
                 <div className="shrink-0 inline-flex invisible" aria-hidden="true">
-                  <span className="px-3 py-1.5 text-sm">$</span>
+                  <span className="px-3 py-1.5 text-sm">{currencyApi.currencySymbol(currency)}</span>
                   <span className="px-3 py-1.5 text-sm border-l">%</span>
                 </div>
               </div>
@@ -1184,7 +1201,7 @@ function VoucherFormDialog({
                     disabled
                     className="px-3 py-1.5 text-sm bg-white text-gray-400 cursor-not-allowed"
                     title="Voucher discount is always a percentage"
-                  >$</button>
+                  >{currencyApi.currencySymbol(currency)}</button>
                   <button
                     type="button"
                     disabled
@@ -1356,7 +1373,13 @@ function VoucherDetailDialog({
   const confirm = useConfirm();
   const [voucher, setVoucher] = useState<vouchersApi.Voucher | null>(null);
   const [companyInfo, setCompanyInfo] = useState<settingsApi.CompanyInfo | null>(null);
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
+  // The company's currencies, read through usePrimaryCurrency (any
+  // signed-in user), so a one-currency company never prints a second
+  // total or the made-up rate.
+  const detailCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (detailCcy.known
+    ? { primaryCurrency: detailCcy.primary, secondaryCurrency: detailCcy.secondary }
+    : null), [detailCcy.known, detailCcy.primary, detailCcy.secondary]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
@@ -1394,7 +1417,6 @@ function VoucherDetailDialog({
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [voucherId]);
   useEffect(() => {
     settingsApi.getCompanyInfo().then(setCompanyInfo).catch(() => setCompanyInfo(null));
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
   }, []);
 
   const runTransition = async (
@@ -1859,16 +1881,25 @@ function PrintVoucher({
   voucher: vouchersApi.Voucher;
   customer?: customersApi.Customer;
   company: settingsApi.CompanyInfo | null;
-  currencySettings?: currencyApi.CurrencySettings | null;
+  currencySettings?: { primaryCurrency: string; secondaryCurrency: string | null } | null;
 }) {
   const primaryCode = voucher.currency || 'USD';
-  const secondaryCode = currencySettings?.secondaryCurrency ?? null;
-  const showSecondary = !!secondaryCode && secondaryCode !== primaryCode;
-  // Grand Total (secondary) = total × rate (voucher total is always 0,
-  // so this also lands on 0 — matches Invoice / Quotation labelling).
-  const grandSecondary = showSecondary
-    ? Math.round(voucher.total * (voucher.exchangeRate || 0))
-    : 0;
+  // v-primary-currency — the second Grand Total is the company's OTHER
+  // currency seen from this document: the secondary for a primary-
+  // currency document, the primary for a secondary one (the line the
+  // invoice window shows). A document in neither keeps the secondary.
+  const secondaryCode = otherCompanyCurrency(primaryCode, currencySettings)
+    ?? (currencySettings?.secondaryCurrency && currencySettings.secondaryCurrency !== primaryCode
+      ? currencySettings.secondaryCurrency : null);
+  // Converted the right way round at the document's rate: riel → dollars
+  // divides. It used to multiply whatever the direction (and round to a
+  // whole unit), so a riel document printed a dollar total 4,100 times
+  // too big. No usable rate → no second line.
+  const grandSecondaryRaw = secondaryCode
+    ? convertAmount(voucher.total, primaryCode, secondaryCode, voucher.exchangeRate)
+    : null;
+  const showSecondary = grandSecondaryRaw != null;
+  const grandSecondary = grandSecondaryRaw ?? 0;
   const primarySym = currencyApi.currencySymbol(primaryCode);
   const secondarySym = secondaryCode ? currencyApi.currencySymbol(secondaryCode) : '';
   const fmtPrimary = (n: number) =>
@@ -2102,7 +2133,9 @@ function PrintVoucher({
             </div>
           </>
         )}
-        {(voucher.exchangeRate || 0) > 0 && (
+        {/* Only with a second currency: a one-currency company's
+            voucher carries the server's default 4100. */}
+        {showSecondary && (voucher.exchangeRate || 0) > 0 && (
           <div style={{ marginTop: '6px' }}>អត្រាប្តូរប្រាក់ / Exchange rate : {voucher.exchangeRate}</div>
         )}
       </div>

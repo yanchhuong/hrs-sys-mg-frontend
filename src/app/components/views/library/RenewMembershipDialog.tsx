@@ -25,6 +25,9 @@ import * as library from '../../../api/library';
 import { format } from 'date-fns';
 import { DateInput } from '../../common/DateInput';
 import { NumericInput } from '../../common/NumericInput';
+import { defaultPayCurrency } from '../../common/PaymentCurrencyFields';
+import { usePrimaryCurrency } from '../../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../../utils/format';
 
 interface Props {
   open: boolean;
@@ -34,7 +37,7 @@ interface Props {
 }
 
 type Method = 'cash' | 'bank' | 'card' | 'cheque' | 'khqr' | 'other';
-type Currency = 'USD' | 'KHR';
+type Currency = 'USD' | 'KHR' | 'KRW';
 
 interface FormState {
   membershipType: string;
@@ -63,11 +66,15 @@ function addDays(dateIso: string | undefined, days: number | null | undefined): 
 }
 
 export function RenewMembershipDialog({ open, onOpenChange, member, onRenewed }: Props) {
+  // v-primary-currency-everywhere — without a tier to copy, the payment
+  // starts in the company's primary.
+  const companyCcy = usePrimaryCurrency();
+  const payDefault = defaultPayCurrency(companyCcy);
   const [types, setTypes] = useState<library.MembershipType[]>([]);
   const [form, setForm] = useState<FormState>({
     membershipType: '',
     amount: '0',
-    currency: 'USD',
+    currency: payDefault,
     method: 'cash',
     paymentDate: todayIso(),
     effectiveDate: todayIso(),
@@ -91,7 +98,7 @@ export function RenewMembershipDialog({ open, onOpenChange, member, onRenewed }:
       setForm({
         membershipType: currentType,
         amount: matched ? String(matched.price) : '0',
-        currency: (matched?.currency as Currency) ?? 'USD',
+        currency: (matched?.currency as Currency) ?? payDefault,
         method: 'cash',
         paymentDate: start,
         effectiveDate: start,
@@ -102,6 +109,15 @@ export function RenewMembershipDialog({ open, onOpenChange, member, onRenewed }:
   }, [open, member]);
 
   const activeTypes = useMemo(() => types.filter(t => t.active || t.name === form.membershipType), [types, form.membershipType]);
+  // The payment's currency choices: the company's own (primary first),
+  // plus whatever the picked tier is priced in.
+  const currencyChoices = useMemo(() => {
+    const out: Currency[] = [];
+    for (const c of [companyCcy.primary, companyCcy.secondary, form.currency]) {
+      if ((c === 'USD' || c === 'KHR' || c === 'KRW') && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [companyCcy.primary, companyCcy.secondary, form.currency]);
 
   const pickType = (name: string) => {
     const t = types.find(x => x.name === name);
@@ -190,7 +206,7 @@ export function RenewMembershipDialog({ open, onOpenChange, member, onRenewed }:
                 <SelectContent>
                   {activeTypes.map(t => (
                     <SelectItem key={t.id} value={t.name}>
-                      {t.name}{t.price > 0 ? ` — ${t.currency} ${Number(t.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : ''}{t.durationDays ? ` · ${t.durationDays}d` : ''}
+                      {t.name}{t.price > 0 ? ` — ${formatCurrencyAmount(Number(t.price), t.currency)}` : ''}{t.durationDays ? ` · ${t.durationDays}d` : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -210,7 +226,7 @@ export function RenewMembershipDialog({ open, onOpenChange, member, onRenewed }:
           </div>
           <div className="space-y-1.5">
             <Label>Amount <span className="text-red-500">*</span></Label>
-            <NumericInput decimals={form.currency === 'KHR' ? 0 : 2} value={form.amount}
+            <NumericInput decimals={isWholeUnitCurrency(form.currency) ? 0 : 2} value={form.amount}
                           onChange={v => setForm({ ...form, amount: v })} />
           </div>
           <div className="space-y-1.5">
@@ -218,8 +234,9 @@ export function RenewMembershipDialog({ open, onOpenChange, member, onRenewed }:
             <Select value={form.currency} onValueChange={v => setForm({ ...form, currency: v as Currency })}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="USD">USD</SelectItem>
-                <SelectItem value="KHR">KHR</SelectItem>
+                {currencyChoices.map(c => (
+                  <SelectItem key={c} value={c}>{c}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

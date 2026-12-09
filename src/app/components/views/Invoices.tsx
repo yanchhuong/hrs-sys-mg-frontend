@@ -29,6 +29,10 @@ import { Pagination } from '../common/Pagination';
 import { DateInput } from '../common/DateInput';
 import { SearchablePicker } from '../common/SearchablePicker';
 import { NumericInput } from '../common/NumericInput';
+import {
+  PaymentCurrencyButtons, PaymentRateField, amountText, paymentRateText,
+  useDefaultedPaymentAmount, usePaymentCurrency,
+} from '../common/PaymentCurrencyFields';
 import { AccountingSettingsDialog } from '../common/AccountingSettingsDialog';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
 import * as invoicesApi from '../../api/invoices';
@@ -54,7 +58,9 @@ import { invoiceTemplates, defaultTemplateConfig } from '../../api/invoiceTempla
 import { useLogoTint } from '../../utils/useLogoTint';
 import { hexToRgb, toBandTint } from '../../utils/logoColor';
 import type { InvoiceTemplate, TemplateConfig } from '../../api/invoiceTemplates';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { convertAmount, itemPriceInDoc, moneyEpsilon, otherCompanyCurrency } from '../../utils/currencyMath';
 import { DOC_KIND_CLASS, TONE_CLASS, statusBadgeClass } from '../../utils/statusTones';
 import {
   Plus, Trash2, RefreshCw, FileText, Receipt, CornerDownRight, CornerUpRight, Settings,
@@ -123,24 +129,43 @@ const fmtMoney = (n: number, currency: string): string => {
   // sub-totals across the same view.
   //
   // KHR formats with no decimals ("R17,488,013"); USD and anything
-  // else gets the 2-decimal default ("$55.00") — see formatMoneyForCurrency.
+  // else gets the 2-decimal default ("$55.00") — see formatCurrencyAmount.
   //
   // Floating-point drift can leave a chain-net value like -0.0039
   // that rounds to $0.00 but would render as "− $0.00" without
-  // this guard. Snap to zero when |n| < half a cent so the sign
-  // drops too. The KHR threshold uses 0.5 because KHR has no
-  // decimals (anything under 0.5 KHR rounds to 0).
-  const epsilon = currency === 'KHR' ? 0.5 : 0.005;
-  if (Math.abs(n) < epsilon) n = 0;
-  const num = formatMoneyForCurrency(Math.abs(n), currency);
-  // KHR uses the riel symbol (៛) rather than the ISO code; USD
-  // collapses to "$" without a space; everything else keeps the
-  // ISO code + space.
-  const body = currency === 'USD' ? `$${num}`
-    : currency === 'KHR' ? `៛ ${num}`
-    : `${currency} ${num}`;
-  return n < 0 ? `− ${body}` : body;
+  // this guard — the shared formatter snaps it to zero (half a riel /
+  // won, half a cent) so the sign drops too.
+  //
+  // v-primary-currency — one formatter for the whole app: "$55.00",
+  // "៛ 20,000", "₩ 1,300".
+  return formatCurrencyAmount(n, currency);
 };
+
+/**
+ * v-primary-currency — what the customer has paid on a document, in
+ * the document's own currency. Each payment keeps the currency the
+ * cashier took it in; it is converted with its own rate (v-payment-rate),
+ * else the document's saved rate — the server's rule.
+ * Settling payments count up and refunds down; on a credit note the
+ * settling direction is the refund (debit). A payment in a currency
+ * that cannot be converted counts for nothing rather than at face
+ * value — adding riel to dollars is how "$19,995.12" happened.
+ */
+function receivedInDocCurrency(
+  payments: ReadonlyArray<{ amount: number; currency?: string | null; direction: string; exchangeRate?: number | null }>,
+  doc: { currency: string; exchangeRate?: number | null; kind?: string },
+): number {
+  const isCn = doc.kind === 'credit_note';
+  let sum = 0;
+  for (const p of payments) {
+    const settles = isCn ? p.direction === 'debit' : p.direction === 'credit';
+    const rate = p.exchangeRate && p.exchangeRate > 0 ? p.exchangeRate : doc.exchangeRate;
+    const converted = convertAmount(Number(p.amount) || 0, p.currency || 'USD', doc.currency || 'USD', rate);
+    if (converted == null) continue;
+    sum += settles ? converted : -converted;
+  }
+  return sum;
+}
 
 /** Taxation matrix — datakey → display label + percentage. Mirrors
  *  the cross-system reference; backend service uses the same rates. */
@@ -359,7 +384,29 @@ export function Invoices({
   // Per-currency Received totals for the visible page — populated by a
   // single batched call after the invoices land. Splits the single
   // legacy "paidAmount" into USD + KHR columns.
-  const [receivedByCurrency, setReceivedByCurrency] = useState<Record<string, Partial<Record<paymentsApi.PaymentCurrency, number>>>>({});
+  const [receivedByCurrency, setReceivedByCurrency] = useState<Record<string, Partial<Record<string, number>>>>({});
+  // v-primary-currency — the company's currencies decide the Received
+  // columns: primary first, then the secondary. A riel-only company
+  // gets one "Received (KHR)" column instead of a dollar one it never
+  // uses. A currency that still holds old payments keeps its column.
+  // Read from usePrimaryCurrency (any signed-in user), not the
+  // settings:view-gated settings, so staff at a won-only company never
+  // get a USD + KHR pair they do not use.
+  const listCompany = usePrimaryCurrency();
+  const receivedCurrencies = useMemo(() => {
+    const out: string[] = [listCompany.primary];
+    if (listCompany.secondary) out.push(listCompany.secondary);
+    for (const id in receivedByCurrency) {
+      const m = receivedByCurrency[id];
+      for (const c in m) if (m[c] && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [listCompany.primary, listCompany.secondary, receivedByCurrency]);
+  // A one-currency company has no rate to show: the Exchange Rate column
+  // appears only with a secondary currency, or when some invoice is in
+  // a currency other than the company's own.
+  const showRateCol = !!listCompany.secondary
+    || rows.some(r => (r.currency || 'USD').toUpperCase() !== listCompany.primary);
 
   const filtersActive = !!(dateFrom || dateTo || search.trim() || (!fixedKind && kindFilter !== 'all'));
   const clearFilters = () => {
@@ -525,11 +572,16 @@ export function Invoices({
     }
     for (const root of rows) {
       if (root.parentInvoiceId) continue;       // children handled via parent
-      const rate = root.exchangeRate || 0;
-      const convert = (usd: number, khr: number): number => {
-        if (root.currency === 'USD') return usd + (rate > 0 ? khr / rate : 0);
-        if (root.currency === 'KHR') return khr + usd * rate;
-        return usd;                              // unknown currency: assume USD
+      // v-primary-currency — every payment currency (USD / KHR / KRW)
+      // into the root's currency at the root's rate; one that cannot
+      // be converted counts for nothing rather than at face value.
+      const convert = (perCur: Partial<Record<string, number>>): number => {
+        let s = 0;
+        for (const c in perCur) {
+          const v = convertAmount(perCur[c] ?? 0, c, root.currency || 'USD', root.exchangeRate);
+          if (v != null) s += v;
+        }
+        return s;
       };
       const nonVoidKids = (childrenByParent.get(root.id) ?? [])
         .filter(c => c.status !== 'void');
@@ -552,11 +604,16 @@ export function Invoices({
       for (const d of docs) {
         const t = receivedByCurrency[d.id];
         if (!t) { anyMissing = true; continue; }
-        const signedUsd = convert(t.USD ?? 0, t.KHR ?? 0);
+        // v-payment-rate — the server's paid figure is already in the
+        // document's currency with each payment at its own rate; the
+        // per-currency sums can only use the document's rate.
+        // (A child in another currency than its root still converts.)
+        const sameAsRoot = (d.currency || 'USD') === (root.currency || 'USD');
+        const signed = sameAsRoot && typeof d.paidAmount === 'number' ? d.paidAmount : convert(t);
         if (d.kind === 'credit_note') {
-          inflow -= Math.abs(signedUsd);
+          inflow -= Math.abs(signed);
         } else {
-          inflow += signedUsd;
+          inflow += signed;
         }
       }
       if (anyMissing) {
@@ -571,7 +628,7 @@ export function Invoices({
   }, [rows, receivedByCurrency]);
 
   const totalsByCurrency = useMemo(() => {
-    const m = new Map<string, { total: number; paid: number; paidUsd: number; paidKhr: number; remain: number }>();
+    const m = new Map<string, { total: number; paid: number; paidByCur: Record<string, number>; remain: number }>();
     for (const r of groupedRows) {
       // Voided rows are still rendered (struck through) so HR can see
       // *what* was cancelled, but they must not skew any footer sum —
@@ -579,7 +636,7 @@ export function Invoices({
       // row that doesn't exist in the ledger.
       if (r.status === 'void') continue;
       const c = r.currency || 'USD';
-      if (!m.has(c)) m.set(c, { total: 0, paid: 0, paidUsd: 0, paidKhr: 0, remain: 0 });
+      if (!m.has(c)) m.set(c, { total: 0, paid: 0, paidByCur: {}, remain: 0 });
       const slot = m.get(c)!;
       // CN total represents what we owe the customer → subtract from
       // the running Total. INV + DN add as receivables.
@@ -591,20 +648,27 @@ export function Invoices({
       // /totals-by-currency map; fall back to the legacy paidAmount
       // bucketed into the row's native currency while the call is
       // still in flight so the footer isn't blank on first paint.
-      const perCur = receivedByCurrency[r.id];
-      const usd = perCur ? (perCur.USD ?? 0) : (c === 'USD' ? r.paidAmount : 0);
-      const khr = perCur ? (perCur.KHR ?? 0) : (c === 'KHR' ? r.paidAmount : 0);
+      const perCur = receivedByCurrency[r.id] ?? { [c]: r.paidAmount };
       const sign = r.kind === 'credit_note' ? -1 : 1;
-      slot.paidUsd += sign * usd;
-      slot.paidKhr += sign * khr;
+      for (const pc in perCur) {
+        slot.paidByCur[pc] = (slot.paidByCur[pc] ?? 0) + sign * (perCur[pc] ?? 0);
+      }
       if (!r.parentInvoiceId) {
         // Use the currency-aware AR we computed above (which falls
         // back to netBalance when per-currency totals aren't loaded yet).
         slot.remain += arByRowId[r.id] ?? r.netBalance ?? (r.total - r.paidAmount);
       }
     }
-    return [...m.entries()].map(([currency, sums]) => ({ currency, ...sums }));
-  }, [groupedRows, receivedByCurrency]);
+    // v-primary-currency — the company's primary currency's totals row
+    // first, then the rest in the Received-column order.
+    const order = (cur: string) => {
+      const i = receivedCurrencies.indexOf(cur);
+      return i < 0 ? receivedCurrencies.length : i;
+    };
+    return [...m.entries()]
+      .map(([currency, sums]) => ({ currency, ...sums }))
+      .sort((a, b) => order(a.currency) - order(b.currency));
+  }, [groupedRows, receivedByCurrency, arByRowId, receivedCurrencies]);
 
   const openCreate = (kind: invoicesApi.InvoiceKind) => {
     setFormEditing(null);
@@ -688,8 +752,16 @@ export function Invoices({
                 { header: 'Tax',           value: r => Number(r.taxAmount ?? 0),                            width: 10 },
                 { header: 'Discount',      value: r => Number(r.discountAmount ?? 0),                       width: 10 },
                 { header: 'Total',         value: r => Number(r.total ?? 0),                                width: 12 },
-                { header: 'Paid',          value: r => Number(r.paidAmount ?? 0),                           width: 12 },
-                { header: 'Remain',        value: r => Number((r.total ?? 0) - (r.paidAmount ?? 0)),        width: 12 },
+                // v-primary-currency — Received per currency and the
+                // currency-aware AR, as the table shows them (the old
+                // Paid / Remain added riel to dollars at face value).
+                ...receivedCurrencies.map(c => ({
+                  header: `Received (${c})`,
+                  value: (r: invoicesApi.Invoice) => Number(
+                    (receivedByCurrency[r.id] ?? { [r.currency || 'USD']: r.paidAmount })[c] ?? 0),
+                  width: 14,
+                })),
+                { header: 'AR',            value: r => r.parentInvoiceId ? '' : Number(arByRowId[r.id] ?? r.netBalance ?? ((r.total ?? 0) - (r.paidAmount ?? 0))), width: 12 },
                 { header: 'Status',        value: r => r.status,                                            width: 10 },
                 { header: 'Notes',         value: r => r.notes ?? '',                                      width: 40 },
               ],
@@ -844,9 +916,10 @@ export function Invoices({
                     <TableHead>Customer</TableHead>
                     <TableHead>Issue Date</TableHead>
                     <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="text-right w-[100px]">Exchange Rate</TableHead>
-                    <TableHead className="text-right w-[110px]">Received (USD)</TableHead>
-                    <TableHead className="text-right w-[110px]">Received (KHR)</TableHead>
+                    {showRateCol && <TableHead className="text-right w-[100px]">Exchange Rate</TableHead>}
+                    {receivedCurrencies.map(c => (
+                      <TableHead key={c} className="text-right w-[110px]">Received ({c})</TableHead>
+                    ))}
                     <TableHead className="text-right">
                       <TooltipProvider>
                         <Tooltip>
@@ -936,9 +1009,11 @@ export function Invoices({
                           ? `− ${fmtMoney(inv.total, inv.currency)}`
                           : fmtMoney(inv.total, inv.currency)}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums text-sm text-gray-600">
-                        {inv.exchangeRate ? inv.exchangeRate.toLocaleString('en-US') : '—'}
-                      </TableCell>
+                      {showRateCol && (
+                        <TableCell className="text-right tabular-nums text-sm text-gray-600">
+                          {inv.exchangeRate ? inv.exchangeRate.toLocaleString('en-US') : '—'}
+                        </TableCell>
+                      )}
                       {/* Paid display rules:
                           - Adjustment with zero paid → em-dash (no
                             payment recorded yet; "$0.00" reads like
@@ -953,17 +1028,12 @@ export function Invoices({
                        *  batched call is still in flight so the table
                        *  isn't visibly blank on first paint. */}
                       {(() => {
-                        const totals = receivedByCurrency[inv.id];
-                        const loaded = !!totals;
-                        const usd = loaded
-                          ? (totals.USD ?? 0)
-                          : (inv.currency === 'USD' ? inv.paidAmount : 0);
-                        const khr = loaded
-                          ? (totals.KHR ?? 0)
-                          : (inv.currency === 'KHR' ? inv.paidAmount : 0);
+                        // Before the batched call lands, the legacy
+                        // paidAmount sits in the row's own currency.
+                        const totals = receivedByCurrency[inv.id] ?? { [inv.currency || 'USD']: inv.paidAmount };
                         const isCn = inv.kind === 'credit_note';
                         const cellClass = isCn ? 'text-red-700' : 'text-gray-600';
-                        const render = (val: number, cur: 'USD' | 'KHR') => {
+                        const render = (val: number, cur: string) => {
                           // inline-block breaks text-decoration
                           // inheritance from the parent row, so a
                           // voided row's line-through doesn't stack
@@ -977,12 +1047,11 @@ export function Invoices({
                         };
                         return (
                           <>
-                            <TableCell className={`text-right text-sm tabular-nums ${cellClass}`}>
-                              {render(usd, 'USD')}
-                            </TableCell>
-                            <TableCell className={`text-right text-sm tabular-nums ${cellClass}`}>
-                              {render(khr, 'KHR')}
-                            </TableCell>
+                            {receivedCurrencies.map(c => (
+                              <TableCell key={c} className={`text-right text-sm tabular-nums ${cellClass}`}>
+                                {render(totals[c] ?? 0, c)}
+                              </TableCell>
+                            ))}
                           </>
                         );
                       })()}
@@ -1129,13 +1198,12 @@ export function Invoices({
                         {/* Exchange Rate has no meaningful sum across rows —
                             filler to keep the Received/AR cells aligned
                             under their own headers. */}
-                        <TableCell />
-                        <TableCell className="text-right text-sm font-semibold tabular-nums text-emerald-700">
-                          {fmtMoney(t.paidUsd, 'USD')}
-                        </TableCell>
-                        <TableCell className="text-right text-sm font-semibold tabular-nums text-emerald-700">
-                          {fmtMoney(t.paidKhr, 'KHR')}
-                        </TableCell>
+                        {showRateCol && <TableCell />}
+                        {receivedCurrencies.map(c => (
+                          <TableCell key={c} className="text-right text-sm font-semibold tabular-nums text-emerald-700">
+                            {fmtMoney(t.paidByCur[c] ?? 0, c)}
+                          </TableCell>
+                        ))}
                         <TableCell className={`text-right text-sm font-semibold tabular-nums ${
                           t.remain > 0 ? 'text-red-700' : 'text-gray-500'
                         }`}>
@@ -1532,18 +1600,30 @@ function InvoiceFormDialog({
   const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState('');
   const [currency, setCurrency] = useState('USD');
-  const [exchangeRate, setExchangeRate] = useState('4100');
+  const [exchangeRate, setExchangeRate] = useState('');
   // Tenant currency settings (V166). Drives the Currency dropdown
   // options + the default currency / exchange rate for fresh
-  // invoices. Refetched every time the dialog OPENS — the tenant
-  // currency pair can change via Settings > Currency while this form
-  // was still mounted, and we want the fresh values on the next open.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
-  const currencyOptions = currencyApi.enabledCurrencies(currencySettings);
+  // invoices. Read through usePrimaryCurrency — open to every signed-in
+  // user, where the full settings need settings:view and a 403 used to
+  // leave a riel / won company's invoice in USD. A Settings > Currency
+  // save in this tab reaches the hook at once.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary, secondaryRate: companyCcy.rate }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary, companyCcy.rate]);
+  /** The company's rate for a fresh invoice — none at a one-currency
+   *  company, which has nothing to convert to. */
+  const companyRateText = currencySettings?.secondaryCurrency && currencySettings.secondaryRate
+    ? String(currencySettings.secondaryRate) : '';
+  // The company's currencies, plus the invoice's own when it is in one
+  // the company no longer uses (editing an older invoice).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
   const [items, setItems] = useState<FormItem[]>([{ ...blankItem }]);
   // Catalog cache for the per-line stock-item picker (V118 Phase-2).
   // Loaded lazily the first time the user opens the picker so the dialog's
@@ -1705,7 +1785,7 @@ function InvoiceFormDialog({
       setCurrency(seedParent?.currency ?? currencySettings?.primaryCurrency ?? 'USD');
       setExchangeRate(seedParent
         ? String(seedParent.exchangeRate)
-        : String(currencySettings?.secondaryRate ?? 4100));
+        : companyRateText);
       setItems([{ ...blankItem }]);
       setTaxType((seedParent?.taxType ?? '') as invoicesApi.InvoiceTaxType | '');
       setTaxAmount('0');
@@ -1760,8 +1840,8 @@ function InvoiceFormDialog({
   useEffect(() => {
     if (!open || editing || copyFrom || parentPrefill || !currencySettings) return;
     setCurrency(currencySettings.primaryCurrency);
-    setExchangeRate(String(currencySettings.secondaryRate ?? 4100));
-  }, [open, editing, copyFrom, parentPrefill, currencySettings]);
+    setExchangeRate(companyRateText);
+  }, [open, editing, copyFrom, parentPrefill, currencySettings, companyRateText]);
 
   // V-invoice-purpose-picker — pull the tenant's distinct saved
   // purposes each time the dialog opens so a purpose the operator
@@ -1862,7 +1942,8 @@ function InvoiceFormDialog({
         stockItemId: si.id,
         name: si.name,
         unit: si.unit ?? '',
-        unitPrice: String(si.unitPrice ?? 0),
+        // v-item-price-in-doc — in the invoice's currency, at its rate.
+        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
         totalEditing: undefined,
       });
     } catch (e) {
@@ -1883,7 +1964,11 @@ function InvoiceFormDialog({
     issueDate,
     dueDate: dueDate || undefined,
     currency,
-    exchangeRate: Number(exchangeRate) || 1,
+    // A one-currency company has no rate: send none rather than a
+    // made-up 4100 / 1 (the server keeps what it has).
+    exchangeRate: currencySettings?.secondaryCurrency
+      ? (Number(exchangeRate) || 1)
+      : (Number(exchangeRate) || undefined),
     taxType: (taxType || null) as invoicesApi.InvoiceTaxType | null,
     // computedTax mirrors what the server will write — sending it
     // keeps the printed amount in sync if someone reads the request
@@ -2086,7 +2171,11 @@ function InvoiceFormDialog({
     }
   };
 
-  const totalKhr = total * (Number(exchangeRate) || 0);
+  // v-primary-currency — the form's total in the company's other
+  // currency. Was total × rate whatever the direction, so a riel
+  // invoice showed "Total USD" 4,100 times too big.
+  const otherCur = otherCompanyCurrency(currency, currencySettings);
+  const totalOther = otherCur ? convertAmount(total, currency, otherCur, Number(exchangeRate) || 0) : null;
 
   /** Create → issue chain, used by both "Save & add new" and
    *  "Save & close" so the two share the exact same skip-draft path.
@@ -2157,7 +2246,7 @@ function InvoiceFormDialog({
    * not on edit, and not for notes. */
   const [payNowOpen, setPayNowOpen] = useState(false);
   const payCurrency: paymentsApi.PaymentCurrency | null =
-    currency === 'USD' || currency === 'KHR' ? currency : null;
+    currency === 'USD' || currency === 'KHR' || currency === 'KRW' ? currency : null;
   const canPayNow = !isEdit && (kind === 'commercial' || kind === 'tax') && payCurrency != null && total > 0;
 
   const submitAndPay = async (p: PayNowValue) => {
@@ -2178,7 +2267,8 @@ function InvoiceFormDialog({
           invoiceId: created.id,
           paymentDate: new Date().toISOString().slice(0, 10),
           amount: p.amount,
-          currency: payCurrency,
+          currency: p.currency,
+          exchangeRate: p.exchangeRate,
           method: p.method,
           direction: 'credit',
           referenceNo: p.referenceNo,
@@ -2379,7 +2469,7 @@ function InvoiceFormDialog({
                   value={exchangeRate}
                   onChange={setExchangeRate}
                   decimals={4}
-                  placeholder={String(currencySettings?.secondaryRate ?? 4100)}
+                  placeholder={companyRateText || undefined}
                 />
               </div>
             )}
@@ -2446,7 +2536,7 @@ function InvoiceFormDialog({
                           stockItemId: si.id,
                           name: si.name,
                           unit: si.unit ?? it.unit ?? '',
-                          unitPrice: String(si.unitPrice ?? 0),
+                          unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
                           totalEditing: undefined,
                         })}
                       />
@@ -2640,8 +2730,8 @@ function InvoiceFormDialog({
                       className="flex-1 h-8 text-sm"
                       value={it.totalEditing !== undefined
                         ? it.totalEditing
-                        : lineTotal.toFixed(2)}
-                      decimals={2}
+                        : lineTotal.toFixed(isWholeUnitCurrency(currency) ? 0 : 2)}
+                      decimals={isWholeUnitCurrency(currency) ? 0 : 2}
                       onChange={raw => {
                         const total = Number(raw);
                         const qty = Number(it.quantity) || 0;
@@ -2819,7 +2909,7 @@ function InvoiceFormDialog({
                   )}
                 </Label>
                 <div className="shrink-0 inline-flex invisible h-0 overflow-hidden" aria-hidden="true">
-                  <span className="px-3 py-1.5 text-sm">$</span>
+                  <span className="px-3 py-1.5 text-sm">{currencyApi.currencySymbol(currency)}</span>
                   <span className="px-3 py-1.5 text-sm border-l">%</span>
                 </div>
               </div>
@@ -2842,7 +2932,7 @@ function InvoiceFormDialog({
                     className={`px-3 py-1.5 text-sm ${discountType === 'amount'
                       ? 'bg-blue-50 text-blue-700' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
                     title="Flat money-off"
-                  >$</button>
+                  >{currencyApi.currencySymbol(currency)}</button>
                   <button
                     type="button"
                     onClick={() => setDiscountType('percent')}
@@ -2951,18 +3041,18 @@ function InvoiceFormDialog({
                   <span>Total {currency}</span>
                   <span className="tabular-nums w-32 text-right">{fmtMoney(total, currency)}</span>
                 </div>
-                {/* Secondary-currency total — same visibility rule as
-                    the exchange-rate input: hidden when the tenant has
-                    no secondary configured, or when the invoice's
-                    currency IS the secondary (nothing to convert into). */}
-                {currencySettings?.secondaryCurrency && currency !== currencySettings.secondaryCurrency && (
+                {/* The total in the company's other currency, at the
+                    rate typed above. Shown only while that rate field is
+                    shown (the form's currency is not the secondary). */}
+                {currencySettings?.secondaryCurrency && currency !== currencySettings.secondaryCurrency
+                  && otherCur && totalOther != null && (
                   <div className="flex justify-end gap-6 text-gray-700">
                     <span>
-                      Total {currencySettings.secondaryCurrency}
+                      Total {otherCur}
                       {' '}<span className="text-[10px] text-gray-400">@ {Number(exchangeRate) || 0}</span>
                     </span>
                     <span className="tabular-nums w-32 text-right">
-                      {currencySettings.secondaryCurrency} {totalKhr.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                      {fmtMoney(totalOther, otherCur)}
                     </span>
                   </div>
                 )}
@@ -3016,6 +3106,7 @@ function InvoiceFormDialog({
           <PayNowDialog
             total={total}
             currency={payCurrency}
+            docRate={Number(exchangeRate) || null}
             busy={saving}
             onCancel={() => { if (!saving) setPayNowOpen(false); }}
             onConfirm={submitAndPay}
@@ -3107,11 +3198,13 @@ function InvoiceDetailDialog({
   // visibility + label on the totals block below. The invoice itself
   // stores only its own currency + exchange rate; the secondary code
   // (KHR / KRW / …) comes from the current tenant setting so the
-  // detail view uses the same vocabulary the form does.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, []);
+  // detail view uses the same vocabulary the form does. Read through
+  // usePrimaryCurrency (any signed-in user), so a one-currency company
+  // never prints a second total or the made-up rate.
+  const detailCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (detailCcy.known
+    ? { primaryCurrency: detailCcy.primary, secondaryCurrency: detailCcy.secondary }
+    : null), [detailCcy.known, detailCcy.primary, detailCcy.secondary]);
   // Company info drives the print header (logo, Khmer + English name,
   // VAT TIN boxes, address, phone). Loaded once when the dialog opens —
   // soft-fail so the print still renders without it.
@@ -3310,33 +3403,25 @@ function InvoiceDetailDialog({
   ] : [];
   const suggestedPaper = invoice?.posOrderId ? 'receipt' : templatePaper === 'A5' ? 'invoice-a5' : 'invoice-a4';
 
-  // USD-equivalent AR — collapses USD + (KHR ÷ rate) payments against
-  // Total USD (= invoice.total + ΣDN − ΣCN). Used both by the AR row in
-  // the summary block and to gate the Record-payment button: as long as
-  // there's outstanding AR, allow more payments even if the server-side
-  // status flipped to "paid" via the legacy currency-blind sum.
-  const arUsd: number = (() => {
-    if (!invoice) return 0;
-    const isCn = invoice.kind === 'credit_note';
+  // v-primary-currency — the invoice's balance, in the INVOICE's own
+  // currency: Total (= invoice.total + ΣDN − ΣCN) minus every payment
+  // converted at the invoice's saved rate. It was computed as if every
+  // invoice were in dollars, so a ៛20,000 invoice paid ៛20,000 read
+  // "AR (USD) $19,995.12" (20,000 − 20,000 ÷ 4,100). Feeds the AR
+  // figure, the summary rows, the PAID stamp and the Record-payment
+  // button (allowed while anything is still owed, even when the
+  // server's status already says paid).
+  const ledger = (() => {
+    if (!invoice) return { total: 0, received: 0, ar: 0, sumDn: 0, sumCn: 0 };
     const nonVoidAdj = (invoice.adjustments ?? []).filter(a => a.status !== 'void');
     const sumDn = nonVoidAdj.filter(a => a.kind === 'debit_note').reduce((s, a) => s + a.total, 0);
     const sumCn = nonVoidAdj.filter(a => a.kind === 'credit_note').reduce((s, a) => s + a.total, 0);
-    // Sign convention flips on a CN: for invoice / DN, credit-direction
-    // payments settle the AR (customer paid us); for a CN, the
-    // settlement direction is DEBIT (we refunded the customer). Without
-    // this flip a fully-refunded $55 CN reads AR = $55 − (−$55) = $110.
-    const sumByCurrency = (cur: 'USD' | 'KHR') => payments
-      .filter(p => p.currency === cur)
-      .reduce((s, p) => {
-        const settles = isCn ? p.direction === 'debit' : p.direction === 'credit';
-        return s + (settles ? p.amount : -p.amount);
-      }, 0);
-    const receivedUsd = sumByCurrency('USD');
-    const receivedKhr = sumByCurrency('KHR');
-    const rate = invoice.exchangeRate || 0;
-    const receivedTotalUsd = receivedUsd + (rate > 0 ? receivedKhr / rate : 0);
-    return invoice.total + sumDn - sumCn - receivedTotalUsd;
+    const total = invoice.total + sumDn - sumCn;
+    const received = receivedInDocCurrency(payments, invoice);
+    return { total, received, ar: total - received, sumDn, sumCn };
   })();
+  const arInv = ledger.ar;
+  const arEps = moneyEpsilon(invoice?.currency);
 
   const load = async () => {
     setLoading(true);
@@ -3569,7 +3654,7 @@ function InvoiceDetailDialog({
   // AR == 0 (snap-to-zero) means the chain is balanced. Use the
   // same epsilon as fmtMoney so the stamp and the AR figure agree
   // on what "settled" means.
-  const isPaid = invoice ? Math.abs(arUsd) < 0.005 && invoice.status !== 'draft' && invoice.status !== 'void' : false;
+  const isPaid = invoice ? Math.abs(arInv) < arEps && invoice.status !== 'draft' && invoice.status !== 'void' : false;
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -3900,13 +3985,13 @@ function InvoiceDetailDialog({
                   balanced invoice already carries the PAID stamp,
                   and rendering "$0.00" behind the stamp was visually
                   noisy + made the number look like the invoice total. */}
-              {Math.abs(arUsd) >= 0.005 && (
+              {Math.abs(arInv) >= arEps && (
                 <div className="text-right shrink-0 mr-10 print:hidden">
                   <div className="text-[11px] uppercase tracking-wide text-gray-500">AR ({invoice.currency})</div>
                   <div className={`text-3xl font-bold mt-1 tabular-nums ${
-                    arUsd > 0 ? 'text-rose-700' : 'text-amber-700'
+                    arInv > 0 ? 'text-rose-700' : 'text-amber-700'
                   }`}>
-                    {fmtMoney(arUsd, invoice.currency)}
+                    {fmtMoney(arInv, invoice.currency)}
                   </div>
                 </div>
               )}
@@ -4076,38 +4161,20 @@ function InvoiceDetailDialog({
                     the DN/CN lines fold away so the summary stays
                     compact for the common single-document case. */}
                 {(() => {
-                  const nonVoidAdj = (invoice.adjustments ?? [])
-                    .filter(a => a.status !== 'void');
-                  const sumDn = nonVoidAdj
-                    .filter(a => a.kind === 'debit_note')
-                    .reduce((s, a) => s + a.total, 0);
-                  const sumCn = nonVoidAdj
-                    .filter(a => a.kind === 'credit_note')
-                    .reduce((s, a) => s + a.total, 0);
-                  // Per-currency Received totals — each payment row stays in
-                  // the currency the cashier captured. For invoice / DN
-                  // settlement direction is CREDIT (customer pays us);
-                  // for a Credit Note settlement direction is DEBIT (we
-                  // refund the customer). The "settles" flag picks the
-                  // right sign by kind so a refunded CN reads AR = 0
-                  // instead of double-counting the refund.
-                  const isCn = invoice.kind === 'credit_note';
-                  const sumByCurrency = (cur: 'USD' | 'KHR') => payments
-                    .filter(p => p.currency === cur)
-                    .reduce((s, p) => {
-                      const settles = isCn ? p.direction === 'debit' : p.direction === 'credit';
-                      return s + (settles ? p.amount : -p.amount);
-                    }, 0);
-                  const receivedUsd = sumByCurrency('USD');
-                  const receivedKhr = sumByCurrency('KHR');
+                  // v-primary-currency — every figure here is in the
+                  // invoice's own currency (ledger, above). Total and AR
+                  // are repeated in the company's OTHER currency (the
+                  // secondary for a primary-currency invoice, the
+                  // primary for a secondary one), at the invoice's rate.
+                  // So "AR (USD)" appears only when dollars are the
+                  // company's primary or secondary; a riel-only company
+                  // never sees a dollar line.
+                  const { sumDn, sumCn } = ledger;
+                  const cur = invoice.currency || 'USD';
                   const rate = invoice.exchangeRate || 0;
-                  // Total USD-equivalent received — KHR converted at the
-                  // invoice's snapshot rate so the AR collapses to one
-                  // number even when payments came in on both rails.
-                  const receivedTotalUsd = receivedUsd + (rate > 0 ? receivedKhr / rate : 0);
-                  const totalUsd = invoice.total + sumDn - sumCn;
-                  const totalKhr = totalUsd * rate;
-                  const arUsd = totalUsd - receivedTotalUsd;
+                  const otherCur = otherCompanyCurrency(cur, currencySettings);
+                  const totalOther = otherCur ? convertAmount(ledger.total, cur, otherCur, rate) : null;
+                  const arOther = otherCur ? convertAmount(arInv, cur, otherCur, rate) : null;
                   return (
                   <div className="bg-slate-50 rounded-md p-3 space-y-1 text-sm">
                     <div className="flex justify-end gap-6"><span className="text-gray-600">Subtotal</span><span className="tabular-nums w-32 text-right">{fmtMoney(invoice.subtotal, invoice.currency)}</span></div>
@@ -4125,13 +4192,11 @@ function InvoiceDetailDialog({
                       <span className="tabular-nums w-32 text-right">− {fmtMoney(invoice.discountAmount, invoice.currency)}</span>
                     </div>
                     )}
-                    <div className="flex justify-end gap-6 font-semibold border-t pt-1 mt-1"><span>Total {invoice.currency}</span><span className="tabular-nums w-32 text-right">{fmtMoney(totalUsd, invoice.currency)}</span></div>
-                    {/* Secondary-currency total — visible only when
-                        the tenant has a secondary configured AND
-                        the invoice's own currency isn't that
-                        secondary (nothing meaningful to convert into). */}
-                    {currencySettings?.secondaryCurrency && invoice.currency !== currencySettings.secondaryCurrency && (
-                      <div className="flex justify-end gap-6 text-gray-700"><span>Total {currencySettings.secondaryCurrency} <span className="text-[10px] text-gray-400">@ {invoice.exchangeRate}</span></span><span className="tabular-nums w-32 text-right">{fmtMoney(totalKhr, currencySettings.secondaryCurrency)}</span></div>
+                    <div className="flex justify-end gap-6 font-semibold border-t pt-1 mt-1"><span>Total {cur}</span><span className="tabular-nums w-32 text-right">{fmtMoney(ledger.total, cur)}</span></div>
+                    {/* The same total in the company's other currency,
+                        at the invoice's rate. */}
+                    {otherCur && totalOther != null && (
+                      <div className="flex justify-end gap-6 text-gray-700"><span>Total {otherCur} <span className="text-[10px] text-gray-400">@ {Number(rate).toLocaleString('en-US', { maximumFractionDigits: 4 })}</span></span><span className="tabular-nums w-32 text-right">{fmtMoney(totalOther, otherCur)}</span></div>
                     )}
                     {sumDn > 0 && (
                       <div className="flex justify-end gap-6 text-amber-700"><span>Debit notes</span><span className="tabular-nums w-32 text-right">{fmtMoney(sumDn, invoice.currency)}</span></div>
@@ -4144,15 +4209,21 @@ function InvoiceDetailDialog({
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span className="inline-flex items-center gap-1 cursor-help">
-                              AR (USD)
+                              AR ({cur})
                               <Info className="h-3 w-3 text-gray-400" />
                             </span>
                           </TooltipTrigger>
-                          <TooltipContent>Accounts Receivable in USD — Total USD minus all payments received. KHR payments are converted to USD at the invoice's snapshot exchange rate.</TooltipContent>
+                          <TooltipContent>What the customer still owes — Total minus every payment. Payments in another currency count at this invoice's exchange rate.</TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
-                      <span className={`tabular-nums w-32 text-right ${arUsd > 0 ? 'text-red-700' : ''}`}>{fmtMoney(arUsd, 'USD')}</span>
+                      <span className={`tabular-nums w-32 text-right ${arInv >= arEps ? 'text-red-700' : ''}`}>{fmtMoney(arInv, cur)}</span>
                     </div>
+                    {otherCur && arOther != null && (
+                      <div className="flex justify-end gap-6 text-gray-700">
+                        <span>AR ({otherCur}) <span className="text-[10px] text-gray-400">@ {Number(rate).toLocaleString('en-US', { maximumFractionDigits: 4 })}</span></span>
+                        <span className={`tabular-nums w-32 text-right ${arOther >= moneyEpsilon(otherCur) ? 'text-red-700' : ''}`}>{fmtMoney(arOther, otherCur)}</span>
+                      </div>
+                    )}
                   </div>
                   );
                 })()}
@@ -4212,13 +4283,13 @@ function InvoiceDetailDialog({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-semibold">Payments</Label>
-                {/* Allow recording another payment whenever there's
-                    outstanding USD AR — even if the server-side status
-                    flipped to "paid" via the legacy currency-blind sum
-                    (a KHR-only payment counted at face value as USD).
-                    Drafts and voids stay locked since there's nothing
-                    to settle against. */}
-                {canCreate('invoice') && invoice.status !== 'draft' && invoice.status !== 'void' && arUsd > 0.005 && (
+                {/* Allow recording another payment whenever anything is
+                    still owed (AR in the invoice's currency) — even if
+                    the server-side status flipped to "paid" via the
+                    legacy currency-blind sum (a KHR payment counted at
+                    face value against a USD invoice). Drafts and voids
+                    stay locked since there's nothing to settle against. */}
+                {canCreate('invoice') && invoice.status !== 'draft' && invoice.status !== 'void' && arInv >= arEps && (
                   <div className="flex items-center gap-2 print:hidden">
                     {/* The old "Payment Link" button opened an on-screen
                         dialog with the QR + URL — but the ops team wants
@@ -4292,6 +4363,9 @@ function InvoiceDetailDialog({
                         </TableCell>
                         <TableCell className={`text-right text-sm tabular-nums ${isOutflow ? 'text-red-700' : ''}`}>
                           {isOutflow ? '− ' : ''}{fmtMoney(p.amount, p.currency)}
+                          {paymentRateText(p.exchangeRate) && (
+                            <div className="text-[10px] text-gray-400 font-normal">{paymentRateText(p.exchangeRate)}</div>
+                          )}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center gap-0.5">
@@ -4449,7 +4523,7 @@ function InvoiceDetailDialog({
                 @page { margin: 0; size: ${printPaper ?? templatePaper}; }
               }
             `}</style>
-            <PrintTaxInvoice invoice={invoice} customer={customer} company={companyInfo} paid={isPaid} currencySettings={currencySettings} template={invoiceTemplate} skuById={skuById} imageById={imageById} />
+            <PrintTaxInvoice invoice={invoice} customer={customer} company={companyInfo} paid={isPaid} received={ledger.received} balance={arInv} currencySettings={currencySettings} template={invoiceTemplate} skuById={skuById} imageById={imageById} />
           </>
         )}
 
@@ -4752,7 +4826,7 @@ function BiLabel({ kh, en, wrapEn = false }: { kh: string; en: string; wrapEn?: 
 }
 
 export function PrintTaxInvoice({
-  invoice, customer, company, paid, currencySettings, template, skuById = {}, imageById = {}, title, partyLabel,
+  invoice, customer, company, paid, received, balance, currencySettings, template, skuById = {}, imageById = {}, title, partyLabel,
 }: {
   invoice: invoicesApi.Invoice;
   customer?: customersApi.Customer;
@@ -4761,9 +4835,15 @@ export function PrintTaxInvoice({
    *  output. Driven by the parent's chain-aware AR == 0 check so
    *  the stamp on screen and on paper share the same trigger. */
   paid?: boolean;
+  /** v-primary-currency — Deposit / Remain in the invoice's own
+   *  currency, worked out by the caller from the payments (each
+   *  converted at the invoice's rate). Omitted → the stored paidAmount /
+   *  netBalance, converted the same way server-side since V434. */
+  received?: number | null;
+  balance?: number | null;
   /** Tenant currency settings — decides whether the secondary
    *  Grand Total row prints and what code / symbol it uses. */
-  currencySettings?: currencyApi.CurrencySettings | null;
+  currencySettings?: { primaryCurrency: string; secondaryCurrency: string | null } | null;
   /** Tenant's active default invoice template. Null when the tenant
    *  hasn't promoted a custom template — we then use the built-in
    *  config so the print output stays identical to the pre-template
@@ -4825,11 +4905,21 @@ export function PrintTaxInvoice({
   // Primary currency comes from the invoice itself (per-doc snapshot);
   // secondary comes from tenant settings so it can be USD/KHR/KRW.
   const primaryCode = invoice.currency || 'USD';
-  const secondaryCode = currencySettings?.secondaryCurrency ?? null;
-  const showSecondary = !!secondaryCode && secondaryCode !== primaryCode;
-  const grandSecondary = showSecondary
-    ? Math.round(invoice.total * (invoice.exchangeRate || 0))
-    : 0;
+  // v-primary-currency — the second Grand Total is the company's OTHER
+  // currency seen from this document: the secondary for a primary-
+  // currency document, the primary for a secondary one (the line the
+  // invoice window shows). A document in neither keeps the secondary.
+  const secondaryCode = otherCompanyCurrency(primaryCode, currencySettings)
+    ?? (currencySettings?.secondaryCurrency && currencySettings.secondaryCurrency !== primaryCode
+      ? currencySettings.secondaryCurrency : null);
+  const showSecondary = !!secondaryCode;
+  // v-primary-currency — converted the right way round: riel → dollars
+  // divides. It used to multiply whatever the direction, so a riel
+  // invoice printed a "Grand Total (USD)" 4,100 times too big.
+  const grandSecondaryRaw = showSecondary
+    ? convertAmount(invoice.total, primaryCode, secondaryCode, invoice.exchangeRate)
+    : null;
+  const grandSecondary = grandSecondaryRaw ?? 0;
   const primarySym = currencyApi.currencySymbol(primaryCode);
   const secondarySym = secondaryCode ? currencyApi.currencySymbol(secondaryCode) : '';
   // KHR-family codes print without decimals; other currencies keep 2dp.
@@ -5205,8 +5295,12 @@ export function PrintTaxInvoice({
               (cfgCols.item ? 1 : 0) + (cfgCols.quantity || cfgCols.uom ? 1 : 0) +
               (cfgCols.unitPrice ? 1 : 0) + (photos.length ? 1 : 0);
             const totalsSpan = cfgCols.total ? dataCols : Math.max(1, dataCols);
-            const paidAmt = invoice.paidAmount ?? 0;
-            const remainPrimary = (invoice.netBalance ?? (invoice.total - paidAmt));
+            // v-primary-currency — both in the invoice's currency (the
+            // "primary" of this document): the caller converts each
+            // payment at the invoice's rate. Without that the stored
+            // paidAmount adds a $2 payment to a riel invoice as ៛2.
+            const paidAmt = received ?? invoice.paidAmount ?? 0;
+            const remainPrimary = balance ?? invoice.netBalance ?? (invoice.total - paidAmt);
             // v-invoice-print-deposit-remain — Deposit / Remain only on a
             // partial payment: not when nothing's been paid (a noisy "$0.00"
             // line), not when it's settled (Grand Total is what they owe).
@@ -5217,7 +5311,7 @@ export function PrintTaxInvoice({
               ...(showDiscount ? [{ key: 'discount', label: `បញ្ចុះតម្លៃ${pct} (${primaryCode}) / Discount${pct} (${primaryCode})`, value: `− ${fmtPrimary(invoice.discountAmount ?? 0)}` }] : []),
               ...(showVat ? [{ key: 'vat', label: `អាករលើតម្លៃបន្ថែម ${vatPct}% (${primaryCode}) / VAT ${vatPct}% (${primaryCode})`, value: fmtPrimary(invoice.taxAmount) }] : []),
               { key: 'grand', label: `សរុបរួម (${primaryCode}) / Grand Total (${primaryCode})`, value: fmtPrimary(invoice.total), bold: true },
-              ...(showSecondary ? [{ key: 'grand2', label: `សរុបរួម (${secondaryCode}) / Grand Total (${secondaryCode})`, value: fmtSecondary(grandSecondary), bold: true }] : []),
+              ...(showSecondary && grandSecondaryRaw != null ? [{ key: 'grand2', label: `សរុបរួម (${secondaryCode}) / Grand Total (${secondaryCode})`, value: fmtSecondary(grandSecondary), bold: true }] : []),
               ...(hasPartialPayment ? [
                 { key: 'deposit', label: `បានទទួល (${primaryCode}) / Deposit (${primaryCode})`, value: fmtPrimary(paidAmt) },
                 { key: 'remain', label: `នៅសល់ (${primaryCode}) / Remain (${primaryCode})`, value: fmtPrimary(remainPrimary), bold: true },
@@ -5294,7 +5388,10 @@ export function PrintTaxInvoice({
               })()}
             </>
           )}
-          {(invoice.exchangeRate || 0) > 0 && (
+          {/* Only with a second currency: a one-currency company's
+              invoice carries the server's default 4100, which means
+              nothing on it. */}
+          {showSecondary && (invoice.exchangeRate || 0) > 0 && (
             <div style={{ marginTop: '6px' }}>អត្រាប្តូរប្រាក់ / Exchange rate : {invoice.exchangeRate}</div>
           )}
           {cfgFooter.showTerms && (
@@ -5540,9 +5637,7 @@ function PaymentReceiptDialog({
   // Invoice figures are in the invoice's own currency — a KHR invoice
   // used to print its lines and totals with a "$".
   const money = (v: number, c: string = invoice.currency || 'USD') =>
-    c === 'KHR'
-      ? `៛ ${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-      : `$${v.toFixed(2)}`;
+    formatCurrencyAmount(v, c);
 
   // Items strip — read from the invoice's lines. Each row carries the
   // line total in the row's currency (the invoice is mono-currency).
@@ -5779,7 +5874,15 @@ function MailInvoiceDialog({
  * last time, so the usual path is one click (or Enter). Edit the amount
  * for a part payment; the reference is optional. Same methods as
  * Record payment. */
-export interface PayNowValue { method: paymentsApi.PaymentMethod; amount: number; referenceNo?: string }
+export interface PayNowValue {
+  method: paymentsApi.PaymentMethod;
+  amount: number;
+  referenceNo?: string;
+  /** v-payment-rate — what the money came in: the primary by default. */
+  currency: paymentsApi.PaymentCurrency;
+  /** Set when {@link currency} is not the company's primary. */
+  exchangeRate?: number;
+}
 
 const PAY_NOW_METHODS: { key: paymentsApi.PaymentMethod; label: string; Icon: typeof Wallet }[] = [
   { key: 'cash',   label: 'Cash',     Icon: Banknote },
@@ -5791,15 +5894,24 @@ const PAY_NOW_METHODS: { key: paymentsApi.PaymentMethod; label: string; Icon: ty
 ];
 const PAY_NOW_LAST = 'hrms:payNowMethod';
 
-function PayNowDialog({ total, currency, busy, onCancel, onConfirm }: {
+function PayNowDialog({ total, currency: docCurrency, docRate, busy, onCancel, onConfirm }: {
+  /** The new invoice's total, in its own currency. */
   total: number;
+  /** The new invoice's currency. */
   currency: paymentsApi.PaymentCurrency;
+  /** The rate saved on the new invoice. */
+  docRate: number | null;
   busy: boolean;
   onCancel: () => void;
   onConfirm: (v: PayNowValue) => void;
 }) {
-  const khr = currency === 'KHR';
-  const fullText = khr ? String(Math.round(total)) : total.toFixed(2);
+  // v-payment-rate — paid in the company's primary by default; the
+  // other currency needs its own rate. The full amount is the total in
+  // the chosen currency.
+  const pay = usePaymentCurrency({ docCurrency, docRate });
+  const currency = pay.currency;
+  const whole = isWholeUnitCurrency(currency);
+  const fullText = amountText(pay.fromDoc(total) ?? 0, currency);
   const [method, setMethod] = useState<paymentsApi.PaymentMethod>(() => {
     try {
       const v = localStorage.getItem(PAY_NOW_LAST);
@@ -5807,16 +5919,16 @@ function PayNowDialog({ total, currency, busy, onCancel, onConfirm }: {
     } catch { /* storage blocked */ }
     return 'cash';
   });
-  const [amount, setAmount] = useState(fullText);
+  const [amount, setAmount] = useDefaultedPaymentAmount(total, pay);
   const [referenceNo, setReferenceNo] = useState('');
   const amt = Number(amount);
-  const valid = Number.isFinite(amt) && amt > 0;
-  const partial = valid && amt < Number(fullText) - (khr ? 0.5 : 0.005);
+  const valid = Number.isFinite(amt) && amt > 0 && !pay.rateError;
+  const partial = valid && amt < Number(fullText) - (whole ? 0.5 : 0.005);
 
   const confirm = () => {
     if (!valid || busy) return;
     try { localStorage.setItem(PAY_NOW_LAST, method); } catch { /* ignore */ }
-    onConfirm({ method, amount: amt, referenceNo: referenceNo.trim() || undefined });
+    onConfirm({ method, amount: amt, referenceNo: referenceNo.trim() || undefined, currency, exchangeRate: pay.exchangeRate });
   };
 
   return (
@@ -5836,9 +5948,9 @@ function PayNowDialog({ total, currency, busy, onCancel, onConfirm }: {
           <div>
             <Label className="text-xs">Amount received</Label>
             <div className="mt-1 flex items-center gap-2 rounded-md border px-3 h-12 focus-within:ring-2 focus-within:ring-emerald-200">
-              <span className="text-lg font-semibold text-gray-400">{khr ? '៛' : '$'}</span>
+              <span className="text-lg font-semibold text-gray-400">{currencyApi.currencySymbol(currency)}</span>
               <NumericInput
-                decimals={khr ? 0 : 2}
+                decimals={whole ? 0 : 2}
                 maxInt={12}
                 value={amount}
                 onChange={setAmount}
@@ -5847,9 +5959,17 @@ function PayNowDialog({ total, currency, busy, onCancel, onConfirm }: {
             </div>
             {partial && (
               <button type="button" onClick={() => setAmount(fullText)} className="mt-1 text-xs font-medium text-amber-700 hover:underline">
-                Part payment · pay full {fmtMoney(total, currency)}
+                Part payment · pay full {fmtMoney(Number(fullText), currency)}
               </button>
             )}
+            {!partial && pay.equivalent(amt) && (
+              <p className="mt-1 text-[11px] text-gray-500 tabular-nums">{pay.equivalent(amt)}</p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <PaymentCurrencyButtons pay={pay} />
+            <PaymentRateField pay={pay} />
           </div>
 
           <div>
@@ -5927,24 +6047,12 @@ function RecordPaymentDialog({
   const [direction, setDirection] = useState<paymentsApi.PaymentDirection>(
     invoice.kind === 'credit_note' ? 'debit' : 'credit'
   );
-  const [amount, setAmount] = useState(outstanding.toFixed(2));
-  // Tenant currency settings drive which payment-currency buttons
-  // render — a single-currency tenant sees no picker at all. Payment
-  // options intersect the tenant's enabled currencies with what the
-  // backend accepts (USD | KHR only for now — KRW payments would
-  // require a backend regex/enum update).
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, []);
-  const payCurrencyOptions = currencySettings
-    ? currencyApi.enabledCurrencies(currencySettings).filter(c => c === 'USD' || c === 'KHR')
-    : [];
-  const [currency, setCurrency] = useState<paymentsApi.PaymentCurrency>(
-    // Default to the invoice's own currency when it's payment-
-    // supported; otherwise fall back to USD so the payload validates.
-    invoice.currency === 'KHR' ? 'KHR' : 'USD',
-  );
+  // v-payment-rate — the payment starts in the company's primary
+  // currency; the other one needs its own rate (see PaymentCurrencyFields).
+  // The amount defaults to the outstanding in the chosen currency.
+  const pay = usePaymentCurrency({ docCurrency: invoice.currency, docRate: invoice.exchangeRate });
+  const currency = pay.currency;
+  const [amount, setAmount] = useDefaultedPaymentAmount(outstanding, pay);
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   // Default to Bank transfer — most invoice payments land via PayWay
   // or a customer wire, so 'bank' matches the operator's typical
@@ -5961,6 +6069,10 @@ function RecordPaymentDialog({
       toast.error('Amount must be greater than zero');
       return;
     }
+    if (pay.rateError) {
+      toast.error(pay.rateError);
+      return;
+    }
     setSaving(true);
     try {
       await paymentsApi.create({
@@ -5968,6 +6080,7 @@ function RecordPaymentDialog({
         paymentDate,
         amount: amt,
         currency,
+        exchangeRate: pay.exchangeRate,
         method,
         direction,
         referenceNo: referenceNo || undefined,
@@ -6031,35 +6144,20 @@ function RecordPaymentDialog({
                *  so KHR amounts step by 1 and reject decimals; USD keeps
                *  the cents-grade 0.01 step. */}
               <NumericInput
-                decimals={currency === 'KHR' ? 0 : 2}
+                decimals={isWholeUnitCurrency(currency) ? 0 : 2}
                 maxInt={12}
                 value={amount}
                 onChange={setAmount}
               />
+              {pay.equivalent(Number(amount)) && (
+                <p className="text-[11px] text-gray-500 tabular-nums">{pay.equivalent(Number(amount))}</p>
+              )}
             </div>
-            {/* Payment currency buttons — one per enabled currency in
-                tenant Settings. Hidden entirely when the tenant has
-                only one enabled currency (no choice to make). */}
-            {payCurrencyOptions.length > 1 && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">Currency</Label>
-                <div className={`grid gap-1 ${payCurrencyOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-                  {payCurrencyOptions.map(c => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setCurrency(c as paymentsApi.PaymentCurrency)}
-                      className={`px-2 py-2 rounded-md border text-xs font-medium transition-colors ${
-                        currency === c
-                          ? 'bg-blue-50 border-blue-300 text-blue-700'
-                          : 'border-gray-200 hover:bg-gray-50 text-gray-600'
-                      }`}
-                    >{c}</button>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Payment currency — the company's primary first; hidden
+                when there is only one to pay in. */}
+            <PaymentCurrencyButtons pay={pay} />
           </div>
+          <PaymentRateField pay={pay} />
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Date</Label>
@@ -6096,7 +6194,7 @@ function RecordPaymentDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button onClick={submit} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          <Button onClick={submit} disabled={saving || !!pay.rateError}>{saving ? 'Saving…' : 'Save'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -33,7 +33,10 @@ import { format as formatLocalDate } from 'date-fns';
 import { StatCard } from '../common/StatCard';
 import { StockItemPicker } from '../common/StockItemPicker';
 import { SearchablePicker, type PickerOption } from '../common/SearchablePicker';
-import { formatNumber, formatUSD } from '../../utils/format';
+import { formatCurrencyAmount, formatNumber, isWholeUnitCurrency } from '../../utils/format';
+import { convertAtCompanyRate, primaryTotalText, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import * as consignmentsApi from '../../api/consignments';
 import * as settlementsApi from '../../api/consignmentSettlements';
 import * as customersApi from '../../api/customers';
@@ -42,6 +45,83 @@ import * as itemsApi from '../../api/items';
 import { resolveAssetUrl } from '../../api/client';
 import { useI18n } from '../../i18n/I18nContext';
 import { DropdownSelect } from '../common/DropdownSelect';
+
+/** v-single-currency-tenants — a consignment (and every settlement of
+ *  it) is kept in ONE currency: USD, KHR or KRW. Absent (older rows) is
+ *  dollars. */
+type ConsCurrency = consignmentsApi.ConsignmentCurrency;
+function consCurrencyOf(c: string | null | undefined): ConsCurrency {
+  return c === 'KHR' || c === 'KRW' ? c : 'USD';
+}
+
+/** Riel and won to the whole unit, dollars to the cent. */
+function roundMoney(n: number, currency: string): number {
+  const v = Number(n) || 0;
+  return isWholeUnitCurrency(currency) ? Math.round(v) : Math.round(v * 100) / 100;
+}
+
+/** A money amount as the form's string fields hold it: "12.50", "6150". */
+function moneyStr(n: number, currency: string): string {
+  return isWholeUnitCurrency(currency) ? String(Math.round(Number(n) || 0)) : (Number(n) || 0).toFixed(2);
+}
+
+/** v-item-currency-any — an item's price in the consignment's currency,
+ *  at the company rate. Null when there is no rate. */
+function itemPriceIn(
+  price: number | null | undefined,
+  itemCurrency: string | null | undefined,
+  docCurrency: string,
+  ccy: CompanyCurrencyPair,
+): number | null {
+  const v = convertAtCompanyRate(price, itemCurrency, docCurrency, ccy);
+  return v == null ? null : roundMoney(v, docCurrency);
+}
+
+/** The currencies a consignment can be kept in at this company: its
+ *  primary and secondary when riel or won, and dollars always (primary
+ *  first); plus the consignment's own when it is outside that set. */
+function consCurrencyChoices(
+  company: { primary: string; secondary: string | null },
+  current?: string | null,
+): ConsCurrency[] {
+  const out: ConsCurrency[] = [];
+  for (const c of [company.primary, company.secondary, 'USD', current]) {
+    if ((c === 'USD' || c === 'KHR' || c === 'KRW') && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+const CONS_CURRENCY_LABEL: Record<ConsCurrency, string> = {
+  USD: 'USD ($)', KHR: 'KHR (៛)', KRW: 'KRW (₩)',
+};
+
+/** "$", "៛", "₩" — for column headers ("$ Consignment"). */
+function currencySymbol(c: string): string {
+  return c === 'KHR' ? '៛' : c === 'KRW' ? '₩' : '$';
+}
+
+/** "riel" / "won" / "dollar" ("dollars" in the plural) — for messages. */
+function currencyWord(c: string | null | undefined, plural: boolean): string {
+  return c === 'KHR' ? 'riel' : c === 'KRW' ? 'won' : plural ? 'dollars' : 'dollar';
+}
+
+/** Per-currency money sums for the summary tiles. */
+type MoneyMap = Record<ConsCurrency, number>;
+const zeroMoney = (): MoneyMap => ({ USD: 0, KHR: 0, KRW: 0 });
+
+/** v-primary-currency-everywhere — the summary tiles add each row in its
+ *  own currency and convert the sums into the company's primary (what
+ *  cannot be converted stays apart). A single consignment or settlement
+ *  keeps its own currency. */
+function useMoneyTile() {
+  const ccy = usePrimaryCurrency();
+  const one = (sums: MoneyMap) => primaryTotalText(sums, ccy, compactCurrencyAmount);
+  const pair = (a: MoneyMap, b: MoneyMap) => {
+    const x = one(a), y = one(b);
+    return { value: `${x.value} / ${y.value}`, sub: x.sub && y.sub ? `${x.sub} / ${y.sub}` : undefined };
+  };
+  return { one, pair };
+}
 
 /**
  * V309 Consignment page — same UI/UX shell as {@link ./Commission}:
@@ -195,6 +275,8 @@ function ConsignmentReport() {
 
   const totals = useMemo(() => filteredRows.reduce((a, c) => {
     let qty = 0, sold = 0, gross = 0, soldGross = 0, comm = 0, paidComm = 0;
+    // v-single-currency-tenants — money is summed per consignment currency.
+    const cur = consCurrencyOf(c.currency);
     for (const it of c.items) {
       const q     = it.receivedQty ?? 0;
       const s     = Math.min(q, it.soldQty ?? 0);
@@ -220,19 +302,26 @@ function ConsignmentReport() {
         paidComm += s * cpu;
       }
     }
+    const add = (m: MoneyMap, n: number): MoneyMap => ({ ...m, [cur]: m[cur] + n });
     return {
       count:     a.count + 1,
       active:    a.active + (c.status === 'active' || c.status === 'partially_settled' ? 1 : 0),
       qty:       a.qty + qty,
       sold:      a.sold + sold,
-      gross:     a.gross + gross,
-      soldGross: a.soldGross + soldGross,
-      comm:      a.comm + comm,
-      paidComm:  a.paidComm + paidComm,
+      gross:     add(a.gross, gross),
+      soldGross: add(a.soldGross, soldGross),
+      comm:      add(a.comm, comm),
+      paidComm:  add(a.paidComm, paidComm),
     };
-  }, { count: 0, active: 0, qty: 0, sold: 0, gross: 0, soldGross: 0, comm: 0, paidComm: 0 }), [filteredRows]);
+  }, {
+    count: 0, active: 0, qty: 0, sold: 0,
+    gross: zeroMoney(), soldGross: zeroMoney(), comm: zeroMoney(), paidComm: zeroMoney(),
+  }), [filteredRows]);
 
   const pagination = usePagination(filteredRows, 20);
+  const moneyTile = useMoneyTile();
+  const grossTile = moneyTile.pair(totals.soldGross, totals.gross);
+  const commTile = moneyTile.pair(totals.paidComm, totals.comm);
 
   const doDelete = async (c: consignmentsApi.Consignment) => {
     if (!(await confirm({
@@ -258,11 +347,11 @@ function ConsignmentReport() {
         <StatCard label="Sold / Total Qty" value={`${formatNumber(totals.sold)} / ${formatNumber(totals.qty)}`} icon={Package} tone="green"
           hint="Units sold so far vs total units consigned across all lines" />
         <StatCard label="Gross / Total Retail"
-          value={`${formatUSD(totals.soldGross)} / ${formatUSD(totals.gross)}`}
+          value={grossTile.value} sub={grossTile.sub}
           icon={DollarSign} tone="amber"
           hint="Gross sales realized so far (Σ Sold × Retail) vs total shelf value (Σ Qty × Retail)" />
         <StatCard label="Paid / Total Comm."
-          value={`${formatUSD(totals.paidComm)} / ${formatUSD(totals.comm)}`}
+          value={commTile.value} sub={commTile.sub}
           icon={Wallet} tone="orange"
           hint="Commission we've already earned on sold units vs the max at full sell-through" />
       </div>
@@ -379,9 +468,9 @@ function ConsignmentReport() {
                       <TableCell>{c.warehouseName ?? '—'}</TableCell>
                       <TableCell className="text-xs text-gray-600">{c.startDate ? formatDate(c.startDate) : '—'}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatNumber(qty)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatUSD(gross)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatCurrencyAmount(gross, consCurrencyOf(c.currency))}</TableCell>
                       <TableCell className="text-right tabular-nums font-medium text-emerald-700">
-                        {comm > 0 ? formatUSD(comm) : <span className="text-gray-300 font-normal">—</span>}
+                        {comm > 0 ? formatCurrencyAmount(comm, consCurrencyOf(c.currency)) : <span className="text-gray-300 font-normal">—</span>}
                       </TableCell>
                       <TableCell className="text-xs">
                         {refs.length === 0
@@ -549,6 +638,9 @@ function printConsignmentNote(
   c: consignmentsApi.Consignment,
   itemsById: Map<string, itemsApi.Item>,
 ): void {
+  // v-single-currency-tenants — every amount in the consignment's currency.
+  const cur = consCurrencyOf(c.currency);
+  const fmt = (n: number) => escapeHtml(formatCurrencyAmount(n, cur));
   let totalQty = 0, totalRetail = 0, totalComm = 0;
   const rowMath = c.items.map(it => {
     const qty      = it.receivedQty ?? 0;
@@ -583,9 +675,9 @@ function printConsignmentNote(
       <td style="font-family:'JetBrains Mono',monospace">${escapeHtml(sku)}</td>
       <td>${escapeHtml(name)}</td>
       <td style="text-align:right;font-family:'JetBrains Mono',monospace">${r.qty}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${formatUSD(r.price)}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${formatUSD(r.supplier)}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${formatUSD(r.total)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.price)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.supplier)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.total)}</td>
     </tr>`;
   }).join('');
   const html = `<!doctype html><html><head>
@@ -686,7 +778,7 @@ function printConsignmentNote(
           <th>Description</th>
           <th class="right" style="width:56px">Qty</th>
           <th class="right" style="width:100px">Retail Price</th>
-          <th class="right" style="width:112px">$ Consignment</th>
+          <th class="right" style="width:112px">${currencySymbol(cur)} Consignment</th>
           <th class="right" style="width:90px">Total</th>
         </tr></thead>
         <tbody>${rowsHtml}</tbody>
@@ -694,7 +786,7 @@ function printConsignmentNote(
           <td colspan="4" class="right">Totals:</td>
           <td class="right mono">${totalQty}</td>
           <td colspan="2"></td>
-          <td class="right mono">${formatUSD(totalRetail)}</td>
+          <td class="right mono">${fmt(totalRetail)}</td>
         </tr></tfoot>
       </table>
     </section>
@@ -739,6 +831,9 @@ function printSettlementNote(
   itemsById: Map<string, itemsApi.Item>,
 ): void {
   const parent = consignments.find(c => c.id === s.consignmentId);
+  // v-single-currency-tenants — the settlement's currency (its consignment's).
+  const cur = consCurrencyOf(s.currency ?? parent?.currency);
+  const fmt = (n: number) => escapeHtml(formatCurrencyAmount(n, cur));
   // Sold quantities the operator entered on this settlement — pulled
   // from the persisted line breakdown (V313). Empty on legacy rows
   // written before the column existed; the render falls back to "—".
@@ -769,9 +864,9 @@ function printSettlementNote(
       <td>${escapeHtml(name)}</td>
       <td style="text-align:right;font-family:'JetBrains Mono',monospace">${qty}</td>
       <td style="text-align:right;font-family:'JetBrains Mono',monospace">${soldCell}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${formatUSD(price)}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${formatUSD(commPerUnit)}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${formatUSD(rowTotal)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(price)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(commPerUnit)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(rowTotal)}</td>
     </tr>`;
   }).join('');
   const html = `<!doctype html><html><head>
@@ -884,10 +979,10 @@ function printSettlementNote(
     <section class="totals">
       <h3>Amounts</h3>
       <div class="totals-grid">
-        <div class="total-row"><span>Gross sales</span><span style="font-family:'JetBrains Mono',monospace">${formatUSD(s.grossSales ?? 0)}</span></div>
-        <div class="total-row"><span>Commission (kept by us)</span><span style="font-family:'JetBrains Mono',monospace">${formatUSD(s.commissionAmount ?? 0)}</span></div>
-        <div class="total-row"><span>Deductions</span><span style="font-family:'JetBrains Mono',monospace">${formatUSD(s.deductionAmount ?? 0)}</span></div>
-        <div class="total-row net" style="grid-column:1 / -1"><span>Net owed to consignee</span><span style="font-family:'JetBrains Mono',monospace">${formatUSD(s.netAmount ?? 0)}</span></div>
+        <div class="total-row"><span>Gross sales</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.grossSales ?? 0)}</span></div>
+        <div class="total-row"><span>Commission (kept by us)</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.commissionAmount ?? 0)}</span></div>
+        <div class="total-row"><span>Deductions</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.deductionAmount ?? 0)}</span></div>
+        <div class="total-row net" style="grid-column:1 / -1"><span>Net owed to consignee</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.netAmount ?? 0)}</span></div>
       </div>
     </section>
 
@@ -956,6 +1051,12 @@ const EMPTY_ITEM: FormItem = {
   supplierAmount: '0.00', commissionAmount: '0.00', commissionRatePct: null,
 };
 
+/** A blank line, its zeros in the consignment's currency ("0" for riel / won). */
+function blankLine(currency: string): FormItem {
+  const z = moneyStr(0, currency);
+  return { ...EMPTY_ITEM, retailPrice: z, supplierAmount: z, commissionAmount: z };
+}
+
 function ConsignmentDialog({
   open, onOpenChange, editing, copyFrom, consignees, warehouses, items, itemsLoaded, onConsigneeAdded, onSaved,
   readOnly = false,
@@ -983,6 +1084,7 @@ function ConsignmentDialog({
    *  modes read as one dialog. */
   readOnly?: boolean;
 }) {
+  const ccy = usePrimaryCurrency();
   // Map for O(1) name lookup in the picker's "selected" display —
   // avoids items.find() per row-render on a long consignment.
   const itemById = useMemo(() => {
@@ -1023,10 +1125,25 @@ function ConsignmentDialog({
    *  Storage on the wire is always dollars ({@code commission_type='amount'});
    *  the toggle is UI-only. */
   const [commissionMode, setCommissionMode] = useState<'$' | '%'>('$');
+  /** v-single-currency-tenants — the consignment's currency: the one it
+   *  was saved in, else the company's primary (followed until the
+   *  operator picks one or prices a line). Every amount in the form is
+   *  in it. */
+  const [currencyChoice, setCurrencyChoice] = useState<ConsCurrency | null>(null);
+  const currency: ConsCurrency = currencyChoice ?? consCurrencyOf(ccy.primary);
+  const currencyChoices = consCurrencyChoices(ccy, currency);
+  /** Lines already priced in the currency lock it. */
+  const currencyLocked = lines.some(l => l.stockItemId);
+  const sym = currencySymbol(currency);
+  const whole = isWholeUnitCurrency(currency);
+  const fmtMoney = (n: number) => formatCurrencyAmount(n, currency);
+  const ms = (n: number) => moneyStr(n, currency);
+  const rm = (n: number) => roundMoney(n, currency);
 
   useEffect(() => {
     if (!open) return;
     if (editing) {
+      setCurrencyChoice(consCurrencyOf(editing.currency));
       setConsigneeId(editing.consigneeId);
       setWarehouseId(editing.warehouseId ?? '');
       setStatus(editing.status);
@@ -1057,11 +1174,13 @@ function ConsignmentDialog({
         ? Math.round((totalCommForRate / totalRetailForRate) * 100)
         : 0;
       setBulkCommissionPct(derivedRate > 0 ? String(derivedRate) : '');
+      const cur = consCurrencyOf(editing.currency);
       setLines(editing.items.length > 0 ? editing.items.map(it => {
         // Per-unit semantic: supplierPrice + commissionValue (when
-        // type='amount') are dollars PER UNIT. 'percent' back-computes
-        // per-unit commission from retail × pct / 100. Supplier per
-        // unit = retail − commission per unit.
+        // type='amount') are money PER UNIT, in the consignment's
+        // currency. 'percent' back-computes per-unit commission from
+        // retail × pct / 100. Supplier per unit = retail − commission
+        // per unit.
         const qty   = it.receivedQty ?? 0;
         const price = it.sellingPrice ?? 0;
         let commissionPerUnit = 0;
@@ -1072,17 +1191,20 @@ function ConsignmentDialog({
           id: it.id,
           stockItemId: it.stockItemId,
           orderQty: String(qty),
-          retailPrice: price.toFixed(2),
-          supplierAmount:   supplierPerUnit.toFixed(2),
-          commissionAmount: commissionPerUnit.toFixed(2),
+          retailPrice: moneyStr(price, cur),
+          supplierAmount:   moneyStr(supplierPerUnit, cur),
+          commissionAmount: moneyStr(commissionPerUnit, cur),
           commissionRatePct: null,
         };
-      }) : [{ ...EMPTY_ITEM }]);
+      }) : [blankLine(cur)]);
     } else if (copyFrom) {
       // Copy source: mint a fresh consignment carrying every item
       // line from the source but WITHOUT its supplier (operator picks
       // fresh) and without any of the settlement accumulators. The
-      // consignment number is server-auto-minted on save.
+      // consignment number is server-auto-minted on save. The copy keeps
+      // the source's currency — its prices are in it.
+      const cur = consCurrencyOf(copyFrom.currency);
+      setCurrencyChoice(cur);
       setConsigneeId('');
       setWarehouseId(copyFrom.warehouseId ?? '');
       // Same 'active' default as blank-create so the primary Create
@@ -1122,14 +1244,16 @@ function ConsignmentDialog({
           id: null,
           stockItemId: it.stockItemId,
           orderQty: String(qty),
-          retailPrice: price.toFixed(2),
-          supplierAmount:   supplierPerUnit.toFixed(2),
-          commissionAmount: commissionPerUnit.toFixed(2),
+          retailPrice: moneyStr(price, cur),
+          supplierAmount:   moneyStr(supplierPerUnit, cur),
+          commissionAmount: moneyStr(commissionPerUnit, cur),
           commissionRatePct: null,
         };
-      }) : [{ ...EMPTY_ITEM }]);
+      }) : [blankLine(cur)]);
       void consignmentsApi.nextNumber().then(r => setNextNumber(r.consignmentNo)).catch(() => setNextNumber(''));
     } else {
+      // A new consignment follows the company's primary (see currency).
+      setCurrencyChoice(null);
       setConsigneeId('');
       setWarehouseId('');
       // Create-mode default is 'active' — Draft is now an explicit
@@ -1143,7 +1267,7 @@ function ConsignmentDialog({
       setCommissionMode('$');
       setBulkCommissionPct('');
       setNotes('');
-      setLines([{ ...EMPTY_ITEM }]);
+      setLines([blankLine(consCurrencyOf(ccy.primary))]);
       void consignmentsApi.nextNumber().then(r => setNextNumber(r.consignmentNo)).catch(() => setNextNumber(''));
     }
   }, [open, editing, copyFrom]);
@@ -1170,7 +1294,7 @@ function ConsignmentDialog({
           if (p > 0) ratePct = String(Math.round((c / p) * 100));
         }
       }
-      return [...prev, { ...EMPTY_ITEM, commissionRatePct: ratePct }];
+      return [...prev, { ...blankLine(currency), commissionRatePct: ratePct }];
     });
   const removeLine = (idx: number) => setLines(prev => prev.filter((_, i) => i !== idx));
 
@@ -1188,12 +1312,12 @@ function ConsignmentDialog({
     setLines(prev => prev.map(l => {
       const retail = Number(l.retailPrice) || 0;
       if (retail <= 0) return l;
-      const commission = +(retail * pct / 100).toFixed(2);
+      const commission = rm(retail * pct / 100);
       touched += 1;
       return {
         ...l,
-        commissionAmount: commission.toFixed(2),
-        supplierAmount:   Math.max(0, retail - commission).toFixed(2),
+        commissionAmount: ms(commission),
+        supplierAmount:   ms(Math.max(0, retail - commission)),
       };
     }));
     if (touched === 0) toast.info('No lines with a Retail Price to apply to');
@@ -1263,6 +1387,8 @@ function ConsignmentDialog({
             sortOrder: idx,
           };
         }),
+        // v-single-currency-tenants — every price above is in it.
+        currency,
       };
       if (editing) {
         await consignmentsApi.update(editing.id, req);
@@ -1439,12 +1565,27 @@ function ConsignmentDialog({
                 variant="outline"
                 onClick={applyBulkCommission}
                 className="h-9"
-                title="Rewrite $ Consignment + Comm. on every line where Retail Price is set. Blank rows are skipped."
+                title={`Rewrite ${sym} Consignment + Comm. on every line where Retail Price is set. Blank rows are skipped.`}
               >
                 Apply
               </Button>
             </div>
           </div>
+          {/* v-single-currency-tenants — the currency every amount on this
+              consignment is in. Locked once a line is priced in it. */}
+          {(currencyChoices.length > 1 || currency !== 'USD') && (
+            <div className="space-y-1" title={currencyLocked && !readOnly ? 'Remove the lines to change the currency' : undefined}>
+              <Label className="text-xs">Currency</Label>
+              <DropdownSelect
+                value={currency}
+                onChange={e => setCurrencyChoice(e.target.value as ConsCurrency)}
+                disabled={currencyLocked}
+                className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm"
+              >
+                {currencyChoices.map(c => <option key={c} value={c}>{CONS_CURRENCY_LABEL[c]}</option>)}
+              </DropdownSelect>
+            </div>
+          )}
         </div>
 
         <div className="space-y-2 mt-4">
@@ -1466,21 +1607,22 @@ function ConsignmentDialog({
                   <TableHead>Item <span className="text-red-500">*</span></TableHead>
                   <TableHead className="text-right w-24">Order QTY</TableHead>
                   <TableHead className="text-right w-24">Retail Price</TableHead>
-                  <TableHead className="text-right w-28">$ Consignment</TableHead>
+                  <TableHead className="text-right w-28">{sym} Consignment</TableHead>
                   <TableHead className="text-right w-32">
                     <div className="inline-flex items-center gap-1.5 justify-end">
                       <span>Comm.</span>
                       {/* Unit toggle — flips every Commission input in
-                          the table between $ and % without changing
-                          storage. Percent mode derives dollars from
-                          gross on save. */}
+                          the table between money and % without changing
+                          storage. Percent mode derives the amount from
+                          gross on save. ('$' is the mode's key; it shows
+                          the consignment's own symbol.) */}
                       <DropdownSelect
                         value={commissionMode}
                         onChange={e => setCommissionMode(e.target.value as '$' | '%')}
                         className="h-6 text-[11px] rounded border border-input bg-white px-1 font-normal"
-                        title="Enter commission as a dollar amount or as a percent of gross"
+                        title="Enter commission as an amount or as a percent of gross"
                       >
-                        <option value="$">$</option>
+                        <option value="$">{sym}</option>
                         <option value="%">%</option>
                       </DropdownSelect>
                     </div>
@@ -1510,7 +1652,7 @@ function ConsignmentDialog({
                   // in sync; a manual $ edit without adjusting the
                   // other side surfaces here.
                   const perUnitDrift = Math.abs(commissionPerUnit + supplierPerUnit - price);
-                  const drift = perUnitDrift > 0.005;
+                  const drift = perUnitDrift > (whole ? 0.5 : 0.005);
                   return (
                     <TableRow key={idx}>
                       <TableCell>
@@ -1539,26 +1681,35 @@ function ConsignmentDialog({
                             onPick={si => {
                               // Item pick unconditionally overwrites
                               // Retail Price with the catalog's sell
-                              // price. Same cascade priority as the
-                              // Retail input: bulk % → line rate lock
-                              // → fallback 100% when $ Consignment=0.
-                              const newRetail = Number(si.unitPrice ?? 0) || 0;
+                              // price, in the consignment's currency.
+                              // Same cascade priority as the Retail
+                              // input: bulk % → line rate lock →
+                              // fallback 100% when $ Consignment=0.
+                              // A priced line locks the currency.
+                              setCurrencyChoice(currency);
+                              const converted = itemPriceIn(si.unitPrice, si.currency, currency, ccy);
+                              if (converted == null) {
+                                toast.error(`No ${currencyWord(si.currency, false)} rate — set one in Accounting settings to price this item in ${currencyWord(currency, true)}.`);
+                                setLine(idx, { stockItemId: si.id });
+                                return;
+                              }
+                              const newRetail = converted;
                               const patch: Partial<FormItem> = {
                                 stockItemId: si.id,
-                                retailPrice: newRetail.toFixed(2),
+                                retailPrice: ms(newRetail),
                               };
                               const bulkPct = Number(bulkCommissionPct) || 0;
                               if (bulkCommissionPct.trim() !== '' && bulkPct > 0) {
-                                const comm = +(newRetail * bulkPct / 100).toFixed(2);
-                                patch.commissionAmount = comm.toFixed(2);
-                                patch.supplierAmount   = Math.max(0, newRetail - comm).toFixed(2);
+                                const comm = rm(newRetail * bulkPct / 100);
+                                patch.commissionAmount = ms(comm);
+                                patch.supplierAmount   = ms(Math.max(0, newRetail - comm));
                               } else if (l.commissionRatePct != null) {
                                 const rate = Number(l.commissionRatePct) || 0;
-                                const comm = +(newRetail * rate / 100).toFixed(2);
-                                patch.commissionAmount = comm.toFixed(2);
-                                patch.supplierAmount   = Math.max(0, newRetail - comm).toFixed(2);
+                                const comm = rm(newRetail * rate / 100);
+                                patch.commissionAmount = ms(comm);
+                                patch.supplierAmount   = ms(Math.max(0, newRetail - comm));
                               } else if ((Number(l.supplierAmount) || 0) === 0) {
-                                patch.commissionAmount = newRetail.toFixed(2);
+                                patch.commissionAmount = ms(newRetail);
                               }
                               setLine(idx, patch);
                             }}
@@ -1622,17 +1773,17 @@ function ConsignmentDialog({
                                 (unset) → seed Comm = Retail so the
                                 fresh line reads 100%.
                              3. Otherwise leave the split alone. */}
-                        <Input type="number" min={0} step="0.01" value={l.retailPrice}
+                        <Input type="number" min={0} step={whole ? '1' : '0.01'} value={l.retailPrice}
                           onChange={e => {
                             const newRetail = Number(e.target.value) || 0;
                             const patch: Partial<FormItem> = { retailPrice: e.target.value };
                             const bulkPct = Number(bulkCommissionPct) || 0;
                             if (bulkCommissionPct.trim() !== '' && bulkPct > 0) {
-                              const comm = +(newRetail * bulkPct / 100).toFixed(2);
-                              patch.commissionAmount = comm.toFixed(2);
-                              patch.supplierAmount   = Math.max(0, newRetail - comm).toFixed(2);
+                              const comm = rm(newRetail * bulkPct / 100);
+                              patch.commissionAmount = ms(comm);
+                              patch.supplierAmount   = ms(Math.max(0, newRetail - comm));
                             } else if ((Number(l.supplierAmount) || 0) === 0) {
-                              patch.commissionAmount = newRetail.toFixed(2);
+                              patch.commissionAmount = ms(newRetail);
                             }
                             setLine(idx, patch);
                           }}
@@ -1646,12 +1797,12 @@ function ConsignmentDialog({
                             Retail Price. Also clears any pending rate
                             lock — a raw $ edit is a deliberate
                             override of any inherited %. */}
-                        <Input type="number" min={0} step="0.01" value={l.supplierAmount}
+                        <Input type="number" min={0} step={whole ? '1' : '0.01'} value={l.supplierAmount}
                           onChange={e => {
                             const supplier = Number(e.target.value) || 0;
                             setLine(idx, {
                               supplierAmount: e.target.value,
-                              commissionAmount: Math.max(0, price - supplier).toFixed(2),
+                              commissionAmount: ms(Math.max(0, price - supplier)),
                               commissionRatePct: null,
                             });
                           }}
@@ -1669,13 +1820,13 @@ function ConsignmentDialog({
                           // this rebalances supplier so the per-unit
                           // split sums to Retail. Clears any rate
                           // lock — a raw $ is a deliberate override.
-                          <Input type="number" min={0} step="0.01" value={l.commissionAmount}
+                          <Input type="number" min={0} step={whole ? '1' : '0.01'} value={l.commissionAmount}
                             disabled={bulkLocked}
                             onChange={e => {
                               const commission = Number(e.target.value) || 0;
                               setLine(idx, {
                                 commissionAmount: e.target.value,
-                                supplierAmount: Math.max(0, price - commission).toFixed(2),
+                                supplierAmount: ms(Math.max(0, price - commission)),
                                 commissionRatePct: null,
                               });
                             }}
@@ -1698,10 +1849,10 @@ function ConsignmentDialog({
                               onChange={e => {
                                 const pct = Math.min(100, Math.max(0, Math.round(Number(e.target.value) || 0)));
                                 // Per-unit commission = retail × pct%.
-                                const commission = +(price * pct / 100).toFixed(2);
+                                const commission = rm(price * pct / 100);
                                 setLine(idx, {
-                                  commissionAmount: commission.toFixed(2),
-                                  supplierAmount: Math.max(0, price - commission).toFixed(2),
+                                  commissionAmount: ms(commission),
+                                  supplierAmount: ms(Math.max(0, price - commission)),
                                   // Typed % IS the rate lock — set so
                                   // subsequent item picks apply it to
                                   // the new Retail without retyping.
@@ -1719,9 +1870,9 @@ function ConsignmentDialog({
                             in the tooltip rather than a subtext line. */}
                         <div className={`font-medium ${drift ? 'text-amber-700' : 'text-gray-900'}`}
                           title={drift
-                            ? 'Per-unit $ Consignment + Commission ≠ Retail Price. Adjust one after changing Retail.'
+                            ? `Per-unit ${sym} Consignment + Commission ≠ Retail Price. Adjust one after changing Retail.`
                             : undefined}>
-                          {formatUSD(total)}
+                          {fmtMoney(total)}
                         </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-xs">
@@ -1729,7 +1880,7 @@ function ConsignmentDialog({
                             Scales linearly with Order QTY — the
                             operator's core mental model. */}
                         {totalComm > 0
-                          ? <span className="font-medium text-emerald-700">{formatUSD(totalComm)}</span>
+                          ? <span className="font-medium text-emerald-700">{fmtMoney(totalComm)}</span>
                           : <span className="text-gray-300">—</span>}
                       </TableCell>
                       <TableCell>
@@ -1960,15 +2111,6 @@ function ConsignmentSettlementView() {
     });
   }, [rows, search, dateFrom, dateTo]);
 
-  const totals = useMemo(() => filteredRows.reduce((a, r) => ({
-    count:       a.count + 1,
-    gross:       a.gross + (r.grossSales ?? 0),
-    commission:  a.commission + (r.commissionAmount ?? 0),
-    outstanding: a.outstanding + (
-      r.status === 'draft' || r.status === 'pending' ? (r.netAmount ?? 0) : 0
-    ),
-  }), { count: 0, gross: 0, commission: 0, outstanding: 0 }), [filteredRows]);
-
   /* Derived Sold / Remain / Remark for the settlement table.
    * Both Sold and Remain reflect the parent consignment's CURRENT
    * state — same numbers the View dialog sums under its Prev + Avail
@@ -1994,6 +2136,20 @@ function ConsignmentSettlementView() {
     for (const c of consignments) m.set(c.id, c);
     return m;
   }, [consignments]);
+  /** A settlement's currency; older rows fall back to their consignment's. */
+  const rowCur = useCallback((r: settlementsApi.ConsignmentSettlement): ConsCurrency =>
+    consCurrencyOf(r.currency ?? consignmentById.get(r.consignmentId)?.currency),
+  [consignmentById]);
+
+  const totals = useMemo(() => filteredRows.reduce((a, r) => {
+    const cur = rowCur(r);
+    a.count += 1;
+    a.gross[cur]      += r.grossSales ?? 0;
+    a.commission[cur] += r.commissionAmount ?? 0;
+    if (r.status === 'draft' || r.status === 'pending') a.outstanding[cur] += r.netAmount ?? 0;
+    return a;
+  }, { count: 0, gross: zeroMoney(), commission: zeroMoney(), outstanding: zeroMoney() }), [filteredRows, rowCur]);
+
   const rowMeta = (r: settlementsApi.ConsignmentSettlement) => {
     const parent = consignmentById.get(r.consignmentId);
     let sold = 0, remain = 0;
@@ -2014,6 +2170,10 @@ function ConsignmentSettlementView() {
   };
 
   const pagination = usePagination(filteredRows, 20);
+  const moneyTile = useMoneyTile();
+  const grossTile = moneyTile.one(totals.gross);
+  const keptTile = moneyTile.one(totals.commission);
+  const owedTile = moneyTile.one(totals.outstanding);
 
   const doDelete = async (r: settlementsApi.ConsignmentSettlement) => {
     if (!(await confirm({
@@ -2035,10 +2195,10 @@ function ConsignmentSettlementView() {
     <div className="space-y-4">
       <div className="stat-strip stat-cols-4">
         <StatCard label="Settlements"      value={formatNumber(totals.count)}       icon={ReceiptText} tone="blue" />
-        <StatCard label="Gross Sales"      value={formatUSD(totals.gross)}          icon={DollarSign}  tone="green" />
-        <StatCard label="Commission Kept"  value={formatUSD(totals.commission)}     icon={Wallet}      tone="amber"
+        <StatCard label="Gross Sales"      value={grossTile.value} sub={grossTile.sub} icon={DollarSign}  tone="green" />
+        <StatCard label="Commission Kept"  value={keptTile.value} sub={keptTile.sub} icon={Wallet}      tone="amber"
           hint="Portion of gross that stays with us — the consignee gets net" />
-        <StatCard label="Outstanding"      value={formatUSD(totals.outstanding)}    icon={Wallet}      tone="orange"
+        <StatCard label="Outstanding"      value={owedTile.value} sub={owedTile.sub} icon={Wallet}      tone="orange"
           hint="Net owed to consignees on draft + pending settlements" />
       </div>
 
@@ -2136,6 +2296,7 @@ function ConsignmentSettlementView() {
                   // the parent's accumulators in a nonsense state.
                   const canMutate = r.status === 'draft';
                   const meta = rowMeta(r);
+                  const rc = rowCur(r);
                   return (
                   <TableRow key={r.id} className="hover:bg-gray-50">
                     <TableCell className="font-medium tabular-nums">{r.settlementNo}</TableCell>
@@ -2156,11 +2317,11 @@ function ConsignmentSettlementView() {
                           }>{meta.remark}</Badge>
                         : <span className="text-gray-400">—</span>}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUSD(r.grossSales)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUSD(r.commissionAmount)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUSD(r.deductionAmount)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatCurrencyAmount(r.grossSales, rc)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatCurrencyAmount(r.commissionAmount, rc)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatCurrencyAmount(r.deductionAmount, rc)}</TableCell>
                     <TableCell className="text-right tabular-nums font-medium text-emerald-700">
-                      {formatUSD(r.netAmount)}
+                      {formatCurrencyAmount(r.netAmount, rc)}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className={SETTLE_TONE[r.status]}>
@@ -2308,6 +2469,15 @@ function SettlementDialog({
    *  to a first-class column with real BE handling — stock IN for
    *  return, consignment.status = 'closed' etc.). UI-only for now. */
   const [disposition, setDisposition] = useState<'partial' | 'return'>('partial');
+  /** The settlement's currency — the server copies it from the
+   *  consignment, so the picked consignment decides; a saved row whose
+   *  consignment is no longer listed keeps its own. */
+  const cur = consCurrencyOf(
+    consignments.find(x => x.id === consignmentId)?.currency
+      ?? (editing?.consignmentId === consignmentId ? editing?.currency : null),
+  );
+  const moneyStep = isWholeUnitCurrency(cur) ? '1' : '0.01';
+  const fmtMoney = (n: number | null | undefined) => formatCurrencyAmount(n, cur);
 
   useEffect(() => {
     if (!open) return;
@@ -2393,8 +2563,8 @@ function SettlementDialog({
     // Only auto-populate Gross/Comm on Create — editing an existing
     // settlement should carry its persisted amounts as-is.
     if (!editing) {
-      setGrossSales(sumGross.toFixed(2));
-      setCommissionAmount(sumComm.toFixed(2));
+      setGrossSales(moneyStr(sumGross, cur));
+      setCommissionAmount(moneyStr(sumComm, cur));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, consignmentId, consignments]);
@@ -2417,8 +2587,8 @@ function SettlementDialog({
       sumGross += sold * price;
       sumComm  += sold * commPerUnit;
     }
-    setGrossSales(sumGross.toFixed(2));
-    setCommissionAmount(sumComm.toFixed(2));
+    setGrossSales(moneyStr(sumGross, cur));
+    setCommissionAmount(moneyStr(sumComm, cur));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soldByLine, consignmentId, editing, open]);
 
@@ -2456,7 +2626,7 @@ function SettlementDialog({
       const grossEntered = Number(grossSales) || 0;
       if (totalsSum > 0 && grossEntered <= 0) {
         toast.error(
-          `Gross sales can't be 0 while line-item Totals is ${formatUSD(totalsSum)}. ` +
+          `Gross sales can't be 0 while line-item Totals is ${fmtMoney(totalsSum)}. ` +
           'Use "Fill Gross + Comm. from Sold" or type a value.'
         );
         return;
@@ -2630,26 +2800,26 @@ function SettlementDialog({
           )}
           <div className="space-y-1">
             <Label className="text-xs">Gross sales</Label>
-            <Input type="number" min={0} step="0.01" value={grossSales}
+            <Input type="number" min={0} step={moneyStep} value={grossSales}
               onChange={e => setGrossSales(e.target.value)}
               className="h-9 text-right tabular-nums" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Commission (kept by us)</Label>
-            <Input type="number" min={0} step="0.01" value={commissionAmount}
+            <Input type="number" min={0} step={moneyStep} value={commissionAmount}
               onChange={e => setCommissionAmount(e.target.value)}
               className="h-9 text-right tabular-nums" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Deductions</Label>
-            <Input type="number" min={0} step="0.01" value={deductionAmount}
+            <Input type="number" min={0} step={moneyStep} value={deductionAmount}
               onChange={e => setDeductionAmount(e.target.value)}
               className="h-9 text-right tabular-nums" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Net owed to consignee</Label>
             <div className="h-9 rounded-md border border-input bg-gray-50 px-2 flex items-center justify-end text-lg font-bold text-emerald-700 tabular-nums">
-              {formatUSD(netAmount < 0 ? 0 : netAmount)}
+              {fmtMoney(netAmount < 0 ? 0 : netAmount)}
             </div>
           </div>
         </div>
@@ -2765,17 +2935,17 @@ function SettlementDialog({
                                   : undefined)}
                             />
                           </TableCell>
-                          <TableCell className="text-right tabular-nums text-xs">{formatUSD(r.price)}</TableCell>
-                          <TableCell className="text-right tabular-nums text-xs">{formatUSD(r.commPerUnit)}</TableCell>
-                          <TableCell className="text-right tabular-nums text-xs font-medium">{formatUSD(r.rowTotal)}</TableCell>
-                          <TableCell className="text-right tabular-nums text-xs font-medium text-emerald-700">{formatUSD(r.rowComm)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs">{fmtMoney(r.price)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs">{fmtMoney(r.commPerUnit)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs font-medium">{fmtMoney(r.rowTotal)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs font-medium text-emerald-700">{fmtMoney(r.rowComm)}</TableCell>
                         </TableRow>
                       );
                     })}
                     <TableRow className="border-t-2 border-slate-300 bg-gray-50">
                       <TableCell colSpan={8} className="text-right font-semibold text-xs">Totals:</TableCell>
-                      <TableCell className="text-right tabular-nums text-xs font-bold">{formatUSD(sumGross)}</TableCell>
-                      <TableCell className="text-right tabular-nums text-xs font-bold text-emerald-700">{formatUSD(sumComm)}</TableCell>
+                      <TableCell className="text-right tabular-nums text-xs font-bold">{fmtMoney(sumGross)}</TableCell>
+                      <TableCell className="text-right tabular-nums text-xs font-bold text-emerald-700">{fmtMoney(sumComm)}</TableCell>
                     </TableRow>
                   </TableBody>
                 </ListTable>
@@ -2787,8 +2957,8 @@ function SettlementDialog({
                   size="sm"
                   className="h-7 text-xs"
                   onClick={() => {
-                    setGrossSales(sumGross.toFixed(2));
-                    setCommissionAmount(sumComm.toFixed(2));
+                    setGrossSales(moneyStr(sumGross, cur));
+                    setCommissionAmount(moneyStr(sumComm, cur));
                   }}
                   title="Copy the Sold-driven totals into Gross Sales + Commission above"
                 >

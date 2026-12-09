@@ -6,6 +6,7 @@ import { Package } from 'lucide-react';
 import * as itemsApi from '../../api/items';
 import { resolveAssetUrl } from '../../api/client';
 import * as warehousesApi from '../../api/warehouses';
+import { formatCurrencyAmount } from '../../utils/format';
 
 /**
  * Warehouse lookup cached at module scope so every StockItemPicker
@@ -60,6 +61,9 @@ interface Props {
    * out — the caller needs physical units to move (Consignment).
    */
   positiveStockOnly?: boolean;
+  /** v-bill-cost — rows show the item's cost instead of its price: a
+   *  bill buys at cost, an invoice sells at price. */
+  showCost?: boolean;
 }
 
 /**
@@ -75,6 +79,7 @@ interface Props {
  */
 export function StockItemPicker({
   catalog, loaded, onOpen, selectedId, onPick, requireStock = true, positiveStockOnly = false,
+  showCost = false,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -242,7 +247,9 @@ export function StockItemPicker({
                           )}
                         </span>
                         <span className="text-[11px] text-gray-500 tabular-nums shrink-0">
-                          {Number(c.unitPrice ?? 0).toFixed(2)}
+                          {showCost
+                            ? (c.unitCost != null ? formatCurrencyAmount(Number(c.unitCost), c.currency ?? 'USD') : '—')
+                            : formatCurrencyAmount(Number(c.unitPrice ?? 0), c.currency ?? 'USD')}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">

@@ -21,7 +21,10 @@ import { StatCard } from '../../common/StatCard';
 import { TableRowsSkeleton } from '../../common/LoadingSkeletons';
 import { ListEmpty, ListError } from '../../common/ListStates';
 import { statusBadgeClass, TONE_CLASS } from '../../../utils/statusTones';
-import { formatMoneyForCurrency } from '../../../utils/format';
+import { formatCurrencyAmount } from '../../../utils/format';
+import { formatPrimaryTotal, rowsInPrimary } from '../../../utils/currencyMath';
+import { compactCurrencyAmount } from '../../../utils/compactMoney';
+import { usePrimaryCurrency } from '../../../hooks/usePrimaryCurrency';
 import {
   ListTable, TableHeader, TableRow, TableHead, TableBody, TableCell,
 } from '../../ui/table';
@@ -41,6 +44,7 @@ type RemarkFilter = 'all' | 'New Registration' | 'Renewal';
 
 export function PaymentHistory() {
   const { formatDate } = useDateFormat();
+  const company = usePrimaryCurrency();
   const [rows, setRows] = useState<library.MemberPayment[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -92,26 +96,20 @@ export function PaymentHistory() {
 
   const pagination = usePagination(filtered, 25);
 
-  // Per-currency totals — USD and KHR are never added into one number.
-  const totalsByCurrency = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of filtered) {
-      const cur = r.currency || 'USD';
-      m.set(cur, (m.get(cur) ?? 0) + (Number(r.amount) || 0));
-    }
-    return Array.from(m.entries());
-  }, [filtered]);
+  // v-primary-currency: one total in the primary currency (other
+  // currencies converted at the company rate; anything that can't be
+  // converted is listed apart on the second line, never added raw).
+  const totalAmount = useMemo(
+    () => formatPrimaryTotal(
+      rowsInPrimary(filtered.map(r => ({ amount: Number(r.amount) || 0, currency: r.currency || 'USD' })), company),
+      company,
+      compactCurrencyAmount,
+    ),
+    [filtered, company],
+  );
 
-  const moneyLabel = (amount: number, currency: string | null | undefined) => {
-    const cur = currency || 'USD';
-    const amt = formatMoneyForCurrency(amount, cur);
-    const sym = cur === 'USD' ? '$' : cur === 'KHR' ? '៛' : null;
-    return sym ? `${sym} ${amt}` : `${amt} ${cur}`;
-  };
-
-  const totalAmountLabel = totalsByCurrency.length === 0
-    ? moneyLabel(0, 'USD')
-    : totalsByCurrency.map(([cur, amt]) => moneyLabel(amt, cur)).join(' · ');
+  const moneyLabel = (amount: number, currency: string | null | undefined) =>
+    formatCurrencyAmount(amount, currency || 'USD');
 
   const filtersActive = !!(search.trim() || remarkFilter !== 'all' || dateFrom || dateTo);
   const clearFilters = () => { setSearch(''); setRemarkFilter('all'); setDateFrom(''); setDateTo(''); };
@@ -146,8 +144,8 @@ export function PaymentHistory() {
         <StatCard label="Total Records" value={filtered.length.toLocaleString('en-US')} icon={Receipt} tone="blue" />
         <StatCard
           label="Total Amount"
-          value={totalAmountLabel}
-          hint={totalsByCurrency.length > 1 ? 'Totalled separately per currency' : undefined}
+          value={totalAmount.value}
+          sub={totalAmount.sub}
           icon={Receipt}
           tone="green"
         />

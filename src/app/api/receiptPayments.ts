@@ -2,7 +2,7 @@ import { apiJson, apiVoid } from './client';
 
 export type PaymentMethod = 'cash' | 'cash_advance' | 'bank' | 'card' | 'cheque' | 'khqr' | 'other';
 export type PaymentDirection = 'credit' | 'debit';
-export type PaymentCurrency = 'USD' | 'KHR';
+export type PaymentCurrency = 'USD' | 'KHR' | 'KRW';
 
 export interface ReceiptPayment {
   id: string;
@@ -10,6 +10,10 @@ export interface ReceiptPayment {
   paymentDate: string;
   amount: number;
   currency: PaymentCurrency;
+  /** v-payment-rate — the rate between this payment's currency and the
+   *  company's primary when it was recorded ("4100" = ៛ per $1). Null
+   *  for a payment in the primary, or one recorded before rates. */
+  exchangeRate?: number | null;
   method: PaymentMethod;
   direction: PaymentDirection;
   referenceNo?: string | null;
@@ -26,6 +30,10 @@ export interface ReceiptPaymentRequest {
   paymentDate?: string;
   amount?: number;
   currency?: PaymentCurrency;
+  /** v-payment-rate — required by the Record Payment forms when the
+   *  payment is not in the company's primary currency: the rate between
+   *  the two ("4100" = ៛ per $1). Omitted for a primary-currency payment. */
+  exchangeRate?: number;
   method?: PaymentMethod;
   direction?: PaymentDirection;
   referenceNo?: string;

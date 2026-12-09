@@ -27,6 +27,7 @@ import * as classroomsApi from '../../api/classrooms';
 import * as schedulesApi from '../../api/courseSchedules';
 import * as employeesApi from '../../api/employees';
 import { useAuth } from '../../context/AuthContext';
+import { usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 import { AddCourseScheduleDialog } from './AddCourseScheduleDialog';
 
 /**
@@ -145,6 +146,8 @@ function SidebarButton({
 function SchedulesSection({ canWrite, canUpdate, canDelete }: {
   canWrite: boolean; canUpdate: boolean; canDelete: boolean;
 }) {
+  // Fees carry no currency: the company's own money, in its primary.
+  const money = usePrimaryMoney();
   const [rows, setRows] = useState<schedulesApi.CourseSchedule[]>([]);
   const [courses, setCourses] = useState<coursesApi.Course[]>([]);
   const [classrooms, setClassrooms] = useState<classroomsApi.Classroom[]>([]);
@@ -241,7 +244,7 @@ function SchedulesSection({ canWrite, canUpdate, canDelete }: {
                   {summariseLearnTimes(r.learnTimes)}
                 </TableCell>
                 <TableCell className="text-sm text-right tabular-nums text-gray-600">
-                  {r.unitPrice != null ? r.unitPrice.toFixed(2) : '—'}
+                  {r.unitPrice != null ? money(r.unitPrice) : '—'}
                 </TableCell>
                 <TableCell className="text-right">
                   <div className="inline-flex gap-1">

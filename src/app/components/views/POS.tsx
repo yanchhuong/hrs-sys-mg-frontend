@@ -71,6 +71,70 @@ import {
   type DisplayItem, type DisplayMessage, type DisplayState,
 } from '../../utils/posCustomerDisplay';
 import type { PosOrder, PosOrderItem, PosPaymentMethod } from '../../api/pos';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { companyRateBetween, convertAmount, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+
+/**
+ * v-pos-cart-currency — a POS ticket sells in ONE currency, the cart
+ * currency. A fresh sale: the company's primary when that is riel or won,
+ * else dollars (v-single-currency-tenants: a won-only shop sells in won).
+ * A resumed ticket (parked, or a public-shop order): the currency it was
+ * saved in — its lines are already priced in it.
+ * Same rules as the mobile POS (hrs-mobile-app src/lib/posMoney.ts).
+ */
+type PosCurrency = 'USD' | 'KHR' | 'KRW';
+const newCartCurrency = (primary: string | null | undefined): PosCurrency =>
+  (primary === 'KHR' || primary === 'KRW' ? primary : 'USD');
+/** A saved order's currency as a cart currency; absent (older rows) is dollars. */
+const posCurrencyOf = (currency: string | null | undefined): PosCurrency =>
+  (currency === 'KHR' || currency === 'KRW' ? currency : 'USD');
+
+/** Riel and won to the whole unit, dollars to the cent. */
+function roundCartMoney(n: number, currency: string): number {
+  const v = Number(n) || 0;
+  return isWholeUnitCurrency(currency) ? Math.round(v) : Math.round(v * 100) / 100;
+}
+
+/** v-single-currency-tenants — the rates a till converts at: riel per $1
+ *  from POS Setup, and the company's currencies for every other pair. */
+interface CartRates {
+  posRate: number;
+  company: CompanyCurrencyPair;
+}
+
+/** The rate between two currencies at the till: dollars ↔ riel at the
+ *  POS Setup rate (as before), any other pair at the company rate. Null
+ *  when there is none (a won-only company has no dollar rate). */
+function cartRateBetween(from: string, to: string, rates: CartRates): number | null {
+  if (from === to) return 1;
+  if ((from === 'USD' && to === 'KHR') || (from === 'KHR' && to === 'USD')) {
+    return rates.posRate > 0 ? rates.posRate : null;
+  }
+  return companyRateBetween(from, to, rates.company);
+}
+
+/** A catalogue price — unitPrice, a modifier's priceAdj, or the two
+ *  added, all in the ITEM's currency — as the cart charges it. Null when
+ *  there is no rate to convert it: the caller refuses the line rather
+ *  than charge the item's own number in the cart's currency. */
+function priceInCart(
+  price: number, itemCurrency: string | null | undefined, cartCurrency: string, rates: CartRates,
+): number | null {
+  const from = itemCurrency || 'USD';
+  const v = convertAmount(Number(price) || 0, from, cartCurrency, cartRateBetween(from, cartCurrency, rates));
+  return v == null ? null : roundCartMoney(v, cartCurrency);
+}
+
+/** The toast when an item's currency has no rate into the cart's. */
+const NO_ITEM_RATE = 'No rate for this item\'s currency — set one in Settings → Currency.';
+/** The same for a dollar amount (a loyalty reward, a Spin & Win prize). */
+const NO_DOLLAR_RATE = 'No rate for dollars — set one in Settings → Currency.';
+
+/** The symbol in front of a bare price field: "$", "៛". */
+function moneySymbol(currency: string): string {
+  return currency === 'USD' ? '$' : currency === 'KHR' ? '៛' : currency === 'KRW' ? '₩' : currency;
+}
 
 /**
  * Walk every page of the active catalogue and return the whole set.
@@ -257,6 +321,18 @@ export function POS() {
   // Cart state — local until "Save Draft" or "Checkout" persists it.
   const [cart, setCart] = useState<PosOrderItem[]>([]);
   const [currentOrder, setCurrentOrder] = useState<PosOrder | null>(null);
+  // v-pos-cart-currency — see newCartCurrency. An unsaved cart keeps the
+  // currency its first line was priced in (the lock), so a late answer
+  // about the company currency cannot relabel lines already in it.
+  const companyCcy = usePrimaryCurrency();
+  const primaryCurrency = companyCcy.primary;
+  const [cartCurrencyLock, setCartCurrencyLock] = useState<PosCurrency | null>(null);
+  const cartCurrency: PosCurrency = currentOrder
+    ? posCurrencyOf(currentOrder.currency)
+    : (cartCurrencyLock ?? newCartCurrency(primaryCurrency));
+  /** Currency of the sale on the customer display's "Thank you" splash —
+   *  the cart has already reset to the next sale's currency by then. */
+  const [paidCurrency, setPaidCurrency] = useState<PosCurrency>('USD');
   const [customerId, setCustomerId] = useState<string | null>(null);
   // v-loyalty-mvp — loyalty state for the currently picked customer.
   // Loaded when the customer flips; used by the customer panel below
@@ -315,6 +391,30 @@ export function POS() {
   const [posSettings, setPosSettings] = useState<settingsApi.AccountingSettings>(
     () => settingsApi.defaultsFor('pos'),
   );
+  /** Riel per $1 from POS Setup — saved on the order, and the rate a
+   *  catalogue price converts at when its currency is not the cart's. */
+  const posRate = posSettings.posExchangeRate > 0 ? posSettings.posExchangeRate : 4100;
+  /** v-single-currency-tenants — every rate the cart prices at (stable,
+   *  so the memoised item tiles keep their identity). */
+  const cartRates = useMemo<CartRates>(() => ({
+    posRate,
+    company: {
+      primary: companyCcy.primary,
+      secondary: companyCcy.secondary,
+      rate: companyCcy.rate,
+      khrPerUsd: companyCcy.khrPerUsd,
+    },
+  }), [posRate, companyCcy.primary, companyCcy.secondary, companyCcy.rate, companyCcy.khrPerUsd]);
+  /** The rate saved on the order: riel per $1 for a dollar or riel sale
+   *  (V141, as before); for a won sale the company's won rate (to the
+   *  dollar, else to the riel) — the POS rate only as harmless filler
+   *  for a won-only company. */
+  const orderRate = (currency: PosCurrency): number => {
+    if (currency !== 'KRW') return posRate;
+    return companyRateBetween('USD', 'KRW', cartRates.company)
+      ?? companyRateBetween('KHR', 'KRW', cartRates.company)
+      ?? posRate;
+  };
   // Company profile (address + phone) — surfaced under the shop name
   // on the printed receipt so the tenant's contact info reaches the
   // customer without the operator hand-editing the POS Settings block.
@@ -637,7 +737,9 @@ export function POS() {
       discountAmount,
       taxAmount,
       total,
-      currency: 'USD',
+      // The cart's currency; the paid sale's while its splash shows on
+      // an emptied cart (the next sale may sell in another currency).
+      currency: paidSnapshot && cart.length === 0 ? paidCurrency : cartCurrency,
       // V141 — exchange rate snapshot. While the cart is still open
       // we use the live settings value; a saved order would carry
       // its own snapshot, but here we want edits to the rate to
@@ -684,7 +786,7 @@ export function POS() {
     }
   }, [
     cart, customerId, customers, currentOrder, items,
-    subtotal, discountAmount, taxAmount, total, invoiceKind,
+    subtotal, discountAmount, taxAmount, total, invoiceKind, cartCurrency, paidCurrency,
     posSettings.posShopName, posSettings.posLogoUrl, posSettings.posExchangeRate,
     posSettings.posSlideEnabled, posSettings.posSlideMedia,
     // Re-broadcast when the company logo lands so a delayed
@@ -752,6 +854,11 @@ export function POS() {
   };
 
   const addItem = (it: itemsApi.Item) => {
+    // v-pos-cart-currency — the item's price in the cart's currency. No
+    // rate for its currency: the line is refused, never added at the
+    // item's own number.
+    const price = priceInCart(it.unitPrice, it.currency, cartCurrency, cartRates);
+    if (price == null) { toast.error(NO_ITEM_RATE); return; }
     // Cap check up-front — refuse to add a unit if the cart already
     // holds every unit the warehouse can ship for this SKU. Toasts
     // once and returns so the cashier sees why nothing happened.
@@ -772,6 +879,7 @@ export function POS() {
       clearTimeout(paidClearTimerRef.current);
       paidClearTimerRef.current = null;
     }
+    if (!currentOrder) setCartCurrencyLock(l => l ?? cartCurrency);
     setCart(prev => {
       const at = prev.findIndex(l => l.stockItemId === it.id && !l.notes);
       if (at >= 0) {
@@ -783,8 +891,8 @@ export function POS() {
         ...prev,
         {
           id: null, stockItemId: it.id, itemId: null, name: it.name,
-          quantity: 1, unit: it.unit ?? null, unitPrice: it.unitPrice,
-          lineTotal: it.unitPrice, lineNo: prev.length + 1,
+          quantity: 1, unit: it.unit ?? null, unitPrice: price,
+          lineTotal: price, lineNo: prev.length + 1,
           notes: null,
         },
       ]);
@@ -795,6 +903,12 @@ export function POS() {
    *  popup so the cashier can pick Size / Sugar / … first; otherwise
    *  fall through to the direct add. */
   const onItemTap = (it: itemsApi.Item) => {
+    // v-single-currency-tenants — no rate into the cart's currency: say
+    // so before the modifier picker opens, not after.
+    if (priceInCart(it.unitPrice, it.currency, cartCurrency, cartRates) == null) {
+      toast.error(NO_ITEM_RATE);
+      return;
+    }
     const mods = itemsApi.parseModifiers(it.modifiers);
     if (mods && mods.groups.length > 0) setModifierTarget(it);
     else addItem(it);
@@ -840,6 +954,9 @@ export function POS() {
     }
     try {
       const remote = await itemsApi.getByBarcode(norm);
+      // v-quick-items — a Quick Item sells from the mobile Quick Order
+      // only (the loaded catalogue already leaves them out).
+      if (remote.quick) { toast.error(`${remote.name} is a Quick Item — sold from Quick Order only.`); return; }
       onItemTap(remote);
       setSearch('');
     } catch {
@@ -855,12 +972,16 @@ export function POS() {
    *  the same drink stay distinct — the price delta + note string
    *  travel with the line. */
   const addItemWithModifiers = (it: itemsApi.Item, priceDelta: number, noteText: string) => {
+    // v-pos-cart-currency — base + options are in the item's currency;
+    // the line is in the cart's. No rate: refused (see addItem).
+    const unitPrice = priceInCart(it.unitPrice + priceDelta, it.currency, cartCurrency, cartRates);
+    if (unitPrice == null) { toast.error(NO_ITEM_RATE); return; }
     if (paidSnapshot) setPaidSnapshot(null);
     if (paidClearTimerRef.current) {
       clearTimeout(paidClearTimerRef.current);
       paidClearTimerRef.current = null;
     }
-    const unitPrice = +(it.unitPrice + priceDelta).toFixed(2);
+    if (!currentOrder) setCartCurrencyLock(l => l ?? cartCurrency);
     setCart(prev => recomputeLines([
       ...prev,
       {
@@ -916,7 +1037,7 @@ export function POS() {
     lines.map((l, i) => ({ ...l, lineTotal: l.quantity * l.unitPrice, lineNo: i + 1 }));
 
   const newSale = () => {
-    setCart([]); setCurrentOrder(null); setCustomerId(null);
+    setCart([]); setCurrentOrder(null); setCartCurrencyLock(null); setCustomerId(null);
     setDiscountType('amount'); setDiscountValue(0); setLoyaltyDiscount(0); setTaxType(null); setNotes('');
     clearPanelRewards();
     // Intentionally don't reset paidSnapshot here — checkout calls
@@ -928,10 +1049,12 @@ export function POS() {
 
   /* ----- save draft / checkout ----- */
   const buildRequest = (): posApi.PosOrderRequest => ({
-    customerId, currency: 'USD',
+    // v-pos-cart-currency — the lines are priced in the cart currency.
+    customerId, currency: cartCurrency,
     // Snapshot the tenant's POS-scope rate (V141) onto the order so a
-    // future rate change doesn't rewrite the receipt's KHR total.
-    exchangeRate: posSettings.posExchangeRate > 0 ? posSettings.posExchangeRate : 4100,
+    // future rate change doesn't rewrite the receipt's KHR total. A won
+    // sale saves the company's won rate instead (orderRate).
+    exchangeRate: orderRate(cartCurrency),
     // Honour the Display toggles when persisting — a hidden Discount /
     // Tax / Notes field must not silently apply.
     discountType: posSettings.showDiscount ? discountType : 'amount',
@@ -1049,6 +1172,7 @@ export function POS() {
       // to ads / Welcome without the cashier having to click New
       // Sale on busy counters. Cashier-side addItem / New Sale still
       // clear early — the timer is just the floor.
+      setPaidCurrency(posCurrencyOf(checked.currency));
       setPaidSnapshot({
         total: checked.total,
         method: checked.paymentMethod ?? method,
@@ -1103,6 +1227,9 @@ export function POS() {
 
   const resumeOrder = async (o: PosOrder) => {
     clearPanelRewards();
+    // v-pos-cart-currency — the ticket keeps its own currency (its lines
+    // are already in it); cartCurrency now follows currentOrder.
+    setCartCurrencyLock(null);
     setCurrentOrder(o);
     setCart(o.items.map(i => ({ ...i })));
     setCustomerId(o.customerId);
@@ -1144,6 +1271,7 @@ export function POS() {
       // sale doesn't accidentally re-save the voided cart.
       if (currentOrder?.id === o.id) {
         setCurrentOrder(null);
+        setCartCurrencyLock(null);
         setCart([]);
       }
       toast.success(`Removed ${o.queueNo}`);
@@ -1386,6 +1514,7 @@ export function POS() {
                   key={idx}
                   line={l}
                   imageUrl={(l.stockItemId && resolveAssetUrl(itemsApi.tileImageOf(itemsById.get(l.stockItemId) ?? {}))) || null}
+                  currency={cartCurrency}
                   maxQty={maxQty}
                   onQty={n => setLineQty(idx, n)}
                   onRemove={() => removeLine(idx)}
@@ -1402,10 +1531,13 @@ export function POS() {
         appliedProgramIds={new Set(panelRewards.entries.keys())}
         onApplyReward={(programId, discount, programName) => {
           if (!customerId) return;
-          const delta = Number(discount);
           const cur = panelRewardsRef.current;
           const entries = new Map(cur.customerId === customerId ? cur.entries : []);
           const existing = entries.get(programId);
+          // v-single-currency-tenants — a reward's amount is in dollars;
+          // the cart's discount is in the cart's currency.
+          const delta = existing ? existing.delta : priceInCart(Number(discount), 'USD', cartCurrency, cartRates);
+          if (delta == null) { toast.error(NO_DOLLAR_RATE); return; }
           if (existing) {
             // Second click = undo. Nothing was burned, so just take the
             // discount back off.
@@ -1419,7 +1551,7 @@ export function POS() {
             setDiscountType('amount');
             setDiscountValue(v => Number(v) + delta);
             setLoyaltyDiscount(v => v + delta);
-            toast.success(`Applied $${delta.toFixed(2)} loyalty discount — redeemed when payment is confirmed.`);
+            toast.success(`Applied ${formatCurrencyAmount(delta, cartCurrency)} loyalty discount — redeemed when payment is confirmed.`);
           }
           const next = { customerId, entries };
           panelRewardsRef.current = next;
@@ -1429,7 +1561,7 @@ export function POS() {
 
       <div className="border-t bg-white p-3 space-y-2 text-sm shrink-0">
         <div className="flex justify-between text-lg font-bold">
-          <span>Total</span><span>${total.toFixed(2)}</span>
+          <span>Total</span><span>{formatCurrencyAmount(total, cartCurrency)}</span>
         </div>
 
         <div className="flex gap-2 pt-2">
@@ -1821,7 +1953,7 @@ export function POS() {
                     first screenful fast. The sentinel below expands
                     the window as the cashier scrolls. */}
                 {visibleItems.map(it => (
-                  <PosItemCard key={it.id} item={it} onAdd={stableOnItemTap} />
+                  <PosItemCard key={it.id} item={it} currency={cartCurrency} rates={cartRates} onAdd={stableOnItemTap} />
                 ))}
                 {visibleCount < filteredItems.length && (
                   <div
@@ -1874,7 +2006,7 @@ export function POS() {
       >
         <ShoppingCart className="h-5 w-5 mr-2" />
         <span className="text-sm font-semibold">
-          {cart.reduce((n, l) => n + l.quantity, 0)} · ${total.toFixed(2)}
+          {cart.reduce((n, l) => n + l.quantity, 0)} · {formatCurrencyAmount(total, cartCurrency)}
         </span>
       </Button>
 
@@ -1892,7 +2024,7 @@ export function POS() {
         >
           <ShoppingCart className="h-5 w-5 mr-2" />
           <span className="text-sm font-semibold">
-            {cart.reduce((n, l) => n + l.quantity, 0)} · ${total.toFixed(2)}
+            {cart.reduce((n, l) => n + l.quantity, 0)} · {formatCurrencyAmount(total, cartCurrency)}
           </span>
         </Button>
       )}
@@ -1916,6 +2048,8 @@ export function POS() {
         open={checkoutOpen}
         onOpenChange={setCheckoutOpen}
         total={total}
+        currency={cartCurrency}
+        rates={cartRates}
         saving={saving}
         invoiceKind={invoiceKind}
         banks={banks}
@@ -2117,6 +2251,8 @@ export function POS() {
 
       <ModifierPickerDialog
         item={modifierTarget}
+        currency={cartCurrency}
+        rates={cartRates}
         onCancel={() => setModifierTarget(null)}
         onConfirm={addItemWithModifiers}
       />
@@ -2177,7 +2313,16 @@ export function POS() {
 // screen. Relies on `item` identity being stable (it comes straight
 // from the memoised filteredItems array) and on `onAdd` being the
 // stable wrapper above.
-const PosItemCard = memo(function PosItemCard({ item, onAdd }: { item: itemsApi.Item; onAdd: (it: itemsApi.Item) => void }) {
+const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: {
+  item: itemsApi.Item;
+  /** The cart's currency and its rates: the tile shows what a tap adds. */
+  currency: PosCurrency;
+  rates: CartRates;
+  onAdd: (it: itemsApi.Item) => void;
+}) {
+  // v-single-currency-tenants — no rate into the cart's currency: the
+  // item's own price, greyed (a tap explains why it is not added).
+  const cartPrice = priceInCart(item.unitPrice, item.currency, currency, rates);
   // Track load failure so a broken URL doesn't keep retrying — once
   // the browser errors out we swap to the placeholder permanently.
   const [broken, setBroken] = useState(false);
@@ -2215,7 +2360,9 @@ const PosItemCard = memo(function PosItemCard({ item, onAdd }: { item: itemsApi.
       <div className="p-2 flex-1">
         <div className="font-medium text-sm text-gray-900 line-clamp-2 leading-snug" title={item.name}>{item.name}</div>
         <div className="mt-1 flex items-center justify-between">
-          <span className="text-sm font-semibold text-emerald-700">${item.unitPrice.toFixed(2)}</span>
+          {cartPrice != null
+            ? <span className="text-sm font-semibold text-emerald-700">{formatCurrencyAmount(cartPrice, currency)}</span>
+            : <span className="text-sm font-semibold text-gray-400">{formatCurrencyAmount(item.unitPrice, item.currency || 'USD')}</span>}
           <span className="text-[11px] text-gray-500">{item.unit ?? ''}</span>
         </div>
         {item.deductionEnabled && (
@@ -2237,12 +2384,14 @@ const PosItemCard = memo(function PosItemCard({ item, onAdd }: { item: itemsApi.
  * =================================================================== */
 
 function CartLineRow({
-  line, imageUrl, maxQty, onQty, onRemove, onPatch,
+  line, imageUrl, currency, maxQty, onQty, onRemove, onPatch,
 }: {
   line: PosOrderItem;
   /** Cover image resolved from the linked stock item, or null
    *  for ad-hoc lines / items without an image. */
   imageUrl: string | null;
+  /** The cart's currency — the line's price is in it. */
+  currency: PosCurrency;
   /** v-pos-cart-stock-cap — highest total this line may reach given
    *  the linked stock item's stock quantity + what siblings already
    *  reserve. Infinity for non-deduction items (services, etc.) — no
@@ -2272,8 +2421,11 @@ function CartLineRow({
   const [priceDraft, setPriceDraft] = useState(String(line.unitPrice));
   useEffect(() => { setPriceDraft(String(line.unitPrice)); }, [line.unitPrice]);
 
+  // Riel and won are typed in whole units — no decimals.
+  const wholeUnits = isWholeUnitCurrency(currency);
   const commitPrice = () => {
-    const n = parseFloat(priceDraft);
+    const parsed = parseFloat(priceDraft);
+    const n = wholeUnits && Number.isFinite(parsed) ? Math.round(parsed) : parsed;
     if (Number.isFinite(n) && n >= 0 && n !== line.unitPrice) onPatch({ unitPrice: n });
     else setPriceDraft(String(line.unitPrice));
   };
@@ -2309,14 +2461,14 @@ function CartLineRow({
               the per-line price on blur. Different rows of the same
               SKU can carry different prices (Size M vs Size L). */}
           <div className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
-            <span>$</span>
+            <span>{moneySymbol(currency)}</span>
             <Input
               value={priceDraft}
-              onChange={e => setPriceDraft(e.target.value)}
+              onChange={e => setPriceDraft(wholeUnits ? e.target.value.replace(/[^\d]/g, '') : e.target.value)}
               onBlur={commitPrice}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
               className="h-6 w-16 text-xs px-1 py-0"
-              inputMode="decimal"
+              inputMode={wholeUnits ? 'numeric' : 'decimal'}
             />
             {line.unit && <span>/ {line.unit}</span>}
           </div>
@@ -2367,7 +2519,7 @@ function CartLineRow({
           </div>
         </div>
         <div className="text-right">
-          <div className="font-semibold text-sm">${line.lineTotal.toFixed(2)}</div>
+          <div className="font-semibold text-sm">{formatCurrencyAmount(line.lineTotal, currency)}</div>
           <button onClick={onRemove} className="text-gray-400 hover:text-red-600 mt-1">
             <X className="h-4 w-4" />
           </button>
@@ -2409,6 +2561,13 @@ interface CheckoutProps {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   total: number;
+  /** v-pos-cart-currency — every amount here (total, discount amount,
+   *  received, PayWay) is in the cart's currency. */
+  currency: PosCurrency;
+  /** The cart's rates (POS rate for riel ↔ dollars, the company rate
+   *  otherwise) — convert a catalogue price, a dollar coupon or reward,
+   *  or cash tendered in dollars into the cart's currency. */
+  rates: CartRates;
   saving: boolean;
   /** Derived from the cart's tax dropdown: 'tax' = VAT 10%,
    *  'commercial' = no VAT. Shown as a read-only label so the cashier
@@ -2459,7 +2618,7 @@ interface CheckoutProps {
 }
 
 function PosCheckoutDialog({
-  open, onOpenChange, total, saving, invoiceKind, banks, method, onMethodChange, onSubmit,
+  open, onOpenChange, total, currency, rates, saving, invoiceKind, banks, method, onMethodChange, onSubmit,
   subtotal, discountAmount, taxAmount,
   discountType, onDiscountTypeChange, discountValue, onDiscountValueChange,
   taxType, onTaxTypeChange, notes, onNotesChange,
@@ -2467,6 +2626,21 @@ function PosCheckoutDialog({
   customerId, loyaltyState, cartLines, catalogItems, onLoyaltyChanged, onLoyaltyDiscountDelta,
 }: CheckoutProps) {
   const setMethod = onMethodChange;
+  /** Riel / won money fields take whole units only ("6150", never "6150.00"). */
+  const wholeUnits = isWholeUnitCurrency(currency);
+  /** KHQR and PayWay carry dollars or riel only. */
+  const khqrCurrency = currency === 'USD' || currency === 'KHR';
+  /** A dollar amount (a Spin & Win prize, a loyalty reward) in the cart's
+   *  currency; null when there is no rate to convert it. */
+  const fromUsd = (n: number): number | null => priceInCart(n, 'USD', currency, rates);
+  /** v-single-currency-tenants — what the cash is handed over in: the
+   *  cart's currency, or dollars on a won sale when the company has a
+   *  dollar–won rate. Change is always given in the cart's currency. */
+  const usdTenderRate = currency === 'KRW' ? cartRateBetween('USD', 'KRW', rates) : null;
+  const [tenderUsd, setTenderUsd] = useState(false);
+  const tenderCurrency: string = tenderUsd && usdTenderRate != null ? 'USD' : currency;
+  const tenderWhole = isWholeUnitCurrency(tenderCurrency);
+  const moneyText = (n: number) => (tenderWhole ? String(Math.round(n)) : n.toFixed(2));
   /** String-first state so the input can show "0.90" with the
    *  trailing zero preserved. `<Input type="number">` strips
    *  formatting zeros on assignment; using type="text" +
@@ -2474,8 +2648,13 @@ function PosCheckoutDialog({
    *  with the Total / Change rows. Derived number is used for math
    *  and the submit callback. */
   const [receivedStr, setReceivedStr] = useState<string>('0.00');
-  const received = Number(receivedStr) || 0;
-  const setReceived = (n: number) => setReceivedStr(n.toFixed(2));
+  /** What was handed over, in the tender currency. */
+  const tendered = Number(receivedStr) || 0;
+  /** The same in the cart's currency — what change and the server see. */
+  const received = tenderCurrency === currency
+    ? tendered
+    : roundCartMoney(convertAmount(tendered, tenderCurrency, currency, usdTenderRate) ?? 0, currency);
+  const setReceived = (n: number) => setReceivedStr(moneyText(n));
   /**
    * v-pos-checkout-total-cents — snap the incoming {@code total} to
    * whole cents once. Upstream computes it as subtotal + tax + …,
@@ -2485,8 +2664,17 @@ function PosCheckoutDialog({
    * server-side {@code paymentReceived >= total} check trips against
    * its own clean-cents total. Rounding here fixes both without
    * chasing the artifact through every arithmetic upstream.
+   *
+   * v-pos-cart-currency — riel has nothing below ៛ 1, but the server
+   * still keeps a riel total to the cent (VAT or a % discount can
+   * leave ៛ 6,770.40). The customer pays it rounded UP to the riel,
+   * which always covers the server's total.
    */
-  const totalCents = useMemo(() => Math.round(total * 100) / 100, [total]);
+  const totalDue = useMemo(() => {
+    const cents = Math.round(total * 100) / 100;
+    return wholeUnits ? Math.ceil(cents - 1e-9) : cents;
+  }, [total, wholeUnits]);
+  const money = (n: number) => formatCurrencyAmount(n, currency);
 
   /* v-loyalty-redeem-at-checkout — local map of rewards the cashier
    *  has ticked "Use this time". Each entry carries the loyalty
@@ -2583,7 +2771,17 @@ function PosCheckoutDialog({
   };
   /** "10% off" / "$2 off" → a discount the cashier can apply in one tap.
    *  Never applied automatically — prizes like "Free drink" are free text. */
-  const couponDiscount = useMemo(() => (coupon ? spinCouponDiscount(coupon) : null), [coupon]);
+  const couponDiscount = useMemo(() => {
+    const d = coupon ? spinCouponDiscount(coupon) : null;
+    // A Spin & Win "amount" prize is in dollars ("$2 off"); the cart's
+    // discount amount is in the cart's currency. No rate to convert it:
+    // no one-tap discount (the cashier can still type one).
+    if (d && d.type === 'amount') {
+      const value = priceInCart(d.value, 'USD', currency, rates);
+      return value == null ? null : { ...d, value };
+    }
+    return d;
+  }, [coupon, currency, rates]);
   const couponDiscountApplied = !!couponDiscount
     && discountType === couponDiscount.type && discountValue === couponDiscount.value;
 
@@ -2651,7 +2849,10 @@ function PosCheckoutDialog({
         const totalPtsAfterEarn = p.currentPoint + projectedPts;
         const count = Math.floor(totalPtsAfterEarn / p.pointRedeemCost);
         if (count < 1) continue;
-        const totalDiscount = Number((p.pointRedeemDiscount * count).toFixed(2));
+        // v-single-currency-tenants — the reward is in dollars; offered in
+        // the cart's currency, and not at all without a rate to convert it.
+        const totalDiscount = fromUsd(p.pointRedeemDiscount * count);
+        if (totalDiscount == null) continue;
         out.push({
           programId: p.programId,
           programName: p.programName,
@@ -2665,20 +2866,28 @@ function PosCheckoutDialog({
           redeemableCount: count,
         });
       } else {
-        // BIRTHDAY — pass through BE-surfaced rewards untouched.
+        // BIRTHDAY — pass through BE-surfaced rewards; a dollar discount
+        // in the cart's currency (skipped without a rate).
         for (const r of p.rewards) {
+          let reward = r;
+          if (r.kind === 'discount' && r.discountAmount != null) {
+            const amount = fromUsd(Number(r.discountAmount));
+            if (amount == null) continue;
+            reward = { ...r, discountAmount: amount };
+          }
           out.push({
             programId: p.programId,
             programName: p.programName,
             programType: p.programType,
-            reward: r,
+            reward,
             redeemableCount: 1,
           });
         }
       }
     }
     return out;
-  }, [loyaltyState, cartLines, subtotal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loyaltyState, cartLines, subtotal, currency, rates]);
 
   /** For a STAMP reward, pick the cheapest qualifying item from the
    *  cart (line's stockItemId in the reward's item set). Falls back
@@ -2700,12 +2909,13 @@ function PosCheckoutDialog({
       }
     }
     if (bestCart) return { rewardItemId: bestCart.id, price: bestCart.price };
-    // 2) Fallback to the catalog.
+    // 2) Fallback to the catalog — its price in the cart's currency, as
+    //    the cart lines above already are.
     let bestCat: { id: string; price: number } | null = null;
     for (const it of catalogItems) {
       if (set.has(it.id)) {
-        const p = Number(it.unitPrice ?? 0);
-        if (p > 0 && (!bestCat || p < bestCat.price)) {
+        const p = priceInCart(Number(it.unitPrice ?? 0), it.currency, currency, rates);
+        if (p != null && p > 0 && (!bestCat || p < bestCat.price)) {
           bestCat = { id: it.id, price: p };
         }
       }
@@ -2819,9 +3029,19 @@ function PosCheckoutDialog({
   // fresh cash sale starts at total too so the cashier only types
   // when they're actually overpaying. Uses the cent-snapped total so
   // the Received input never shows a floating crumb.
+  // A fresh checkout takes cash in the cart's own currency.
   useEffect(() => {
-    if (open) setReceived(totalCents);
-  }, [open, totalCents]);
+    if (open) setTenderUsd(false);
+  }, [open]);
+  /** The total due in the tender currency: dollars for a won sale are
+   *  rounded UP to the cent, so they always cover the won total. */
+  const totalInTender = tenderCurrency === currency
+    ? totalDue
+    : Math.ceil(Number(((convertAmount(totalDue, currency, tenderCurrency, usdTenderRate) ?? 0) * 100).toFixed(6))) / 100;
+  useEffect(() => {
+    if (open) setReceived(totalInTender);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, totalInTender, tenderCurrency]);
 
   /** Tracks the last (open, method, total) tuple we attempted so a
    *  failed mint doesn't enter a retry storm. The previous version
@@ -2836,17 +3056,19 @@ function PosCheckoutDialog({
    *  stops; the operator must change a field (or reopen the dialog)
    *  to retry. */
   useEffect(() => {
-    if (!open || method !== 'khqr') return;
-    const key = `${open}:${method}:${total}`;
+    if (!open || method !== 'khqr' || !khqrCurrency) return;
+    const key = `${open}:${method}:${total}:${currency}`;
     if (paywayAttemptKeyRef.current === key) return;
     paywayAttemptKeyRef.current = key;
     setPaywayError(null);
     setPaywayBusy(true);
     (async () => {
       try {
+        // v-pos-cart-currency — the amount the customer pays (whole riel
+        // for a riel cart), in the cart's currency.
         const s = await paywayApi.createPosPurchase({
-          amount: total,
-          currency: 'USD',
+          amount: totalDue,
+          currency,
         });
         setPaywaySession(s);
       } catch (e) {
@@ -2855,7 +3077,7 @@ function PosCheckoutDialog({
         setPaywayBusy(false);
       }
     })();
-  }, [open, method, total]);
+  }, [open, method, total, totalDue, currency, khqrCurrency]);
 
   /** Poll the gateway every 2s while a pending session is on screen.
    *  Auto-fires Confirm Payment when the push handler flips status
@@ -2870,7 +3092,7 @@ function PosCheckoutDialog({
         if (next.status !== paywaySession.status) setPaywaySession(next);
         if (next.status === 'paid') {
           clearInterval(timer);
-          onSubmit('khqr', totalCents);
+          onSubmit('khqr', totalDue);
         }
       } catch { /* swallow — try again next tick */ }
     }, 2000);
@@ -2894,8 +3116,8 @@ function PosCheckoutDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, method]);
 
-  const change = Math.max(0, received - totalCents);
-  const short  = received < totalCents;
+  const change = Math.max(0, received - totalDue);
+  const short  = received < totalDue;
 
   // v-pos-checkout-methods — six payment methods:
   //   Cash (Banknote)  · Transfer (Landmark bank wire)
@@ -2932,7 +3154,10 @@ function PosCheckoutDialog({
    *  PayWay switched on), the uploaded QR with a manual card, and none —
    *  no KHQR button at all — when neither is set up. */
   const khqrKind: 'auto' | 'manual' | null =
-    paywayReady && banks.some(b => b.mode === 'auto') ? 'auto'
+    // v-single-currency-tenants — KHQR and PayWay carry dollars or riel
+    // only, so a won sale offers neither.
+    !khqrCurrency ? null
+      : paywayReady && banks.some(b => b.mode === 'auto') ? 'auto'
       : qrCards.length > 0 ? 'manual'
       : null;
   // A KHQR pick that is no longer offered goes back to Cash.
@@ -2986,7 +3211,7 @@ function PosCheckoutDialog({
           {method === 'khqr' && (
             <div className="rounded-md border bg-white p-3 space-y-2">
               <div className="text-xs text-gray-600 text-center">
-                Show the customer this code to scan and pay <b>${total.toFixed(2)}</b>.
+                Show the customer this code to scan and pay <b>{money(totalDue)}</b>.
               </div>
 
               {/* Layer 1 — PayWay session in flight or succeeded.
@@ -3105,7 +3330,9 @@ function PosCheckoutDialog({
                       total: totalPts,
                       remain: totalPts - redeemableCount * pointProg.pointRedeemCost,
                       redeemCost: pointProg.pointRedeemCost,
-                      redeemDiscount: pointProg.pointRedeemDiscount,
+                      // In the cart's currency, like the reward itself
+                      // (renderableRewards skips one with no rate).
+                      redeemDiscount: fromUsd(pointProg.pointRedeemDiscount) ?? 0,
                     };
                   }
                   return (
@@ -3126,7 +3353,7 @@ function PosCheckoutDialog({
                             <b className="text-blue-800">{pointBreakdown.total}</b> pt{pointBreakdown.total === 1 ? '' : 's'}
                             {' → '}
                             <b className="text-blue-800">{redeemableCount}</b>
-                            {' × $' + pointBreakdown.redeemDiscount.toFixed(2)} off
+                            {' × ' + money(pointBreakdown.redeemDiscount)} off
                             <span className="text-gray-500"> ({pointBreakdown.remain} pt{pointBreakdown.remain === 1 ? '' : 's'} remain)</span>
                           </>
                         ) : (
@@ -3136,10 +3363,10 @@ function PosCheckoutDialog({
                             amount; STAMP uses the per-toggle delta
                             (only visible once applied). */}
                         {(r.kind === 'discount' && r.discountAmount != null) && (
-                          <span className="text-rose-700 font-medium"> · −${Number(r.discountAmount).toFixed(2)}</span>
+                          <span className="text-rose-700 font-medium"> · −{money(Number(r.discountAmount))}</span>
                         )}
                         {(r.kind === 'free_item' && appliedDelta != null) && (
-                          <span className="text-rose-700 font-medium"> · −${appliedDelta.toFixed(2)}</span>
+                          <span className="text-rose-700 font-medium"> · −{money(appliedDelta)}</span>
                         )}
                       </span>
                       {isApplied ? (
@@ -3175,7 +3402,7 @@ function PosCheckoutDialog({
                 Settings still gate each row. */}
             <div className="flex justify-between">
               <span className="text-gray-600">Subtotal</span>
-              <span className="tabular-nums">${subtotal.toFixed(2)}</span>
+              <span className="tabular-nums">{money(subtotal)}</span>
             </div>
 
             {/* v-loyalty-redeem-at-checkout — the Discount row
@@ -3196,7 +3423,7 @@ function PosCheckoutDialog({
                     <Gift className="h-2.5 w-2.5" /> Reward
                   </span>
                 </span>
-                <span className="tabular-nums text-rose-700">−${discountAmount.toFixed(2)}</span>
+                <span className="tabular-nums text-rose-700">−{money(discountAmount)}</span>
               </div>
             )}
             {showDiscount && (
@@ -3212,13 +3439,15 @@ function PosCheckoutDialog({
                 <Select value={discountType} onValueChange={v => onDiscountTypeChange(v as 'amount' | 'percent')}>
                   <SelectTrigger className="h-7 w-20"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="amount">$</SelectItem>
+                    <SelectItem value="amount">{moneySymbol(currency)}</SelectItem>
                     <SelectItem value="percent">%</SelectItem>
                   </SelectContent>
                 </Select>
+                {/* The amount is in the cart's currency: whole riel for a riel cart. */}
                 <NumericInput
                   value={discountDraft}
                   onChange={raw => { setDiscountDraft(raw); onDiscountValueChange(parseFloat(raw) || 0); }}
+                  decimals={discountType === 'amount' && wholeUnits ? 0 : 2}
                   className="h-7 w-20"
                 />
               </div>
@@ -3306,7 +3535,7 @@ function PosCheckoutDialog({
                     <SelectItem value="1">VAT 10%</SelectItem>
                   </SelectContent>
                 </Select>
-                <span className="text-xs text-gray-500 w-20 text-right tabular-nums">${taxAmount.toFixed(2)}</span>
+                <span className="text-xs text-gray-500 w-20 text-right tabular-nums">{money(taxAmount)}</span>
               </div>
             )}
 
@@ -3329,32 +3558,50 @@ function PosCheckoutDialog({
 
             <div className="flex justify-between border-t pt-1.5">
               <span className="text-gray-600">Total</span>
-              <span className="font-semibold">${totalCents.toFixed(2)}</span>
+              <span className="font-semibold">{money(totalDue)}</span>
             </div>
             {method === 'cash' && (
               <>
                 <div className="flex items-center gap-2">
                   <span className="text-gray-600 flex-1">Received</span>
+                  {/* v-single-currency-tenants — a won sale may be paid in
+                      dollars when the company has a dollar–won rate; the
+                      change is still worked out (and given) in won. */}
+                  {usdTenderRate != null && (
+                    <Select value={tenderCurrency} onValueChange={v => setTenderUsd(v === 'USD')}>
+                      <SelectTrigger className="h-8 w-20" title={`Paid in ${tenderCurrency}`}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={currency}>{moneySymbol(currency)}</SelectItem>
+                        <SelectItem value="USD">$</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
                   <Input
                     type="text"
-                    inputMode="decimal"
+                    inputMode={tenderWhole ? 'numeric' : 'decimal'}
                     value={receivedStr}
                     // Sanitize as the cashier types — digits + one dot
-                    // only. Keeps live editing responsive (an in-flight
-                    // "1." doesn't collapse to "1") while blocking
-                    // letters and stray characters.
-                    onChange={e => setReceivedStr(e.target.value.replace(/[^\d.]/g, ''))}
-                    // Snap to 2 decimals on blur so the field always
-                    // reads $0.90 / $12.00 shape when the cashier is
-                    // done typing, matching Total + Change formatting.
-                    onBlur={() => setReceivedStr((Number(receivedStr) || 0).toFixed(2))}
+                    // only (digits only for riel / won). Keeps live editing
+                    // responsive (an in-flight "1." doesn't collapse to
+                    // "1") while blocking letters and stray characters.
+                    onChange={e => setReceivedStr(e.target.value.replace(tenderWhole ? /[^\d]/g : /[^\d.]/g, ''))}
+                    // Snap to 2 decimals on blur (whole units for riel / won)
+                    // so the field always reads $0.90 / $12.00 shape when the
+                    // cashier is done typing, matching Total + Change.
+                    onBlur={() => setReceivedStr(moneyText(Number(receivedStr) || 0))}
                     className="h-8 w-28 text-right"
                   />
                 </div>
+                {tenderCurrency !== currency && (
+                  <div className="flex justify-between text-xs text-gray-500">
+                    <span>{formatCurrencyAmount(tendered, tenderCurrency)} at {(convertAmount(1, 'USD', currency, usdTenderRate) ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                    <span className="tabular-nums">{money(received)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t pt-1.5">
                   <span className="text-gray-600">Change</span>
                   <span className={`font-semibold ${short ? 'text-red-600' : 'text-emerald-700'}`}>
-                    ${change.toFixed(2)}
+                    {money(change)}
                   </span>
                 </div>
               </>
@@ -3380,8 +3627,8 @@ function PosCheckoutDialog({
               // Send cent-snapped values only. `received` is already
               // snapped by the auto-fill effect; non-cash methods use
               // the same clean total so the BE's amount check never
-              // trips on a floating-point crumb (see totalCents doc).
-              const ok = await onSubmit(method, method === 'cash' ? received : totalCents, coupon?.code);
+              // trips on a floating-point crumb (see totalDue doc).
+              const ok = await onSubmit(method, method === 'cash' ? received : totalDue, coupon?.code);
               if (!ok) return;
               committedRef.current = true;
               await commitLoyalty();
@@ -3500,7 +3747,7 @@ function PosOpenOrdersDrawer({ open, onOpenChange, orders, onResume, onDiscard }
                     </div>
                     <div className="text-xs text-gray-500 truncate">{o.customerName ?? 'Walk-in'} · {o.items.length} item(s)</div>
                   </div>
-                  <div className="text-sm font-semibold shrink-0">${o.total.toFixed(2)}</div>
+                  <div className="text-sm font-semibold shrink-0">{formatCurrencyAmount(o.total, o.currency)}</div>
                   <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
                 </button>
                 {/* The customer's payment proof — outside the resume
@@ -3562,7 +3809,7 @@ function PosOpenOrdersDrawer({ open, onOpenChange, orders, onResume, onDiscard }
             <DialogTitle className="flex items-center gap-2">
               <Paperclip className="h-4 w-4" /> Payment proof · {proofOf?.queueNo}
             </DialogTitle>
-            <DialogDescription>{proofOf?.customerName ?? 'Walk-in'} · ${proofOf?.total.toFixed(2)}</DialogDescription>
+            <DialogDescription>{proofOf?.customerName ?? 'Walk-in'} · {formatCurrencyAmount(proofOf?.total, proofOf?.currency)}</DialogDescription>
           </DialogHeader>
           {proofOf && <ProofImages orderId={proofOf.id} />}
           {proofOf && <AttachmentsPanel docType="pos" docId={proofOf.id} readOnly />}
@@ -3834,6 +4081,8 @@ function PosReceiptBody({
   const receiptDiscountAmount = order.discountType === 'percent'
     ? (Number(order.subtotal) * Number(order.discountValue)) / 100
     : Number(order.discountValue) || 0;
+  // v-pos-cart-currency — the sale's own currency ("$1.50", "៛ 6,150").
+  const money = (n: number) => formatCurrencyAmount(n, order.currency);
 
   return (
     <div id="pos-receipt" className="tabular-nums text-sm leading-relaxed bg-white px-6 py-5 border rounded-md w-full">
@@ -3865,7 +4114,7 @@ function PosReceiptBody({
 
       {/* Big red total — anchors the slip; matches the sample's
           "amount due" headline. */}
-      <div className="text-red-600 text-4xl font-bold tabular-nums">${order.total.toFixed(2)}</div>
+      <div className="text-red-600 text-4xl font-bold tabular-nums">{money(order.total)}</div>
       <div className="text-xs text-gray-600 mt-1">Date {datePart} · {timePart}</div>
 
       {/* Customer block — labels left, values right. */}
@@ -3913,7 +4162,7 @@ function PosReceiptBody({
           <div key={i.id ?? idx} className="mb-2.5">
             <div className="flex justify-between gap-2 text-sm">
               <span className="truncate pr-2 flex-1">{label}</span>
-              <span className="shrink-0 tabular-nums">${i.lineTotal.toFixed(2)}</span>
+              <span className="shrink-0 tabular-nums">{money(i.lineTotal)}</span>
             </div>
             <div className="flex justify-between gap-2 text-xs text-gray-500">
               <span className="truncate pr-2 flex-1 italic">{i.notes || ''}</span>
@@ -3933,33 +4182,33 @@ function PosReceiptBody({
       {(order.subtotal !== order.total) && (
         <div className="flex justify-between text-sm">
           <span className="text-gray-600">Subtotal</span>
-          <span className="tabular-nums">${order.subtotal.toFixed(2)}</span>
+          <span className="tabular-nums">{money(order.subtotal)}</span>
         </div>
       )}
       {receiptDiscountAmount > 0 && (
         <div className="flex justify-between text-sm">
           <span className="text-gray-600">Discount{order.discountType === 'percent' ? ` (${Number(order.discountValue)}%)` : ''}</span>
-          <span className="tabular-nums">−${receiptDiscountAmount.toFixed(2)}</span>
+          <span className="tabular-nums">−{money(receiptDiscountAmount)}</span>
         </div>
       )}
       {order.taxAmount > 0 && (
         <div className="flex justify-between text-sm">
           <span className="text-gray-600">Tax{order.invoiceKind === 'tax' ? ' (VAT 10%)' : ''}</span>
-          <span className="tabular-nums">${order.taxAmount.toFixed(2)}</span>
+          <span className="tabular-nums">{money(order.taxAmount)}</span>
         </div>
       )}
       <div className="flex justify-between font-bold text-lg mt-1.5">
         <span>Total Due</span>
-        <span className="tabular-nums">${order.total.toFixed(2)}</span>
+        <span className="tabular-nums">{money(order.total)}</span>
       </div>
       <div className="flex justify-between text-sm mt-1">
         <span className="text-gray-600">Paid Amount</span>
-        <span className="tabular-nums">${received.toFixed(2)}</span>
+        <span className="tabular-nums">{money(received)}</span>
       </div>
       {change > 0 && (
         <div className="flex justify-between text-sm">
           <span className="text-gray-600">Change</span>
-          <span className="tabular-nums">${change.toFixed(2)}</span>
+          <span className="tabular-nums">{money(change)}</span>
         </div>
       )}
       {order.currency === 'USD' && (order.exchangeRate ?? 0) > 0 && (
@@ -4003,9 +4252,13 @@ function PosReceiptBody({
  * =================================================================== */
 
 function ModifierPickerDialog({
-  item, onCancel, onConfirm,
+  item, currency, rates, onCancel, onConfirm,
 }: {
   item: itemsApi.Item | null;
+  /** The cart's currency and rates. Option deltas are in the item's
+   *  currency; they show — and the line is priced — in the cart's. */
+  currency: PosCurrency;
+  rates: CartRates;
   onCancel: () => void;
   onConfirm: (item: itemsApi.Item, priceDelta: number, noteText: string) => void;
 }) {
@@ -4043,7 +4296,13 @@ function ModifierPickerDialog({
   // Refuse confirm if any required group is still unpicked. Optional
   // groups can be left as null.
   const blockedByRequired = groups.some((g, gi) => g.required && picks[gi] == null);
-  const finalPrice = +(item.unitPrice + priceDelta).toFixed(2);
+  // What addItemWithModifiers will charge: base + options, converted.
+  // (The picker only opens when there is a rate; without one the
+  // amounts show in the item's own currency.)
+  const itemCur = item.currency || 'USD';
+  const converted = priceInCart(item.unitPrice + priceDelta, item.currency, currency, rates);
+  const shownCur = converted == null ? itemCur : currency;
+  const finalPrice = converted ?? item.unitPrice + priceDelta;
 
   return (
     <Dialog open onOpenChange={open => { if (!open) onCancel(); }}>
@@ -4063,6 +4322,9 @@ function ModifierPickerDialog({
               <div className="grid grid-cols-3 gap-1.5">
                 {g.options.map((o, oi) => {
                   const active = picks[gi] === oi;
+                  const adj = converted == null
+                    ? o.priceAdj
+                    : (priceInCart(o.priceAdj, item.currency, currency, rates) ?? o.priceAdj);
                   return (
                     <button
                       key={oi}
@@ -4075,9 +4337,9 @@ function ModifierPickerDialog({
                       }`}
                     >
                       <div className="font-medium">{o.label}</div>
-                      {o.priceAdj !== 0 && (
+                      {adj !== 0 && (
                         <div className={`text-[11px] ${active ? 'text-emerald-600' : 'text-gray-500'}`}>
-                          {o.priceAdj > 0 ? '+' : ''}${o.priceAdj.toFixed(2)}
+                          {adj > 0 ? '+' : '−'}{formatCurrencyAmount(Math.abs(adj), shownCur)}
                         </div>
                       )}
                     </button>
@@ -4091,7 +4353,7 @@ function ModifierPickerDialog({
           <div className="rounded-md bg-gray-50 p-3 text-sm space-y-0.5">
             <div className="flex justify-between font-semibold">
               <span>{item.name}</span>
-              <span>${finalPrice.toFixed(2)}</span>
+              <span>{formatCurrencyAmount(finalPrice, shownCur)}</span>
             </div>
             {noteText && (
               <div className="text-xs italic text-emerald-700">· {noteText}</div>

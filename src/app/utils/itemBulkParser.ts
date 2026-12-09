@@ -8,7 +8,7 @@
  * the tenant's existing catalog + against other rows in the file.
  */
 import { loadXlsx } from './xlsxLoader';
-import type { Item, ItemCategory, ItemRequest } from '../api/items';
+import type { Item, ItemCategory, ItemCurrency, ItemRequest } from '../api/items';
 import type { Warehouse } from '../api/warehouses';
 
 export interface ParsedItemRow {
@@ -67,12 +67,13 @@ const HEADERS = [
   'Unit',           // F — pcs, kg, hour, cup, …
   'Cost Price',     // G
   'Selling Price',  // H
-  'Current Stock',  // I — initial on-hand qty
-  'Min Stock',      // J — reorder threshold
-  'Active',         // K — Yes / No, defaults Yes
-  'Stock IN/OUT',   // L — Yes / No, defaults No. When Yes: Invoices & POS decrement (OUT), Bills increment (IN).
-  'Warehouse',      // M — optional. Warehouse NAME (V149); the importer resolves it to the UUID at upload time.
-  'Image URL',      // N — optional. Data URL (data:image/…;base64,…) or http(s) URL. Header matches the exporter (Items.tsx export column) so round-trip works.
+  'Currency',       // I — USD | KHR | KRW (v-item-currency-any); blank = the company's primary on a new item, unchanged on an update. Header matches the exporter.
+  'Current Stock',  // J — initial on-hand qty
+  'Min Stock',      // K — reorder threshold
+  'Active',         // L — Yes / No, defaults Yes
+  'Stock IN/OUT',   // M — Yes / No, defaults No. When Yes: Invoices & POS decrement (OUT), Bills increment (IN).
+  'Warehouse',      // N — optional. Warehouse NAME (V149); the importer resolves it to the UUID at upload time.
+  'Image URL',      // O — optional. Data URL (data:image/…;base64,…) or http(s) URL. Header matches the exporter (Items.tsx export column) so round-trip works.
 ] as const;
 
 /** Excel's per-cell character limit — 32,767 chars in the .xlsx spec.
@@ -98,6 +99,18 @@ function readNumber(v: unknown): number | null {
   if (v == null || v === '') return null;
   const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, '').trim());
   return Number.isFinite(n) ? n : null;
+}
+
+/** v-item-currency-any — the Currency cell: USD, KHR or KRW, also $ / ៛ /
+ *  ₩ / dollar / riel / won. Blank gives undefined (server default or
+ *  unchanged); anything else gives null so the row can be flagged. */
+function readCurrency(v: unknown): ItemCurrency | undefined | null {
+  const s = readString(v).toLowerCase();
+  if (!s) return undefined;
+  if (['usd', '$', 'dollar', 'dollars', 'us$'].includes(s)) return 'USD';
+  if (['khr', '៛', 'riel', 'riels'].includes(s)) return 'KHR';
+  if (['krw', '₩', 'won'].includes(s)) return 'KRW';
+  return null;
 }
 
 /** Loose Yes/No parser — accepts Yes/No, Y/N, True/False, 1/0.
@@ -212,6 +225,11 @@ async function buildItems(rows: Record<string, unknown>[], existing: Item[], war
       rec.existingItemId = hit.id;
       rec.existingStockQty = hit.stockQty ?? 0;
       rec.existing = hit;
+      // v-single-currency-tenants — a Market Based (gold) item is priced
+      // in dollars only.
+      if (hit.goldTitle && rec.data.currency && rec.data.currency !== 'USD') {
+        rec.errors.push(`"${hit.name}" follows a gold price, so its Currency must be USD.`);
+      }
     }
     if (seenSku.has(sku)) {
       rec.errors.push(`Code "${rec.data.sku}" is used by row ${seenSku.get(sku)} in this file.`);
@@ -257,6 +275,7 @@ function parseRow(
   const unit = readString(row['Unit']);
   const cost = readNumber(row['Cost Price']);
   const price = readNumber(row['Selling Price']);
+  const currency = readCurrency(row['Currency']);
   const stock = readNumber(row['Current Stock']);
   const minStock = readNumber(row['Min Stock']);
   const active = readBool(row['Active']);
@@ -298,6 +317,7 @@ function parseRow(
       unit: unit || undefined,
       unitCost: cost ?? undefined,
       unitPrice: price ?? undefined,
+      currency: currency ?? undefined,
       stockQty: stock ?? undefined,
       minStock: minStock ?? undefined,
       active: active ?? undefined,
@@ -345,6 +365,7 @@ function parseRow(
   }
   if (cost != null && cost < 0)   rec.errors.push('Cost Price cannot be negative.');
   if (price != null && price < 0) rec.errors.push('Selling Price cannot be negative.');
+  if (currency === null) rec.errors.push(`Currency "${readString(row['Currency'])}" is not USD, KHR or KRW.`);
   return rec;
 }
 
@@ -362,10 +383,10 @@ export function downloadItemTemplate(): void {
       // megabytes and swamp the Image cell (32 KB Excel cell limit).
       // Operators fill it by round-tripping — download the existing
       // catalog via the Export button, edit rows, re-upload here.
-      ['PR-001', 'Cappuccino',        'Classic Italian espresso with steamed milk', 'Coffee',    'drink', 'cup', 0.80, 1.50, 20, 5,  'Yes', 'No',  'Main Store',  ''],
-      ['PR-002', 'Americano',         'Espresso topped with hot water',              'Coffee',    'drink', 'cup', 0.60, 1.50, 30, 5,  'Yes', 'No',  'Main Store',  ''],
-      ['PR-003', 'Macha Latte',       'Matcha green tea whisked with steamed milk',  'Tea',       'drink', 'cup', 1.10, 1.50, 15, 5,  'Yes', 'No',  'Main Store',  ''],
-      ['SNK-01', 'Chocolate Croissant', 'Buttery pastry with chocolate filling',     'Bakery',    'snack', 'pcs', 0.90, 2.00, 10, 3,  'Yes', 'Yes', 'Warehouse A', ''],
+      ['PR-001', 'Cappuccino',        'Classic Italian espresso with steamed milk', 'Coffee',    'drink', 'cup', 0.80, 1.50, 'USD', 20, 5,  'Yes', 'No',  'Main Store',  ''],
+      ['PR-002', 'Americano',         'Espresso topped with hot water',              'Coffee',    'drink', 'cup', 2400, 6000, 'KHR', 30, 5,  'Yes', 'No',  'Main Store',  ''],
+      ['PR-003', 'Macha Latte',       'Matcha green tea whisked with steamed milk',  'Tea',       'drink', 'cup', 1.10, 1.50, 'USD', 15, 5,  'Yes', 'No',  'Main Store',  ''],
+      ['SNK-01', 'Chocolate Croissant', 'Buttery pastry with chocolate filling',     'Bakery',    'snack', 'pcs', 0.90, 2.00, 'USD', 10, 3,  'Yes', 'Yes', 'Warehouse A', ''],
     ];
 
     const ws = XLSX.utils.aoa_to_sheet([HEADERS as unknown as string[], ...sample]);
@@ -382,6 +403,7 @@ export function downloadItemTemplate(): void {
       ['Unit',            'Optional. Free text — pcs, kg, hour, cup, …'],
       ['Cost Price',      'Optional. Non-negative decimal.'],
       ['Selling Price',   'Optional. Non-negative decimal.'],
+    ['Currency',        'Optional. USD, KHR or KRW — the currency of Cost Price and Selling Price. Blank: the company primary currency on a new item; unchanged on an existing one. Riel and won prices are whole units. An item that follows a gold price stays USD.'],
       ['Current Stock',   'Optional. Initial on-hand quantity. Negatives allowed if the tenant tracks back-orders.'],
       ['Min Stock',       'Optional. Reorder threshold — drives the Low / Out status badge.'],
       ['Active',          'Optional. Yes / No (accepts Y/N, True/False, 1/0). Defaults Yes on the server.'],

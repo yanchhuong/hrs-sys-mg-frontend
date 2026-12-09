@@ -15,11 +15,11 @@ import { DollarSign, ReceiptText, RefreshCw, PlayCircle, Download } from 'lucide
 import { loadXlsx } from '../../utils/xlsxLoader';
 import { format } from 'date-fns';
 import { useDateFormat } from '../../context/DateFormatContext';
-import { formatMoney } from '../../utils/format';
 import { useAuth } from '../../context/AuthContext';
 import * as paymentPlansApi from '../../api/paymentPlans';
 import * as paymentPlanItemsApi from '../../api/paymentPlanItems';
 import * as customersApi from '../../api/customers';
+import { usePrimaryCurrency, usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 
 const SCHEDULE_BADGE: Record<string, string> = {
   pending: 'bg-gray-100 text-gray-700',
@@ -41,6 +41,7 @@ export function PaymentPlanDetailDialog({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const money = usePrimaryMoney();
   const { canUpdate } = useAuth();
   const { formatDate } = useDateFormat();
   // V253 retired the `payment_transaction` permission module —
@@ -225,7 +226,7 @@ export function PaymentPlanDetailDialog({
                   <div className="text-[11px] text-gray-600 mt-1 pt-1 border-t border-gray-100 inline-flex items-center gap-1">
                     <span className="text-gray-500">Deposit:</span>
                     <span className="font-semibold text-gray-800 tabular-nums">
-                      ${formatMoney(plan.downPayment)}
+                      {money(plan.downPayment)}
                     </span>
                   </div>
                 </div>
@@ -297,11 +298,11 @@ export function PaymentPlanDetailDialog({
                         >
                           <TableCell className="font-mono">{s.installmentNo}</TableCell>
                           <TableCell className="whitespace-nowrap">{formatDate(s.dueDate)}</TableCell>
-                          <TableCell className="text-right tabular-nums whitespace-nowrap">${formatMoney(s.dueAmount)}</TableCell>
-                          <TableCell className="text-right tabular-nums text-gray-600 whitespace-nowrap">${formatMoney(s.principal)}</TableCell>
-                          <TableCell className="text-right tabular-nums text-gray-500 whitespace-nowrap">${formatMoney(s.interest)}</TableCell>
-                          <TableCell className="text-right tabular-nums text-green-700 whitespace-nowrap">${formatMoney(s.paidAmount)}</TableCell>
-                          <TableCell className="text-right tabular-nums font-medium whitespace-nowrap">${formatMoney(s.balance)}</TableCell>
+                          <TableCell className="text-right tabular-nums whitespace-nowrap">{money(s.dueAmount)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-gray-600 whitespace-nowrap">{money(s.principal)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-gray-500 whitespace-nowrap">{money(s.interest)}</TableCell>
+                          <TableCell className="text-right tabular-nums text-green-700 whitespace-nowrap">{money(s.paidAmount)}</TableCell>
+                          <TableCell className="text-right tabular-nums font-medium whitespace-nowrap">{money(s.balance)}</TableCell>
                           <TableCell className="whitespace-nowrap">
                             {s.lastPaidDate
                               ? <span className="text-gray-700">{formatDate(s.lastPaidDate)}</span>
@@ -351,11 +352,11 @@ export function PaymentPlanDetailDialog({
                       <TableFooter className="bg-gray-50 border-t-2 border-gray-200">
                         <TableRow className="font-semibold">
                           <TableCell colSpan={2} className="text-xs text-gray-700">Total</TableCell>
-                          <TableCell className="text-right tabular-nums whitespace-nowrap">${formatMoney(sum(r => r.dueAmount))}</TableCell>
-                          <TableCell className="text-right tabular-nums whitespace-nowrap">${formatMoney(sum(r => r.principal))}</TableCell>
-                          <TableCell className="text-right tabular-nums whitespace-nowrap">${formatMoney(sum(r => r.interest))}</TableCell>
-                          <TableCell className="text-right tabular-nums text-green-700 whitespace-nowrap">${formatMoney(sum(r => r.paidAmount))}</TableCell>
-                          <TableCell className="text-right tabular-nums whitespace-nowrap">${formatMoney(sum(r => r.balance))}</TableCell>
+                          <TableCell className="text-right tabular-nums whitespace-nowrap">{money(sum(r => r.dueAmount))}</TableCell>
+                          <TableCell className="text-right tabular-nums whitespace-nowrap">{money(sum(r => r.principal))}</TableCell>
+                          <TableCell className="text-right tabular-nums whitespace-nowrap">{money(sum(r => r.interest))}</TableCell>
+                          <TableCell className="text-right tabular-nums text-green-700 whitespace-nowrap">{money(sum(r => r.paidAmount))}</TableCell>
+                          <TableCell className="text-right tabular-nums whitespace-nowrap">{money(sum(r => r.balance))}</TableCell>
                           {/* Collapse the five non-monetary columns
                               (Paid Date / Paid By / Send Date /
                               Status / Action) into one spacer so
@@ -409,6 +410,7 @@ function RecordPaymentDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const money = usePrimaryMoney();
   const [paymentDate, setPaymentDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<paymentPlansApi.PaymentMethod>('cash');
@@ -430,7 +432,7 @@ function RecordPaymentDialog({
     const amt = Number(amount);
     if (!(amt > 0)) { toast.error('Amount must be > 0'); return; }
     if (amt > schedule.balance) {
-      toast.error(`Amount exceeds remaining balance ($${schedule.balance})`); return;
+      toast.error(`Amount exceeds remaining balance (${money(schedule.balance)})`); return;
     }
     setSaving(true);
     try {
@@ -461,7 +463,7 @@ function RecordPaymentDialog({
           </DialogTitle>
           <DialogDescription>
             {schedule
-              ? `Installment #${schedule.installmentNo} · balance $${formatMoney(schedule.balance)}`
+              ? `Installment #${schedule.installmentNo} · balance ${money(schedule.balance)}`
               : ''}
           </DialogDescription>
         </DialogHeader>
@@ -524,6 +526,8 @@ function ScheduleReceiptDialog({
   canPay: boolean;
   formatDate: (iso: string) => string;
 }) {
+  const money = usePrimaryMoney();
+  const { primary: primaryCode } = usePrimaryCurrency();
   if (!schedule) return null;
   const outgoing = schedule.paidAmount < schedule.dueAmount; // still owing
   const total    = plan?.schedules?.length ?? 0;
@@ -553,8 +557,8 @@ function ScheduleReceiptDialog({
             </div>
             <div className="min-w-0 flex-1">
               <div className={`text-2xl font-bold tabular-nums ${outgoing ? 'text-black' : 'text-green-700'}`}>
-                {outgoing ? '−' : ''}${formatMoney(schedule.balance || schedule.dueAmount)}{' '}
-                <span className="text-xs font-semibold text-gray-500 tracking-wide">USD</span>
+                {outgoing ? '−' : ''}{money(schedule.balance || schedule.dueAmount)}{' '}
+                <span className="text-xs font-semibold text-gray-500 tracking-wide">{primaryCode}</span>
               </div>
               <div className="text-xs uppercase tracking-widest text-gray-600 mt-1">
                 {plan?.customerName ?? 'Customer'}
@@ -595,7 +599,7 @@ function ScheduleReceiptDialog({
                 <span className="text-right">
                   <span className="font-semibold">{item.name}</span>
                   {item.price != null && (
-                    <span className="text-gray-500 ml-1 tabular-nums">· ${Number(item.price).toFixed(2)}</span>
+                    <span className="text-gray-500 ml-1 tabular-nums">· {money(Number(item.price))}</span>
                   )}
                   {item.description && (
                     <div className="text-[11px] text-gray-500 mt-0.5">{item.description}</div>
@@ -610,9 +614,9 @@ function ScheduleReceiptDialog({
           />
           <Row label="Installment:"       value={<span className="font-semibold">{schedule.installmentNo} of {total || '—'}</span>} />
           <Row label="Due Date:"          value={<span className="font-semibold">{formatDate(schedule.dueDate)}</span>} />
-          <Row label="Original amount:"   value={<span className="font-semibold tabular-nums">${formatMoney(schedule.dueAmount)} USD</span>} />
-          <Row label="Principal:"         value={<span className="tabular-nums text-gray-700">${formatMoney(schedule.principal)}</span>} />
-          <Row label="Interest:"          value={<span className="tabular-nums text-gray-700">${formatMoney(schedule.interest)}</span>} />
+          <Row label="Original amount:"   value={<span className="font-semibold tabular-nums">{money(schedule.dueAmount)}</span>} />
+          <Row label="Principal:"         value={<span className="tabular-nums text-gray-700">{money(schedule.principal)}</span>} />
+          <Row label="Interest:"          value={<span className="tabular-nums text-gray-700">{money(schedule.interest)}</span>} />
           {/* Paid amount row now carries the composite receipt
               string: amount · date (method). All three come from
               the latest transaction booked against this schedule. */}
@@ -621,7 +625,7 @@ function ScheduleReceiptDialog({
             value={
               schedule.paidAmount > 0 ? (
                 <span className="tabular-nums font-semibold text-green-700">
-                  ${formatMoney(schedule.paidAmount)}
+                  {money(schedule.paidAmount)}
                   {paidDate && <span className="text-gray-600 font-normal ml-1">| {paidDate}</span>}
                   {paidMethod && <span className="text-gray-600 font-normal ml-1">({paidMethod})</span>}
                 </span>
@@ -630,7 +634,7 @@ function ScheduleReceiptDialog({
               )
             }
           />
-          <Row label="Balance:"           value={<span className={`tabular-nums font-semibold ${schedule.balance > 0 ? 'text-red-700' : 'text-gray-700'}`}>${formatMoney(schedule.balance)}</span>} />
+          <Row label="Balance:"           value={<span className={`tabular-nums font-semibold ${schedule.balance > 0 ? 'text-red-700' : 'text-gray-700'}`}>{money(schedule.balance)}</span>} />
         </div>
 
         {/* Footer — Close dropped (built-in X handles it); Record

@@ -17,8 +17,10 @@ import type { SettlementHeader } from '../../api/commissionSettlement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { CommissionSettings } from './CommissionSettings';
 import { CommissionSettlementView } from './CommissionSettlementView';
-import { formatNumber, formatUSD } from '../../utils/format';
-import * as currencyApi from '../../api/currencySettings';
+import { formatCurrencyAmount, formatNumber } from '../../utils/format';
+import { formatPrimaryTotal, paymentRailsText, toPrimary } from '../../utils/currencyMath';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { ListError } from '../common/ListStates';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
@@ -67,11 +69,10 @@ function CommissionReport() {
   const [report, setReport] = useState<LedgerReportResponse | null>(null);
   const [plans, setPlans]   = useState<CommissionProgram[]>([]);
   const [settlements, setSettlements] = useState<SettlementHeader[]>([]);
-  /** Tenant currency settings — needed to fold Received / Refund
-   *  KHR into USD when computing AR. Falls back to 4100 KHR/USD
-   *  (server default) so the report still renders on new tenants
-   *  that haven't touched the settings row. */
-  const [khrPerUsd, setKhrPerUsd] = useState<number>(4100);
+  /** v-primary-currency-everywhere — every figure on this report is in
+   *  the company's primary currency: each invoice converted at its own
+   *  saved rate (the company rate for an old row without one). */
+  const ccy = usePrimaryCurrency();
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -82,10 +83,9 @@ function CommissionReport() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [rep, ps, cs, st] = await Promise.all([
+      const [rep, ps, st] = await Promise.all([
         saleLedger({ from, to }),
         commission.list().catch(() => [] as CommissionProgram[]),
-        currencyApi.get().catch(() => null),
         // Feeds the "Settle No." column. ADMIN/MANAGER-only
         // server-side, so degrade to empty rather than failing the
         // whole report for a narrower role — the sales and commission
@@ -95,14 +95,6 @@ function CommissionReport() {
       setReport(rep);
       setPlans(ps);
       setSettlements(st);
-      // Only USD-primary tenants can convert KHR down to USD via
-      // secondaryRate. On single-currency or KHR-primary setups
-      // we fall back to the built-in 4100 and note the KHR
-      // portion may be off — commission tenants in Cambodia are
-      // ~always USD-primary so this matches reality.
-      if (cs && cs.primaryCurrency === 'USD' && cs.secondaryCurrency === 'KHR' && cs.secondaryRate) {
-        setKhrPerUsd(cs.secondaryRate);
-      }
       setLoadError(null);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'Failed to load commission report');
@@ -146,13 +138,22 @@ function CommissionReport() {
       totalAmount: number;
       receivedUsd: number; receivedKhr: number;
       refundUsd: number;   refundKhr: number;
+      /** Received in the primary, each payment at its own rate. */
+      totalReceived: number;
       totalRefund: number;
+      /** Received less refunds, in the primary — the TOTAL_PAID base. */
+      totalPaid: number;
       /** AR accumulated per row using each row's OWN snapshot rate,
        *  so the total matches Sale Ledger's Closing Balance to the
        *  cent (Sale Ledger uses the same per-invoice rate for its
        *  chain math). */
       ar: number;
     }>();
+    // v-primary-currency-everywhere — each invoice in the primary at its
+    // own saved rate (the company rate when an old row has none). A
+    // currency the company does not use is left out, never added raw.
+    const inPrimary = (n: number | null | undefined, cur: string | null | undefined, rate: number | null | undefined) =>
+      toPrimary(n ?? 0, cur, ccy, rate && rate > 0 ? rate : null) ?? 0;
     for (const g of report.groups) {
       for (const e of g.entries) {
         if (!e.sellerId) continue;
@@ -171,45 +172,46 @@ function CommissionReport() {
           receivedKhr: 0,
           refundUsd: 0,
           refundKhr: 0,
+          totalReceived: 0,
           totalRefund: 0,
+          totalPaid: 0,
           ar: 0,
         };
-        // Per-row rate — falls back to the tenant-wide setting
-        // only when the entry was created before the exchangeRate
-        // column was populated (old rows). New rows always carry
-        // it.
-        const rowRate = (e.exchangeRate && e.exchangeRate > 0) ? e.exchangeRate : khrPerUsd;
-        const rowReceivedUsdEquiv = (e.receivedUsd ?? 0) + (e.receivedKhr ?? 0) / rowRate;
-        const rowRefundUsdEquiv   = (e.refundUsd ?? 0)   + (e.refundKhr ?? 0)   / rowRate;
-        const rowRemaining        = (e.amount ?? 0) - rowReceivedUsdEquiv - rowRefundUsdEquiv;
+        const rate = e.exchangeRate;
+        // The server's primary figures when it sends them (each payment
+        // at its own rate); an older server's rows are converted here.
+        const rowAmount   = e.amountPrimary ?? inPrimary(e.amount, e.currency, rate);
+        const rowReceived = e.receivedPrimary ?? (inPrimary(e.receivedUsd, 'USD', rate) + inPrimary(e.receivedKhr, 'KHR', rate));
+        const rowRefund   = e.refundPrimary ?? (inPrimary(e.refundUsd, 'USD', rate) + inPrimary(e.refundKhr, 'KHR', rate));
 
         cur.invoiceCount += isRoot ? 1 : 0;
-        cur.totalAmount  += e.amount ?? 0;
+        cur.totalAmount  += rowAmount;
         cur.receivedUsd  += e.receivedUsd ?? 0;
         cur.receivedKhr  += e.receivedKhr ?? 0;
         cur.refundUsd    += e.refundUsd ?? 0;
         cur.refundKhr    += e.refundKhr ?? 0;
-        cur.totalRefund  += rowRefundUsdEquiv;
-        cur.ar           += rowRemaining;
+        cur.totalReceived += rowReceived;
+        cur.totalRefund  += rowRefund;
+        cur.totalPaid    += rowReceived - rowRefund;
+        cur.ar           += rowAmount - rowReceived - rowRefund;
         acc.set(key, cur);
       }
     }
     return Array.from(acc.values())
       .map(g => {
-        // TOTAL_PAID plans need the actually-received amount in
-        // USD equivalent; PER_INVOICE / PER_ITEM keep using the
-        // invoiced total.  Refunds reduce the payable base too
-        // — a payment that was later refunded shouldn't count
-        // toward a commission plan.
-        const totalPaid = Math.max(
-          0,
-          g.receivedUsd + g.receivedKhr / khrPerUsd - g.totalRefund,
-        );
+        // TOTAL_PAID plans need the actually-received amount; PER_INVOICE
+        // / PER_ITEM keep using the invoiced total. Refunds reduce the
+        // payable base too — a payment that was later refunded shouldn't
+        // count toward a commission plan. A FIXED plan's rate is an
+        // amount in the primary currency, like everything here.
+        const totalPaid = Math.max(0, g.totalPaid);
         const c = commissionFor(g.sellerId, g.totalAmount, g.invoiceCount, plans, { totalPaid });
         return { ...g, ar: Math.max(0, g.ar), commission: c.amount, planName: c.plan?.name ?? null };
       })
       .sort((a, b) => b.commission - a.commission || a.sellerName.localeCompare(b.sellerName));
-  }, [report, plans, khrPerUsd]);
+  }, [report, plans, ccy]);
+  const money = (n: number) => formatCurrencyAmount(n, ccy.primary);
+  const tile = (n: number) => formatPrimaryTotal({ total: n, apart: {} }, ccy, compactCurrencyAmount);
 
   const totals = useMemo(() => sellerGroups.reduce((acc, g) => ({
     invoiceCount: acc.invoiceCount + g.invoiceCount,
@@ -227,11 +229,11 @@ function CommissionReport() {
       <div className="stat-strip stat-cols-5">
         <StatCard label="Sellers"       value={formatNumber(sellerGroups.length)} icon={Percent}      tone="purple" />
         <StatCard label="Invoices"      value={formatNumber(totals.invoiceCount)} icon={ReceiptText}  tone="blue" />
-        <StatCard label="Total Sales"   value={formatUSD(totals.totalAmount)}     icon={DollarSign}   tone="green" />
-        <StatCard label="AR"            value={formatUSD(totals.ar)}              icon={Wallet}       tone="orange"
+        <StatCard label="Total Sales"   value={tile(totals.totalAmount).value} sub={tile(totals.totalAmount).sub} icon={DollarSign}   tone="green" />
+        <StatCard label="AR"            value={tile(totals.ar).value} sub={tile(totals.ar).sub} icon={Wallet}       tone="orange"
           hint="Accounts Receivable — unpaid balance across sellers in the range"
         />
-        <StatCard label="Commission"    value={formatUSD(totals.commission)}      icon={Wallet}       tone="amber"
+        <StatCard label="Commission"    value={tile(totals.commission).value} sub={tile(totals.commission).sub} icon={Wallet}       tone="amber"
           hint={anyPlan ? null : 'No active plan with a rate — configure one in POS → Settings → Commission Plans'}
         />
       </div>
@@ -283,8 +285,7 @@ function CommissionReport() {
                   <TableHead>Seller</TableHead>
                   <TableHead className="text-right">Invoices</TableHead>
                   <TableHead className="text-right">Total</TableHead>
-                  <TableHead className="text-right">Received (USD)</TableHead>
-                  <TableHead className="text-right">Received (KHR)</TableHead>
+                  <TableHead className="text-right">Received</TableHead>
                   <TableHead className="text-right">Refund (−)</TableHead>
                   <TableHead className="text-right">AR</TableHead>
                   <TableHead className="text-right">Commission</TableHead>
@@ -298,14 +299,14 @@ function CommissionReport() {
               </TableHeader>
               <TableBody>
                 {loading && sellerGroups.length === 0 && (
-                  <TableBodySkeletonRows columns={9} />
+                  <TableBodySkeletonRows columns={8} />
                 )}
                 {!loading && loadError && sellerGroups.length === 0 && (
-                  <ListError colSpan={9} message={loadError} onRetry={() => void load()} />
+                  <ListError colSpan={8} message={loadError} onRetry={() => void load()} />
                 )}
                 {!loading && !loadError && sellerGroups.length === 0 && (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={9} className="text-center text-sm text-gray-500 py-8">
+                    <TableCell colSpan={8} className="text-center text-sm text-gray-500 py-8">
                       No sale invoices in this range.
                     </TableCell>
                   </TableRow>
@@ -319,25 +320,30 @@ function CommissionReport() {
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatNumber(s.invoiceCount)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUSD(s.totalAmount)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{money(s.totalAmount)}</TableCell>
+                    {/* v-primary-currency-everywhere — one Received
+                        column in the primary, like the Sale Ledger; the
+                        dollar / riel payments behind it in grey. */}
                     <TableCell className="text-right tabular-nums">
-                      {s.receivedUsd > 0 ? formatUSD(s.receivedUsd) : <span className="text-gray-300">—</span>}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {s.receivedKhr > 0
-                        ? `${formatNumber(s.receivedKhr)} ៛`
-                        : <span className="text-gray-300">—</span>}
+                      {Math.abs(s.totalReceived) < 1e-9 && !paymentRailsText(s.receivedUsd, s.receivedKhr, ccy.primary)
+                        ? <span className="text-gray-300">—</span>
+                        : <>
+                            {money(s.totalReceived)}
+                            {paymentRailsText(s.receivedUsd, s.receivedKhr, ccy.primary) && (
+                              <div className="text-[11px] text-gray-400">{paymentRailsText(s.receivedUsd, s.receivedKhr, ccy.primary)}</div>
+                            )}
+                          </>}
                     </TableCell>
                     <TableCell className={`text-right tabular-nums ${s.totalRefund > 0 ? 'text-red-600' : ''}`}>
-                      {formatUSD(s.totalRefund)}
+                      {money(s.totalRefund)}
                     </TableCell>
                     <TableCell className={`text-right tabular-nums ${s.ar > 0 ? 'text-amber-700 font-medium' : ''}`}
                       title="Accounts Receivable — sum of unpaid invoice balances created by this seller">
-                      {s.ar > 0 ? formatUSD(s.ar) : <span className="text-gray-300">—</span>}
+                      {s.ar > 0 ? money(s.ar) : <span className="text-gray-300">—</span>}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {s.commission > 0
-                        ? <span className="font-medium text-emerald-700">{formatUSD(s.commission)}</span>
+                        ? <span className="font-medium text-emerald-700">{money(s.commission)}</span>
                         : <span className="text-gray-300">—</span>}
                     </TableCell>
                     <TableCell className="text-xs tabular-nums">

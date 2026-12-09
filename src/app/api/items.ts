@@ -86,8 +86,9 @@ export interface Item {
    *  mobile Quick Order draws the tank from it. */
   tankCapacity?: number | null;
   /** v-item-currency (V431) — the currency of unitPrice and unitCost: USD,
-   *  or KHR on a Quick Item only. Absent (an older server) = USD. */
-  currency?: 'USD' | 'KHR' | null;
+   *  or KHR / KRW (V439) on any item but a Market Based one (V437).
+   *  Absent (an older server) = USD. */
+  currency?: ItemCurrency | null;
   /** Weight in chi (ជី). */
   weightChi?: number | null;
   /** Optional making fee (ថ្លៃឈ្នួល), sold on its own line. */
@@ -95,6 +96,16 @@ export interface Item {
   goldBuyPrice?: number | null;
   /** Effective date (YYYY-MM-DD) of the gold price in use. */
   goldPriceDate?: string | null;
+}
+
+/** v-single-currency-tenants — what an item can be priced in. A Market
+ *  Based (gold) item is always USD. */
+export type ItemCurrency = 'USD' | 'KHR' | 'KRW';
+
+/** An item's currency, read loosely: KHR and KRW as they are, anything
+ *  else (absent, an older server) USD. */
+export function itemCurrencyOf(c: string | null | undefined): ItemCurrency {
+  return c === 'KHR' || c === 'KRW' ? c : 'USD';
 }
 
 /** V182 — item discriminator. */
@@ -214,8 +225,9 @@ export interface ItemRequest {
   quickType?: string;
   /** v-quick-tanks — the tank size. Undefined = unchanged; 0 clears it. */
   tankCapacity?: number;
-  /** v-item-currency — USD or KHR (KHR on a Quick Item only). Undefined = unchanged. */
-  currency?: 'USD' | 'KHR';
+  /** v-item-currency — USD, KHR or KRW; a Market Based (gold) item stays USD (V437).
+   *  Undefined = unchanged on an update, the company's primary on a create. */
+  currency?: ItemCurrency;
   /** Weight in chi; required with a gold title. Undefined = unchanged. */
   weightChi?: number;
   /** Optional making fee; 0 clears it. Undefined = unchanged. */
@@ -373,6 +385,13 @@ export interface ItemsListWithTotals {
   /** v-item-currency — the same sum over KHR items; the USD one above
    *  counts USD items only. Absent on older servers. */
   totalRetailValueKhr?: number;
+  /** v-single-currency-tenants — the money sums over KHR / KRW items,
+   *  kept apart from the USD ones (V439). Absent on older servers. */
+  totalPriceKhr?: number;
+  totalCostValueKhr?: number;
+  totalPriceKrw?: number;
+  totalCostValueKrw?: number;
+  totalRetailValueKrw?: number;
 }
 
 /** V305 — tenant's own item-quota snapshot. Used by the bulk-upload

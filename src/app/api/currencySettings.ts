@@ -8,7 +8,7 @@
  * but the {@link CurrencySettings} type still allows nulls
  * because a tenant may genuinely run single-currency.</p>
  */
-import { apiJson } from './client';
+import { apiJson, getActiveClientTenant, getToken } from './client';
 
 export type AllowedCurrency = 'USD' | 'KHR' | 'KRW';
 
@@ -61,7 +61,66 @@ export async function get(): Promise<CurrencySettings> {
 }
 
 export async function save(req: CurrencySettingsRequest): Promise<CurrencySettings> {
-  return apiJson('/api/v1/currency-settings', { method: 'PUT', json: req });
+  const saved = await apiJson<CurrencySettings>('/api/v1/currency-settings', { method: 'PUT', json: req });
+  // Every open list and report re-totals in the new primary at once.
+  const before = await (companyCache ?? Promise.resolve(null)).catch(() => null);
+  publishCompany({
+    primaryCurrency: saved.primaryCurrency,
+    secondaryCurrency: saved.secondaryCurrency,
+    secondaryRate: saved.secondaryRate,
+    // Saving the pair leaves payroll's rate as it was.
+    khrPerUsd: before?.khrPerUsd ?? null,
+  });
+  return saved;
+}
+
+/**
+ * v-primary-currency-everywhere — the company's currencies and rate, for
+ * anyone signed in (the full settings above need settings:view). Every
+ * list, report and summary totals in `primaryCurrency`.
+ */
+export interface CompanyCurrencies {
+  primaryCurrency: AllowedCurrency;
+  secondaryCurrency: AllowedCurrency | null;
+  /** 1 primary = N secondary (a rate saved the other way round means the same). */
+  secondaryRate: number | null;
+  /** v-single-currency-tenants — riel per dollar from payroll, the
+   *  fallback for dollars ↔ riel the saved pair does not cover. Absent on
+   *  an older API. */
+  khrPerUsd?: number | null;
+}
+
+let companyKey: string | null = null;
+let companyCache: Promise<CompanyCurrencies> | null = null;
+const companyListeners = new Set<(c: CompanyCurrencies) => void>();
+
+/** Read once per sign-in and company, then shared by every screen. */
+export function company(): Promise<CompanyCurrencies> {
+  const key = `${getToken() ?? ''}|${getActiveClientTenant() ?? ''}`;
+  if (!companyCache || companyKey !== key) {
+    companyKey = key;
+    const p: Promise<CompanyCurrencies> = apiJson<CompanyCurrencies>('/api/v1/currency-settings/company')
+      // An API from before /company: the full settings, if this role may read them.
+      .catch(() => get())
+      .catch((e) => {
+        if (companyCache === p) companyCache = null;
+        throw e;
+      });
+    companyCache = p;
+  }
+  return companyCache;
+}
+
+/** Hear about a change made in this tab (a settings save). */
+export function onCompanyChange(fn: (c: CompanyCurrencies) => void): () => void {
+  companyListeners.add(fn);
+  return () => { companyListeners.delete(fn); };
+}
+
+function publishCompany(c: CompanyCurrencies): void {
+  companyKey = `${getToken() ?? ''}|${getActiveClientTenant() ?? ''}`;
+  companyCache = Promise.resolve(c);
+  companyListeners.forEach(fn => fn(c));
 }
 
 export interface LiveRate {

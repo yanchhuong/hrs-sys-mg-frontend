@@ -17,7 +17,10 @@ import {
 import { DateInput } from '../common/DateInput';
 import { Loader2, Plus, RefreshCw, Trash2, Eye, Wallet, ReceiptText, DollarSign, Edit3, Search } from 'lucide-react';
 import { StatCard } from '../common/StatCard';
-import { formatNumber, formatUSD } from '../../utils/format';
+import { formatCurrencyAmount, formatNumber } from '../../utils/format';
+import { formatPrimaryTotal, rowsInPrimary } from '../../utils/currencyMath';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import {
   commissionSettlement,
 } from '../../api/commissionSettlement';
@@ -46,6 +49,13 @@ const STATUS_META: Record<SettlementStatus, { label: string; cls: string }> = {
   CANCELLED:      { label: 'Cancelled',      cls: statusBadgeClass('cancelled') },
 };
 
+/** v-primary-currency-everywhere — an amount in a settlement's own
+ *  currency; the company's primary when an older API sends none. */
+function useSettlementMoney() {
+  const ccy = usePrimaryCurrency();
+  return (n: number | null | undefined, currency?: string | null) => formatCurrencyAmount(n, currency || ccy.primary);
+}
+
 const PM_LABEL: Record<PaymentMethod, string> = {
   CASH: 'Cash', BANK: 'Bank Transfer', PAYROLL: 'Payroll',
   MOBILE: 'Mobile Payment', CHEQUE: 'Cheque',
@@ -67,6 +77,8 @@ export function CommissionSettlementView() {
   const [editingStatus, setEditingStatus] = useState<SettlementHeader | null>(null);
   const confirm = useConfirm();
   const { formatDate } = useDateFormat();
+  const ccy = usePrimaryCurrency();
+  const money = useSettlementMoney();
   // CommissionSettlementController is hasAnyRole('ADMIN','MANAGER') on the API.
   const { currentUser } = useAuth();
   const canManage = currentUser?.role === 'admin' || currentUser?.role === 'manager';
@@ -119,12 +131,18 @@ export function CommissionSettlementView() {
   }, [rows, search, statusFilter, dateFrom, dateTo, userName]);
   const pagination = usePagination(filteredRows, 20);
 
-  const totals = useMemo(() => filteredRows.reduce((a, r) => ({
-    count:  a.count + 1,
-    sales:  a.sales + (r.totalSales ?? 0),
-    comm:   a.comm  + (r.totalCommission ?? 0),
-    unpaid: a.unpaid + (r.balanceAmount ?? 0),
-  }), { count: 0, sales: 0, comm: 0, unpaid: 0 }), [filteredRows]);
+  // v-primary-currency-everywhere — tiles total in the company's primary;
+  // a settlement made in another currency converts at the company rate.
+  const totals = useMemo(() => {
+    const sum = (pick: (r: SettlementHeader) => number | null | undefined) =>
+      formatPrimaryTotal(rowsInPrimary(filteredRows.map(r => ({ amount: pick(r), currency: r.currency || ccy.primary })), ccy), ccy, compactCurrencyAmount);
+    return {
+      count: filteredRows.length,
+      sales: sum(r => r.totalSales),
+      comm: sum(r => r.totalCommission),
+      unpaid: sum(r => r.balanceAmount),
+    };
+  }, [filteredRows, ccy]);
 
   const doDelete = async (r: SettlementHeader) => {
     if (!(await confirm({
@@ -150,9 +168,9 @@ export function CommissionSettlementView() {
     <div className="space-y-4">
       <div className="stat-strip stat-cols-4">
         <StatCard label="Settlements"  value={formatNumber(totals.count)}  icon={ReceiptText} tone="blue" />
-        <StatCard label="Total Sales"  value={formatUSD(totals.sales)}     icon={DollarSign}  tone="green" />
-        <StatCard label="Total Commission" value={formatUSD(totals.comm)}  icon={Wallet}      tone="amber" />
-        <StatCard label="Outstanding"  value={formatUSD(totals.unpaid)}    icon={Wallet}      tone="orange"
+        <StatCard label="Total Sales"  value={totals.sales.value} sub={totals.sales.sub} icon={DollarSign}  tone="green" />
+        <StatCard label="Total Commission" value={totals.comm.value} sub={totals.comm.sub} icon={Wallet}      tone="amber" />
+        <StatCard label="Outstanding"  value={totals.unpaid.value} sub={totals.unpaid.sub} icon={Wallet}      tone="orange"
           hint="Sum of balance_amount on settlements not yet fully paid" />
       </div>
 
@@ -249,12 +267,12 @@ export function CommissionSettlementView() {
                         {formatDate(r.periodStart)} → {formatDate(r.periodEnd)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{formatNumber(r.invoiceCount)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatUSD(r.totalSales)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(r.totalSales, r.currency)}</TableCell>
                       <TableCell className="text-right tabular-nums font-medium text-emerald-700">
-                        {formatUSD(r.totalCommission)}
+                        {money(r.totalCommission, r.currency)}
                       </TableCell>
                       <TableCell className={`text-right tabular-nums ${r.balanceAmount > 0 ? 'text-amber-700' : ''}`}>
-                        {formatUSD(r.balanceAmount)}
+                        {money(r.balanceAmount, r.currency)}
                       </TableCell>
                       <TableCell><Badge variant="outline" className={s.cls}>{s.label}</Badge></TableCell>
                       <TableCell>
@@ -339,6 +357,8 @@ function NewSettlementDialog({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving]  = useState(false);
+  const money = useSettlementMoney();
+  const lineCur = preview?.currency;
 
   useEffect(() => {
     if (open) {
@@ -472,11 +492,11 @@ function NewSettlementDialog({
                   </div>
                   <div>
                     <div className="text-xs text-gray-500">Total Sales</div>
-                    <div className="font-medium">{formatUSD(preview.totalSales)}</div>
+                    <div className="font-medium">{money(preview.totalSales, preview.currency)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-gray-500">Total Commission</div>
-                    <div className="font-medium text-emerald-700">{formatUSD(preview.totalCommission)}</div>
+                    <div className="font-medium text-emerald-700">{money(preview.totalCommission, preview.currency)}</div>
                   </div>
                 </div>
                 {preview.skippedAlreadySettled > 0 && (
@@ -503,9 +523,9 @@ function NewSettlementDialog({
                         <TableRow key={l.invoiceId}>
                           <TableCell className="text-xs font-medium">{l.invoiceNo ?? l.invoiceId.slice(0, 8)}</TableCell>
                           <TableCell className="text-xs text-gray-600">{l.issueDate ? formatDate(l.issueDate) : '—'}</TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">{formatUSD(l.saleAmount)}</TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">{money(l.saleAmount, lineCur)}</TableCell>
                           <TableCell className="text-right text-xs tabular-nums text-emerald-700">
-                            {formatUSD(l.commissionAmount)}
+                            {money(l.commissionAmount, lineCur)}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -541,6 +561,8 @@ function ViewSettlementDialog({
   onOpenChange: (v: boolean) => void;
 }) {
   const { formatDate } = useDateFormat();
+  const money = useSettlementMoney();
+  const lineCur = full?.header.currency;
   return (
     <Dialog open={!!full} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
@@ -556,11 +578,11 @@ function ViewSettlementDialog({
               <div><div className="text-xs text-gray-500">Period</div><div>{formatDate(full.header.periodStart)} → {formatDate(full.header.periodEnd)}</div></div>
               <div><div className="text-xs text-gray-500">Status</div><div><Badge variant="outline" className={STATUS_META[full.header.status].cls}>{STATUS_META[full.header.status].label}</Badge></div></div>
               <div><div className="text-xs text-gray-500">Invoices</div><div>{formatNumber(full.header.invoiceCount)}</div></div>
-              <div><div className="text-xs text-gray-500">Total Sales</div><div>{formatUSD(full.header.totalSales)}</div></div>
-              <div><div className="text-xs text-gray-500">Commission</div><div className="text-emerald-700 font-medium">{formatUSD(full.header.totalCommission)}</div></div>
+              <div><div className="text-xs text-gray-500">Total Sales</div><div>{money(full.header.totalSales, full.header.currency)}</div></div>
+              <div><div className="text-xs text-gray-500">Commission</div><div className="text-emerald-700 font-medium">{money(full.header.totalCommission, full.header.currency)}</div></div>
               <div><div className="text-xs text-gray-500">Payment Method</div><div>{full.header.paymentMethod ? PM_LABEL[full.header.paymentMethod] : '—'}</div></div>
               <div><div className="text-xs text-gray-500">Reference</div><div>{full.header.referenceNo || '—'}</div></div>
-              <div><div className="text-xs text-gray-500">Balance</div><div>{formatUSD(full.header.balanceAmount)}</div></div>
+              <div><div className="text-xs text-gray-500">Balance</div><div>{money(full.header.balanceAmount, full.header.currency)}</div></div>
             </div>
             {full.header.remark && (
               <div>
@@ -584,8 +606,8 @@ function ViewSettlementDialog({
                     {full.lines.map(l => (
                       <TableRow key={l.id}>
                         <TableCell className="text-xs font-medium">{l.invoiceNo ?? l.invoiceId.slice(0, 8)}</TableCell>
-                        <TableCell className="text-right text-xs tabular-nums">{formatUSD(l.saleAmount)}</TableCell>
-                        <TableCell className="text-right text-xs tabular-nums text-emerald-700">{formatUSD(l.commissionAmount)}</TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">{money(l.saleAmount, lineCur)}</TableCell>
+                        <TableCell className="text-right text-xs tabular-nums text-emerald-700">{money(l.commissionAmount, lineCur)}</TableCell>
                         <TableCell className="text-xs text-gray-500">{l.planSnapshot ?? '—'}</TableCell>
                       </TableRow>
                     ))}
@@ -620,6 +642,7 @@ function StatusUpdateDialog({
   const [remark, setRemark] = useState('');
   const [saving, setSaving] = useState(false);
   const confirm = useConfirm();
+  const money = useSettlementMoney();
 
   useEffect(() => {
     if (row) {
@@ -646,7 +669,7 @@ function StatusUpdateDialog({
       return 'Enter the amount received so far (must be > 0).';
     }
     if (parsedPaid >= row.totalCommission) {
-      return `Partial payment must be less than the total commission (${formatUSD(row.totalCommission)}). Use Paid for a full settlement.`;
+      return `Partial payment must be less than the total commission (${money(row.totalCommission, row.currency)}). Use Paid for a full settlement.`;
     }
     return null;
   })();
@@ -690,7 +713,7 @@ function StatusUpdateDialog({
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div>
               <div className="text-gray-500">Total Commission</div>
-              <div className="font-medium">{formatUSD(row.totalCommission)}</div>
+              <div className="font-medium">{money(row.totalCommission, row.currency)}</div>
             </div>
             <div>
               <div className="text-gray-500">Currently</div>

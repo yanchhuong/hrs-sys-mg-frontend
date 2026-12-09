@@ -29,6 +29,9 @@ import { TableRowsSkeleton } from '../common/LoadingSkeletons';
 import { ListError } from '../common/ListStates';
 import { hexToRgb, toBandTint } from '../../utils/logoColor';
 import { useCompanyLogo, useCompanyInfo } from '../../hooks/useCompanyLogo';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { convertAmount } from '../../utils/currencyMath';
+import { formatCurrencyAmount } from '../../utils/format';
 import {
   invoiceTemplates, defaultTemplateConfig, withDefaults,
 } from '../../api/invoiceTemplates';
@@ -1428,6 +1431,18 @@ function A4InvoicePreview({ config: stored }: { config: TemplateConfig }) {
   ];
   const subtotal = SAMPLE_LINES.reduce((s, x) => s + x.qty * x.unit, 0);
   const accent   = h.accentColor ?? '#2563eb';
+  /* v-primary-currency-everywhere — the sample prints in the company's
+   * primary (a new invoice's currency), with the Grand Total again in
+   * the other currency, as a real invoice prints. The sample prices
+   * are dollars, converted at the company rate. */
+  const ccy = usePrimaryCurrency();
+  const sampleCur = ccy.primary;
+  // Only a company with a second currency prints a second Grand Total.
+  const otherCur = ccy.secondary;
+  const sampleRate = ccy.rate && ccy.rate > 0 ? ccy.rate : 4100;
+  const inSample = (usd: number) => convertAmount(usd, 'USD', sampleCur, sampleRate) ?? usd;
+  const sampleMoney = (usd: number) => formatCurrencyAmount(inSample(usd), sampleCur);
+  const otherTotal = otherCur ? convertAmount(inSample(subtotal), sampleCur, otherCur, sampleRate) : null;
 
   const logoShape = h.logoShape ?? 'rectangle';
   /** Base size scales the logo box. Circle/Square use it for both
@@ -1699,8 +1714,8 @@ function A4InvoicePreview({ config: stored }: { config: TemplateConfig }) {
                   {[c.quantity ? row.qty : null, c.uom ? 'ea' : null].filter(v => v != null).join(' ')}
                 </td>
               )}
-              {c.unitPrice && <td style={{ ...td, textAlign: 'right' }}>${row.unit.toFixed(2)}</td>}
-              {c.total     && <td style={{ ...td, textAlign: 'right' }}>${(row.qty * row.unit).toFixed(2)}</td>}
+              {c.unitPrice && <td style={{ ...td, textAlign: 'right' }}>{sampleMoney(row.unit)}</td>}
+              {c.total     && <td style={{ ...td, textAlign: 'right' }}>{sampleMoney(row.qty * row.unit)}</td>}
             </tr>
           ))}
           {(() => {
@@ -1730,17 +1745,19 @@ function A4InvoicePreview({ config: stored }: { config: TemplateConfig }) {
                       </div>
                     </td>
                   )}
-                  <td colSpan={labelSpan} style={{ ...td, textAlign: 'right' }}>សរុប (USD) / Sub Total (USD)</td>
-                  {c.total && <td style={{ ...td, textAlign: 'right' }}>${subtotal.toFixed(2)}</td>}
+                  <td colSpan={labelSpan} style={{ ...td, textAlign: 'right' }}>សរុប ({sampleCur}) / Sub Total ({sampleCur})</td>
+                  {c.total && <td style={{ ...td, textAlign: 'right' }}>{sampleMoney(subtotal)}</td>}
                 </tr>
                 <tr>
-                  <td colSpan={labelSpan} style={{ ...td, textAlign: 'right', fontWeight: 700 }}>សរុបរួម (USD) / Grand Total (USD)</td>
-                  {c.total && <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>${subtotal.toFixed(2)}</td>}
+                  <td colSpan={labelSpan} style={{ ...td, textAlign: 'right', fontWeight: 700 }}>សរុបរួម ({sampleCur}) / Grand Total ({sampleCur})</td>
+                  {c.total && <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>{sampleMoney(subtotal)}</td>}
                 </tr>
-                <tr>
-                  <td colSpan={labelSpan} style={{ ...td, textAlign: 'right', fontWeight: 700 }}>សរុបរួម (KHR) / Grand Total (KHR)</td>
-                  {c.total && <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>៛ {(subtotal * 4050).toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>}
-                </tr>
+                {otherCur && (
+                  <tr>
+                    <td colSpan={labelSpan} style={{ ...td, textAlign: 'right', fontWeight: 700 }}>សរុបរួម ({otherCur}) / Grand Total ({otherCur})</td>
+                    {c.total && <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>{otherTotal == null ? '—' : formatCurrencyAmount(otherTotal, otherCur)}</td>}
+                  </tr>
+                )}
               </>
             );
           })()}
@@ -1771,7 +1788,7 @@ function A4InvoicePreview({ config: stored }: { config: TemplateConfig }) {
               )}
             </>
           )}
-          <div>អត្រាប្តូរប្រាក់ / Exchange rate : 4050.0000</div>
+          {otherCur && <div>អត្រាប្តូរប្រាក់ / Exchange rate : {sampleRate.toFixed(4)}</div>}
           {f.showTerms && (
             <div style={{ marginTop: 6, fontStyle: 'italic', color: '#666' }}>Terms &amp; Conditions apply.</div>
           )}
@@ -1908,7 +1925,16 @@ function ThermalReceiptPreview({ config, paperSize }: { config: TemplateConfig; 
     { code: 'PR-001', name: 'Cappuccino',         qty: 2, unit: 1.50 },
   ];
   const subtotal = SAMPLE_LINES.reduce((s, x) => s + x.qty * x.unit, 0);
-  const khr = Math.round(subtotal * 4100);
+  /* The sample prints in the company's primary, as the A4 sample does
+   * (the prices are dollars, converted at the company rate); the second
+   * total only for a company with a second currency. */
+  const ccy = usePrimaryCurrency();
+  const sampleCur = ccy.primary;
+  const otherCur = ccy.secondary;
+  const sampleRate = ccy.rate && ccy.rate > 0 ? ccy.rate : 4100;
+  const inSample = (usd: number) => convertAmount(usd, 'USD', sampleCur, sampleRate) ?? usd;
+  const money = (usd: number) => formatCurrencyAmount(inSample(usd), sampleCur);
+  const otherTotal = otherCur ? convertAmount(inSample(subtotal), sampleCur, otherCur, sampleRate) : null;
 
   return (
     <div
@@ -1975,7 +2001,7 @@ function ThermalReceiptPreview({ config, paperSize }: { config: TemplateConfig; 
         <div style={{ borderTop: '1px dashed #999', margin: '6px 0' }} />
 
         {/* Amount + date banner */}
-        <div style={{ color: accent, fontWeight: 700, fontSize: 20 }}>${subtotal.toFixed(2)}</div>
+        <div style={{ color: accent, fontWeight: 700, fontSize: 20 }}>{money(subtotal)}</div>
         <div style={{ color: '#555', fontSize: 10 }}>Date 07/20/2026 · 01:54 PM</div>
 
         {/* Meta lines */}
@@ -2009,10 +2035,10 @@ function ThermalReceiptPreview({ config, paperSize }: { config: TemplateConfig; 
           <div key={i} style={{ marginBottom: 4 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>{c.item !== false ? `${row.code} ${row.name}` : row.name}</span>
-              <span>${(row.qty * row.unit).toFixed(2)}</span>
+              <span>{money(row.qty * row.unit)}</span>
             </div>
             {c.quantity !== false && c.unitPrice !== false && (
-              <div style={{ color: '#666', fontSize: 9 }}>{row.qty} × ${row.unit.toFixed(2)}</div>
+              <div style={{ color: '#666', fontSize: 9 }}>{row.qty} × {money(row.unit)}</div>
             )}
           </div>
         ))}
@@ -2021,14 +2047,16 @@ function ThermalReceiptPreview({ config, paperSize }: { config: TemplateConfig; 
 
         {/* Totals */}
         <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-          <span>Total Due</span><span>${subtotal.toFixed(2)}</span>
+          <span>Total Due</span><span>{money(subtotal)}</span>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', color: '#555', marginTop: 3 }}>
-          <span>Paid Amount</span><span>${subtotal.toFixed(2)}</span>
+          <span>Paid Amount</span><span>{money(subtotal)}</span>
         </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#555', marginTop: 2 }}>
-          <span>Total KHR (@ 4,100)</span><span>៛ {khr.toLocaleString('en-US', { maximumFractionDigits: 0 })}</span>
-        </div>
+        {otherCur && otherTotal != null && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#555', marginTop: 2 }}>
+            <span>Total {otherCur} (@ {sampleRate.toLocaleString('en-US')})</span><span>{formatCurrencyAmount(otherTotal, otherCur)}</span>
+          </div>
+        )}
         <div style={{ display: 'flex', justifyContent: 'space-between', color: '#555', marginTop: 2 }}>
           <span>Method</span><span>CASH</span>
         </div>

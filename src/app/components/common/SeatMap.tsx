@@ -1,5 +1,6 @@
 import { Accessibility, Briefcase, Car } from 'lucide-react';
 import type * as paymentPlanItemsApi from '../../api/paymentPlanItems';
+import { usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 
 /**
  * Van/vehicle seat-map rendering shared between the Booking Create
@@ -305,6 +306,8 @@ function SeatButton({
   readOnly: boolean;
   onClick: () => void;
 }) {
+  // Seat prices carry no currency: the company's own money, in its primary.
+  const money = usePrimaryMoney();
   const cls = occupied
     ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
     : selected
@@ -317,7 +320,7 @@ function SeatButton({
       type="button"
       onClick={onClick}
       disabled={occupied || readOnly}
-      title={`${opt.name} — ${opt.price == null ? '—' : `$${Number(opt.price).toFixed(2)}`}${occupied ? ' (booked)' : ''}${accessible ? ' · accessible' : ''}`}
+      title={`${opt.name} — ${opt.price == null ? '—' : money(Number(opt.price))}${occupied ? ' (booked)' : ''}${accessible ? ' · accessible' : ''}`}
       className={`relative h-10 rounded-lg text-[11px] font-semibold tabular-nums transition px-1 flex items-center justify-center ${cls}`}
     >
       <span className="truncate leading-tight">{label ?? opt.name}</span>
@@ -347,6 +350,7 @@ function FrontCell({
   onClick: (opt: paymentPlanItemsApi.PaymentPlanItemOption) => void;
   readOnly: boolean;
 }) {
+  const money = usePrimaryMoney();
   if (!opt) {
     return (
       <div className="h-14 rounded-xl border border-dashed border-gray-200 flex items-center justify-center text-[10px] text-gray-400 uppercase tracking-wider">
@@ -368,7 +372,7 @@ function FrontCell({
       type="button"
       onClick={() => onClick(opt)}
       disabled={isOccupied || readOnly}
-      title={`${opt.name} — ${opt.price == null ? '—' : `$${Number(opt.price).toFixed(2)}`}${isOccupied ? ' (booked)' : ''}`}
+      title={`${opt.name} — ${opt.price == null ? '—' : money(Number(opt.price))}${isOccupied ? ' (booked)' : ''}`}
       className={`relative h-14 rounded-xl text-sm font-semibold tabular-nums transition flex flex-col items-center justify-center gap-0.5 ${cls}`}
     >
       <span className="text-sm">{label ?? opt.name}</span>
@@ -618,6 +622,7 @@ function CinemaSeat({
   readOnly: boolean;
   onToggle: (opt: paymentPlanItemsApi.PaymentPlanItemOption) => void;
 }) {
+  const money = usePrimaryMoney();
   if (!opt) {
     return <div className="h-8 w-8 rounded-md" aria-hidden="true" />;
   }
@@ -638,7 +643,7 @@ function CinemaSeat({
       type="button"
       onClick={() => onToggle(opt)}
       disabled={isOccupied || readOnly}
-      title={`${opt.name} — ${opt.price == null ? '—' : `$${Number(opt.price).toFixed(2)}`}${isOccupied ? ' (booked)' : ''}${isAccessible ? ' · accessible' : ''}`}
+      title={`${opt.name} — ${opt.price == null ? '—' : money(Number(opt.price))}${isOccupied ? ' (booked)' : ''}${isAccessible ? ' · accessible' : ''}`}
       className={`relative h-8 w-8 rounded-md text-[10px] font-semibold tabular-nums transition flex items-center justify-center ${cls}`}
     >
       {typeof colLabel === 'number' ? colLabel : opt.name}

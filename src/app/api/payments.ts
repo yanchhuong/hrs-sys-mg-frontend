@@ -6,7 +6,7 @@ export type PaymentMethod = 'cash' | 'bank' | 'card' | 'cheque' | 'khqr' | 'othe
  *  net Paid total = Σ credit amounts − Σ debit amounts. */
 export type PaymentDirection = 'credit' | 'debit';
 /** Cambodia transacts in both rails; the dialog asks per payment. */
-export type PaymentCurrency = 'USD' | 'KHR';
+export type PaymentCurrency = 'USD' | 'KHR' | 'KRW';
 
 export interface Payment {
   id: string;
@@ -15,6 +15,10 @@ export interface Payment {
   amount: number;
   /** "USD" or "KHR". Server defaults to USD when missing. */
   currency: PaymentCurrency;
+  /** v-payment-rate — the rate between this payment's currency and the
+   *  company's primary when it was recorded ("4100" = ៛ per $1). Null
+   *  for a payment in the primary, or one recorded before rates. */
+  exchangeRate?: number | null;
   method: PaymentMethod;
   direction: PaymentDirection;
   referenceNo?: string | null;
@@ -28,6 +32,10 @@ export interface PaymentRequest {
   paymentDate?: string;
   amount: number;
   currency?: PaymentCurrency;
+  /** v-payment-rate — required by the Record Payment forms when the
+   *  payment is not in the company's primary currency: the rate between
+   *  the two ("4100" = ៛ per $1). Omitted for a primary-currency payment. */
+  exchangeRate?: number;
   method?: PaymentMethod;
   direction?: PaymentDirection;
   referenceNo?: string;

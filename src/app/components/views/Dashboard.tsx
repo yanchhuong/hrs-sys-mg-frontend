@@ -27,6 +27,8 @@ import { ListError } from '../common/ListStates';
 import { statusBadgeClass, TONE_CLASS } from '../../utils/statusTones';
 import { format, differenceInDays, parseISO } from 'date-fns';
 import { useDateFormat } from '../../context/DateFormatContext';
+import { formatCurrencyAmount } from '../../utils/format';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
 import { toast } from 'sonner';
 import { MarketPricesWidget } from '../common/market/MarketPricesWidget';
 
@@ -240,10 +242,13 @@ function PosDashboardBundle() {
   const { formatDate } = useDateFormat();
   const { data, loading, error, reload } = useCategorySummary('pos');
 
-  const usd = (v: number | string | undefined) => {
-    const n = typeof v === 'string' ? Number(v) : (v ?? 0);
-    return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  // v-primary-currency — the server totals in the company's primary
+  // currency and names it; older servers sent dollars and no name.
+  const usd = (v: number | string | undefined) =>
+    formatCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
+  // A card total: riel / won shortened ("៛ 40.5M"); tooltips keep usd().
+  const card = (v: number | string | undefined) =>
+    compactCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
   const num = (v: number | string | undefined) => {
     const n = typeof v === 'string' ? Number(v) : (v ?? 0);
     return n.toLocaleString();
@@ -269,11 +274,11 @@ function PosDashboardBundle() {
       {/* KPI strip — five tiles, wraps on small screens. Same
           rhythm the other pages' stat-strip uses. */}
       <div className="stat-strip stat-cols-5">
-        <StatCard label="Today's Sales"   value={usd(data?.kpi?.todaySales)}     icon={ShoppingCart} tone="green" />
+        <StatCard label="Today's Sales"   value={card(data?.kpi?.todaySales)}     icon={ShoppingCart} tone="green" />
         <StatCard label="Orders"          value={num(data?.kpi?.todayOrders)}    icon={FileText}     tone="blue" />
-        <StatCard label="Avg. Order"      value={usd(data?.kpi?.avgOrderValue)}  icon={Wallet}       tone="amber" />
+        <StatCard label="Avg. Order"      value={card(data?.kpi?.avgOrderValue)}  icon={Wallet}       tone="amber" />
         <StatCard label="Customers"       value={num(data?.kpi?.todayCustomers)} icon={Users}        tone="purple" />
-        <StatCard label="Discounts"       value={usd(data?.kpi?.todayDiscount)}  icon={Landmark}     tone="red" />
+        <StatCard label="Discounts"       value={card(data?.kpi?.todayDiscount)}  icon={Landmark}     tone="red" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -327,7 +332,7 @@ function PosDashboardBundle() {
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-medium tabular-nums text-xs text-emerald-700">{usd(r.total)}</div>
+                      <div className="font-medium tabular-nums text-xs text-emerald-700">{formatCurrencyAmount(Number(r.total) || 0, r.currency || 'USD')}</div>
                       <div className="text-[10px] text-gray-400">
                         {r.checkedOutAt ? formatDate(r.checkedOutAt) : '—'}
                       </div>
@@ -351,17 +356,20 @@ function PosDashboardBundle() {
 /** V316 — Accounting category widgets. MTD KPI row (revenue,
  *  expense, profit, AR, AP), a 6-month revenue-vs-expense trend,
  *  and an activity feed of the last 10 non-void invoices + bills.
- *  All money figures come from the BE already USD-normalized using
- *  each row's captured exchange rate. */
+ *  All money figures come from the BE already normalized to the
+ *  company's primary currency (data.currency) using each row's
+ *  captured exchange rate. */
 function AccountingDashboardBundle() {
   const { formatDate } = useDateFormat();
   const { data, loading, error, reload } = useCategorySummary('accounting');
 
-  const usd = (v: number | string | undefined) => {
-    const n = typeof v === 'string' ? Number(v) : (v ?? 0);
-    const abs = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return n < 0 ? `-$${abs}` : `$${abs}`;
-  };
+  // v-primary-currency — the server totals in the company's primary
+  // currency and names it; older servers sent dollars and no name.
+  const usd = (v: number | string | undefined) =>
+    formatCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
+  // A card total: riel / won shortened ("៛ 40.5M"); tooltips keep usd().
+  const card = (v: number | string | undefined) =>
+    compactCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
 
   const kpi = data?.kpi ?? {};
   const trend = (data?.trend ?? []) as { month: string; revenue: number | string; expense: number | string; profit: number | string }[];
@@ -380,13 +388,13 @@ function AccountingDashboardBundle() {
       {/* KPI strip — 5 tiles. Profit tone shifts to rose when
           negative so an operator sees the sign at a glance. */}
       <div className="stat-strip stat-cols-5">
-        <StatCard label="Revenue (MTD)" value={usd(kpi.revenueMtd)} icon={TrendingUp} tone="green" />
-        <StatCard label="Expense (MTD)" value={usd(kpi.expenseMtd)} icon={TrendingDown} tone="red" />
-        <StatCard label="Profit (MTD)"  value={usd(kpi.profitMtd)}
+        <StatCard label="Revenue (MTD)" value={card(kpi.revenueMtd)} icon={TrendingUp} tone="green" />
+        <StatCard label="Expense (MTD)" value={card(kpi.expenseMtd)} icon={TrendingDown} tone="red" />
+        <StatCard label="Profit (MTD)"  value={card(kpi.profitMtd)}
           icon={Wallet}
           tone={Number(kpi.profitMtd ?? 0) >= 0 ? 'green' : 'red'} />
-        <StatCard label="AR (open)"     value={usd(kpi.arOpen)} icon={FileText} tone="blue" />
-        <StatCard label="AP (open)"     value={usd(kpi.apOpen)} icon={Landmark}  tone="amber" />
+        <StatCard label="AR (open)"     value={card(kpi.arOpen)} icon={FileText} tone="blue" />
+        <StatCard label="AP (open)"     value={card(kpi.apOpen)} icon={Landmark}  tone="amber" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -483,10 +491,13 @@ function AccountingDashboardBundle() {
 function PayrollDashboardBundle() {
   const { data, loading, error, reload } = useCategorySummary('payroll');
 
-  const usd = (v: number | string | undefined) => {
-    const n = typeof v === 'string' ? Number(v) : (v ?? 0);
-    return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  // v-primary-currency — the server totals in the company's primary
+  // currency and names it; older servers sent dollars and no name.
+  const usd = (v: number | string | undefined) =>
+    formatCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
+  // A card total: riel / won shortened ("៛ 40.5M"); tooltips keep usd().
+  const card = (v: number | string | undefined) =>
+    compactCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
   const num = (v: number | string | undefined) => {
     const n = typeof v === 'string' ? Number(v) : (v ?? 0);
     return n.toLocaleString();
@@ -512,9 +523,9 @@ function PayrollDashboardBundle() {
           deductions live on the trend chart so operators can eye the
           gross-to-net gap without a second row of tiles. */}
       <div className="stat-strip stat-cols-5">
-        <StatCard label="Net (MTD)"    value={usd(kpi.netMtd)}       icon={Wallet}    tone="green" />
+        <StatCard label="Net (MTD)"    value={card(kpi.netMtd)}       icon={Wallet}    tone="green" />
         <StatCard label="Employees"    value={num(kpi.employeesMtd)} icon={Users}     tone="blue" />
-        <StatCard label="Avg. Salary"  value={usd(kpi.avgSalary)}    icon={FileText}  tone="purple" />
+        <StatCard label="Avg. Salary"  value={card(kpi.avgSalary)}    icon={FileText}  tone="purple" />
         <StatCard label="Paid payrolls" value={num(kpi.paidBatchesMtd)} icon={CheckCircle} tone="green" />
         <StatCard label="Pending"      value={num(kpi.pendingBatches)} icon={AlertCircle} tone="amber" />
       </div>
@@ -582,7 +593,7 @@ function PayrollDashboardBundle() {
                     </div>
                     <div className="text-right shrink-0 space-y-0.5">
                       <div className="text-xs font-medium tabular-nums text-emerald-700">
-                        {usd(r.netSalaryTotal)}
+                        {formatCurrencyAmount(Number(r.netSalaryTotal) || 0, r.currency || 'USD')}
                       </div>
                       <Badge variant="outline" className={`text-[10px] px-1.5 py-0 capitalize ${statusBadgeClass(r.status)}`}>
                         {r.status}
@@ -620,11 +631,13 @@ function ManagementDashboardBundle() {
   const { formatDate } = useDateFormat();
   const { data, loading, error, reload } = useCategorySummary('management');
 
-  const usd = (v: number | string | undefined) => {
-    const n = typeof v === 'string' ? Number(v) : (v ?? 0);
-    const abs = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return n < 0 ? `-$${abs}` : `$${abs}`;
-  };
+  // v-primary-currency — the server totals in the company's primary
+  // currency and names it; older servers sent dollars and no name.
+  const usd = (v: number | string | undefined) =>
+    formatCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
+  // A card total: riel / won shortened ("៛ 40.5M"); tooltips keep usd().
+  const card = (v: number | string | undefined) =>
+    compactCurrencyAmount(Number(v ?? 0) || 0, data?.currency ?? 'USD');
   const num = (v: number | string | undefined) => {
     const n = typeof v === 'string' ? Number(v) : (v ?? 0);
     return n.toLocaleString();
@@ -647,16 +660,16 @@ function ManagementDashboardBundle() {
           flips rose when negative — same rule the Accounting bundle
           uses so the two dashboards read consistently. */}
       <div className="stat-strip stat-cols-4">
-        <StatCard label="Revenue (MTD)"  value={usd(kpi.revenueMtd)} icon={TrendingUp}   tone="green" />
-        <StatCard label="Expense (MTD)"  value={usd(kpi.expenseMtd)} icon={TrendingDown} tone="red" />
-        <StatCard label="Profit (MTD)"   value={usd(kpi.profitMtd)}
+        <StatCard label="Revenue (MTD)"  value={card(kpi.revenueMtd)} icon={TrendingUp}   tone="green" />
+        <StatCard label="Expense (MTD)"  value={card(kpi.expenseMtd)} icon={TrendingDown} tone="red" />
+        <StatCard label="Profit (MTD)"   value={card(kpi.profitMtd)}
           icon={Wallet}
           tone={Number(kpi.profitMtd ?? 0) >= 0 ? 'green' : 'red'} />
-        <StatCard label="Payroll (MTD)"  value={usd(kpi.payrollNetMtd)} icon={Landmark} tone="purple" />
-        <StatCard label="POS today"      value={usd(kpi.todaySales)}    icon={ShoppingCart} tone="green" />
+        <StatCard label="Payroll (MTD)"  value={card(kpi.payrollNetMtd)} icon={Landmark} tone="purple" />
+        <StatCard label="POS today"      value={card(kpi.todaySales)}    icon={ShoppingCart} tone="green" />
         <StatCard label="Employees"      value={num(kpi.employees)}     icon={Users} tone="blue" />
-        <StatCard label="AR (open)"      value={usd(kpi.arOpen)}        icon={FileText} tone="blue" />
-        <StatCard label="AP (open)"      value={usd(kpi.apOpen)}        icon={Gauge} tone="amber" />
+        <StatCard label="AR (open)"      value={card(kpi.arOpen)}        icon={FileText} tone="blue" />
+        <StatCard label="AP (open)"      value={card(kpi.apOpen)}        icon={Gauge} tone="amber" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

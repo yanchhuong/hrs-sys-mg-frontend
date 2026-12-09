@@ -16,6 +16,7 @@ import type { AccountingSettings } from '../api/accountingSettings';
 import type { Item } from '../api/items';
 import { printHtmlViaIframe } from './printHtml';
 import type { TemplateConfig } from '../api/invoiceTemplates';
+import { formatCurrencyAmount, formatMoneyForCurrency, isWholeUnitCurrency } from './format';
 
 function esc(s: string | null | undefined): string {
   if (s == null) return '';
@@ -110,6 +111,13 @@ export function buildPosReceiptInner(args: BuildArgs): string {
     : datePart;
   const shopName = (settings.posShopName ?? '').trim() || shopNameFallback || 'SHOP NAME';
 
+  /* v-pos-cart-currency — every amount prints in the sale's own
+   * currency: "$1.50", "៛ 6,150" (riel has no decimals). `plain` is the
+   * same number without the symbol, for the rows that print bare. */
+  const cur = order.currency || 'USD';
+  const money = (n: number) => esc(formatCurrencyAmount(n, cur));
+  const plain = (n: number) => (isWholeUnitCurrency(cur) ? formatMoneyForCurrency(n, cur) : n.toFixed(2));
+
   /* The saved Receipt template. Each test below mirrors the one the
    * thermal preview uses, so what the operator configured is what
    * comes off the printer. With no template every old behaviour is
@@ -170,13 +178,13 @@ export function buildPosReceiptInner(args: BuildArgs): string {
     const sku = lineSku(i.stockItemId, items);
     const label = settings.posShowSku && sku ? `${esc(sku)}  ${esc(i.name)}` : esc(i.name);
     const qtySub = i.quantity > 1
-      ? `<div class="line-sub">${i.quantity} × $${(i.lineTotal / i.quantity).toFixed(2)}</div>`
+      ? `<div class="line-sub">${i.quantity} × ${money(i.lineTotal / i.quantity)}</div>`
       : '';
     const note = i.notes ? `<div class="line-note">· ${esc(i.notes)}</div>` : '';
     return `<div class="line">
         <div class="line-row">
           <span class="line-name">${label}</span>
-          <span class="line-amt">$${i.lineTotal.toFixed(2)}</span>
+          <span class="line-amt">${money(i.lineTotal)}</span>
         </div>
         ${qtySub}
         ${note}
@@ -184,14 +192,20 @@ export function buildPosReceiptInner(args: BuildArgs): string {
   }).join('');
 
   const subtotalRow = order.subtotal !== order.total
-    ? `<div class="kv"><span class="kv-k">Subtotal</span><span class="kv-v">$${order.subtotal.toFixed(2)}</span></div>`
+    ? `<div class="kv"><span class="kv-k">Subtotal</span><span class="kv-v">${money(order.subtotal)}</span></div>`
     : '';
-  const discountRow = order.discountValue > 0
-    ? `<div class="kv"><span class="kv-k">Discount</span><span class="kv-v">-$${order.discountValue.toFixed(2)}</span></div>`
+  // discountValue is the raw input (10 for "10%"), not money — print the
+  // amount it took off, the same rule as the cart and the receipt dialog.
+  const discountAmount = order.discountType === 'percent'
+    ? (Number(order.subtotal) * Number(order.discountValue)) / 100
+    : Number(order.discountValue) || 0;
+  const discountLabel = order.discountType === 'percent' ? `Discount (${Number(order.discountValue)}%)` : 'Discount';
+  const discountRow = discountAmount > 0
+    ? `<div class="kv"><span class="kv-k">${discountLabel}</span><span class="kv-v">-${money(discountAmount)}</span></div>`
     : '';
   const taxLabel = order.invoiceKind === 'tax' ? 'Tax (VAT 10%)' : 'Tax';
   const taxRow = order.taxAmount > 0
-    ? `<div class="kv"><span class="kv-k">${taxLabel}</span><span class="kv-v">$${order.taxAmount.toFixed(2)}</span></div>`
+    ? `<div class="kv"><span class="kv-k">${taxLabel}</span><span class="kv-v">${money(order.taxAmount)}</span></div>`
     : '';
 
   const methodLabel = (order.paymentMethod ?? 'cash').toUpperCase();
@@ -210,13 +224,14 @@ export function buildPosReceiptInner(args: BuildArgs): string {
    * overpayment stays Paid Amount + Change rather than a negative
    * remainder. */
   const remaining = order.total - received;
-  const isPartial = received > 0 && remaining > 0.005;
+  // Half a riel / half a cent: below it nothing is left to pay.
+  const isPartial = received > 0 && remaining > (isWholeUnitCurrency(cur) ? 0.5 : 0.005);
   const paidRows = isPartial
-    ? `<div class="kv"><span class="kv-k">Deposit</span><span class="kv-v">${received.toFixed(2)}</span></div>
-       <div class="kv"><span class="kv-k">Remain</span><span class="kv-v">${remaining.toFixed(2)}</span></div>`
-    : `<div class="kv"><span class="kv-k">Paid Amount</span><span class="kv-v">${received.toFixed(2)}</span></div>`;
+    ? `<div class="kv"><span class="kv-k">Deposit</span><span class="kv-v">${plain(received)}</span></div>
+       <div class="kv"><span class="kv-k">Remain</span><span class="kv-v">${plain(remaining)}</span></div>`
+    : `<div class="kv"><span class="kv-k">Paid Amount</span><span class="kv-v">${plain(received)}</span></div>`;
   const changeRow = change > 0
-    ? `<div class="kv"><span class="kv-k">Change</span><span class="kv-v">$${change.toFixed(2)}</span></div>`
+    ? `<div class="kv"><span class="kv-k">Change</span><span class="kv-v">${money(change)}</span></div>`
     : '';
 
   const rate = order.exchangeRate ?? 0;
@@ -250,7 +265,7 @@ export function buildPosReceiptInner(args: BuildArgs): string {
 
       <div class="rule"></div>
 
-      <div class="big-total">$${order.total.toFixed(2)}</div>
+      <div class="big-total">${money(order.total)}</div>
       <div class="big-total-sub">Date ${esc(datePart)} · ${esc(timePart)}</div>
 
       <div class="customer">
@@ -268,7 +283,7 @@ export function buildPosReceiptInner(args: BuildArgs): string {
       ${subtotalRow}
       ${discountRow}
       ${taxRow}
-      <div class="kv total"><span class="kv-k">Total Due</span><span class="kv-v">$${order.total.toFixed(2)}</span></div>
+      <div class="kv total"><span class="kv-k">Total Due</span><span class="kv-v">${money(order.total)}</span></div>
       ${paidRows}
       ${changeRow}
       ${khrRow}

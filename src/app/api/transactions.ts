@@ -24,6 +24,10 @@ export interface Transaction {
   date: string;
   amount: number;
   currency: string;
+  /** v-payment-rate — the rate between {@link currency} and the
+   *  company's primary, copied from the payment this row mirrors.
+   *  Null for primary-currency rows and older rows. */
+  exchangeRate?: number | null;
   /** {@code invoice} | {@code bill} | {@code receipt} | {@code cash_advance}
    *  | {@code internal_transfer} | null. */
   referenceType: string | null;

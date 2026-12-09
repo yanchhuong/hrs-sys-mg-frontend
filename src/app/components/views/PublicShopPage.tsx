@@ -21,8 +21,9 @@ import { deriveCategoryChips, normalCat, catLabel, KNOWN_LABELS } from '../../ut
 import { useI18n } from '../../i18n/I18nContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { DropdownSelect } from '../common/DropdownSelect';
-// v-shop-money-format — every price on this page reads "$1,234.50".
-import { formatUSD } from '../../utils/format';
+// v-shop-money-format — every price on this page reads in the shop's
+// currency: "$1,234.50", or "៛ 6,150" for a riel shop (v-pos-cart-currency).
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
 // v-perf-lazy-map — customer-facing storefront page; most customers
 // never open the delivery-location picker. Deferring leaflet keeps
 // the shop menu's cold-load fast on mobile.
@@ -191,11 +192,11 @@ function optionPrices(item: shopApi.PublicShopItem): number[] {
  *  Some shops price at the counter (jewellery by weight and the day's
  *  gold rate), so those items stay listed, just unpriced
  *  (v-shop-unpriced). */
-function shopPriceLabel(item: shopApi.PublicShopItem, t: Translate): string {
+function shopPriceLabel(item: shopApi.PublicShopItem, t: Translate, currency: string): string {
   const base = Number(item.unitPrice) || 0;
-  if (base > 0) return formatUSD(base);
+  if (base > 0) return formatCurrencyAmount(base, currency);
   const adds = optionPrices(item);
-  return adds.length ? fill(t('shop.from'), { price: formatUSD(Math.min(...adds)) }) : '';
+  return adds.length ? fill(t('shop.from'), { price: formatCurrencyAmount(Math.min(...adds), currency) }) : '';
 }
 
 /* v-shop-i18n — the shop speaks English / ខ្មែរ / 中文 (the globe in its
@@ -624,12 +625,21 @@ export function PublicShopPage() {
   // scrollLeft/scrollWidth observer to toggle the chevron
   // visibility. The +N-more popover pattern renders a fixed number
   // of chips, so the observer + smooth-scroll helper are gone.
+  /** v-pos-cart-currency — the shop's currency (USD, KHR or KRW). Prices
+   *  and option deltas arrive already in it; an older API sends none and
+   *  means dollars. */
+  const shopCurrency: shopApi.ShopCurrency = data?.currency || 'USD';
+  /** v-single-currency-tenants — KHQR and PayWay carry dollars or riel
+   *  only: a won shop offers cash alone (never a dollar charge for won). */
+  const shopKhqrCurrency = shopCurrency === 'USD' || shopCurrency === 'KHR';
+  const money = (n: number) => formatCurrencyAmount(n, shopCurrency);
   const cartLines = useMemo(() => Array.from(cart.values()), [cart]);
   const cartCount = useMemo(() => cartLines.reduce((s, l) => s + l.qty, 0), [cartLines]);
-  const cartTotal = useMemo(
-    () => cartLines.reduce((s, l) => s + l.qty * lineUnitPrice(l), 0),
-    [cartLines],
-  );
+  const cartTotal = useMemo(() => {
+    const sum = cartLines.reduce((s, l) => s + l.qty * lineUnitPrice(l), 0);
+    // Riel and won have no coins below ៛ 1 / ₩ 1: their totals are whole.
+    return isWholeUnitCurrency(shopCurrency) ? Math.round(sum) : sum;
+  }, [cartLines, shopCurrency]);
 
   /** Mint a PayWay KHQR session whenever the customer has Delivery
    *  + KHQR active AND there's a positive cart total. One attempt
@@ -643,8 +653,9 @@ export function PublicShopPage() {
     // v-shop-khqr-proof — only PayWay mints; the shop's uploaded KHQR is
     // a fixed image the page already has.
     if (data?.khqrEnabled !== true) return;
+    if (!shopKhqrCurrency) return;
     if (cartTotal <= 0) return;
-    const key = `${cartTotal.toFixed(2)}|${orderMode}|${paymentMethod}`;
+    const key = `${cartTotal.toFixed(2)}|${shopCurrency}|${orderMode}|${paymentMethod}`;
     if (paywayAttemptKeyRef.current === key) return;
     paywayAttemptKeyRef.current = key;
     setPaywayError(null);
@@ -654,9 +665,10 @@ export function PublicShopPage() {
         // data.code, not the URL `code` — the URL code is '' in
         // table mode (/shop/table/{tableCode}), which minted against
         // /public/shop//payway-purchase and always failed.
-        // Currency stays USD: the public menu payload carries no
-        // currency and every price on this page is rendered in $.
-        const s = await shopApi.mintShopPayWayPurchase(data?.code ?? code, cartTotal, 'USD');
+        // v-pos-cart-currency — in the shop's currency, which every
+        // price on this page (and so cartTotal) is in (USD or KHR here:
+        // a won shop never mints, see shopKhqrCurrency).
+        const s = await shopApi.mintShopPayWayPurchase(data?.code ?? code, cartTotal, shopCurrency === 'KHR' ? 'KHR' : 'USD');
         setPaywaySession(s);
       } catch (e) {
         setPaywayError(e instanceof Error ? e.message : t('shop.payway_failed'));
@@ -664,7 +676,7 @@ export function PublicShopPage() {
         setPaywayBusy(false);
       }
     })();
-  }, [checkoutOpen, orderMode, paymentMethod, cartTotal, code, data?.code]);
+  }, [checkoutOpen, orderMode, paymentMethod, cartTotal, shopCurrency, shopKhqrCurrency, code, data?.code]);
 
   /** Poll the gateway every 2s while a pending session is on screen.
    *  When the customer's bank push lands, the session flips to 'paid'
@@ -989,10 +1001,11 @@ export function PublicShopPage() {
   // configured PayWay credentials. Undefined on legacy payloads →
   // treated as false to be safe (better to hide than to show a
   // button whose mint would 500).
-  const khqrEnabled = data.khqrEnabled === true;
+  // v-single-currency-tenants — neither KHQR is offered in a won shop.
+  const khqrEnabled = data.khqrEnabled === true && shopKhqrCurrency;
   /** v-shop-khqr-proof — PayWay off but the shop uploaded its own KHQR:
    *  that one is offered instead (never both), with an optional proof. */
-  const manualKhqr = khqrEnabled ? [] : (data.manualKhqr ?? []);
+  const manualKhqr = khqrEnabled || !shopKhqrCurrency ? [] : (data.manualKhqr ?? []);
   const khqrOffered = khqrEnabled || manualKhqr.length > 0;
 
   return (
@@ -1315,6 +1328,7 @@ export function PublicShopPage() {
                 <PublicShopCard
                   key={it.id}
                   item={it}
+                  currency={shopCurrency}
                   qtyInCart={cartLines
                     .filter(l => l.item.id === it.id)
                     .reduce((s, l) => s + l.qty, 0)}
@@ -1397,7 +1411,7 @@ export function PublicShopPage() {
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium">
-                  {fill(t(cartCount === 1 ? 'shop.item_count' : 'shop.items_count'), { n: cartCount })} · {formatUSD(cartTotal)}
+                  {fill(t(cartCount === 1 ? 'shop.item_count' : 'shop.items_count'), { n: cartCount })} · {money(cartTotal)}
                 </p>
                 <p className="text-[11px] text-gray-500">{t('shop.review_submit')}</p>
               </div>
@@ -1459,7 +1473,7 @@ export function PublicShopPage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium truncate">{line.item.name}</p>
                         <p className="text-xs text-gray-500">
-                          {formatUSD(unit)} {line.item.weightChi
+                          {money(unit)} {line.item.weightChi
                             ? `· ${shopApi.unitText(line.item)}`
                             : line.item.unit && `/ ${line.item.unit}`}
                         </p>
@@ -1716,7 +1730,7 @@ export function PublicShopPage() {
                 {paymentMethod === 'khrqr' && !khqrEnabled && manualKhqr.length > 0 && (
                   <div className="rounded-md border bg-white p-3 space-y-3">
                     <div className="text-xs text-gray-500 text-center">
-                      {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">{formatUSD(cartTotal)}</span>
+                      {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">{money(cartTotal)}</span>
                     </div>
                     <div className="flex gap-3 overflow-x-auto hover-scroll-x justify-center">
                       {manualKhqr.map((b, i) => (
@@ -1781,7 +1795,7 @@ export function PublicShopPage() {
                     {paywaySession?.qrDataUrl && (
                       <div className="flex flex-col items-center">
                         <div className="text-xs text-gray-500 mb-2">
-                          {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">{formatUSD(cartTotal)}</span>
+                          {t('shop.scan_to_pay')} <span className="font-semibold tabular-nums">{money(cartTotal)}</span>
                         </div>
                         <div className="relative">
                           <img
@@ -1839,7 +1853,7 @@ export function PublicShopPage() {
           <DialogFooter className="px-5 py-3 border-t shrink-0 gap-2 sm:gap-2">
             <div className="flex-1 text-left">
               <p className="text-[11px] text-gray-500 uppercase tracking-wide">{t('shop.total')}</p>
-              <p className="text-lg font-bold text-emerald-700">{formatUSD(cartTotal)}</p>
+              <p className="text-lg font-bold text-emerald-700">{money(cartTotal)}</p>
             </div>
             <Button
               variant="outline"
@@ -1867,6 +1881,7 @@ export function PublicShopPage() {
           without mutating the cart. */}
       <ModifierPickerDialog
         item={modifierTarget}
+        currency={shopCurrency}
         onCancel={() => setModifierTarget(null)}
         onConfirm={(mods) => {
           if (modifierTarget) addLine(modifierTarget, mods, '');
@@ -1877,6 +1892,7 @@ export function PublicShopPage() {
       {/* v-shop-item-detail — image carousel + description + Add. */}
       <ItemDetailDialog
         item={detailTarget}
+        currency={shopCurrency}
         qtyInCart={detailTarget
           ? cartLines.filter(l => l.item.id === detailTarget.id).reduce((s, l) => s + l.qty, 0)
           : 0}
@@ -1990,7 +2006,7 @@ export function PublicShopPage() {
                     {!!l.detail && <p className="mt-0.5 text-xs text-slate-500">{l.detail}</p>}
                   </div>
                   <p className="shrink-0 text-right text-sm tabular-nums text-slate-900">
-                    {l.unit > 0 ? formatUSD(l.unit * l.qty) : '—'}
+                    {l.unit > 0 ? money(l.unit * l.qty) : '—'}
                   </p>
                 </li>
               ))}
@@ -1999,7 +2015,7 @@ export function PublicShopPage() {
           <div className="flex items-baseline justify-between px-5 pt-3">
             <span className="text-sm font-semibold text-slate-900">{t('shop.total')}</span>
             <span className="text-xl font-bold tabular-nums text-emerald-700">
-              {formatUSD(Number(confirmed?.total ?? 0))}
+              {money(Number(confirmed?.total ?? 0))}
             </span>
           </div>
 
@@ -2134,9 +2150,11 @@ function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen:
  *  The image-count badge (+N extra images) sits top-left so it's the
  *  first thing the eye lands on above the product name. */
 function PublicShopCard({
-  item, qtyInCart, onOpen, onAdd, onRemove, orderingDisabled = false,
+  item, currency, qtyInCart, onOpen, onAdd, onRemove, orderingDisabled = false,
 }: {
   item: shopApi.PublicShopItem;
+  /** The shop's currency — the item's price is already in it. */
+  currency: string;
   qtyInCart: number;
   onOpen: () => void;
   onAdd: () => void;
@@ -2206,7 +2224,7 @@ function PublicShopCard({
         </div>
         <div className="mt-1 flex items-center justify-between gap-2">
           <span className="text-sm font-semibold text-emerald-700">
-            {shopPriceLabel(item, t)}
+            {shopPriceLabel(item, t, currency)}
           </span>
           {/* Quick-add button — stopPropagation so tapping the "+" only
               adds one and doesn't also open the detail dialog. Items with
@@ -2312,9 +2330,11 @@ function PublicShopCard({
  *  through the existing picker.
  * =================================================================== */
 function ItemDetailDialog({
-  item, qtyInCart, orderingDisabled = false, onClose, onAdd, onRemove,
+  item, currency, qtyInCart, orderingDisabled = false, onClose, onAdd, onRemove,
 }: {
   item: shopApi.PublicShopItem | null;
+  /** The shop's currency — the item's price is already in it. */
+  currency: string;
   qtyInCart: number;
   /** v-shop-ordering-toggle — when true the Add-to-cart button
    *  hides entirely; the dialog stays useful as a menu preview
@@ -2453,10 +2473,10 @@ function ItemDetailDialog({
           </div>
           <div className="flex items-baseline gap-3">
             <span className="text-2xl font-semibold text-emerald-700">
-              {shopPriceLabel(item, t)}
+              {shopPriceLabel(item, t, currency)}
             </span>
             {/* "per pcs" means nothing without a price beside it. */}
-            {item.unit && !!shopPriceLabel(item, t) && (
+            {item.unit && !!shopPriceLabel(item, t, currency) && (
               <span className="text-xs text-gray-500">
                 {item.weightChi ? shopApi.unitText(item) : fill(t('shop.per_unit'), { unit: item.unit })}
               </span>
@@ -2539,9 +2559,11 @@ function ItemDetailDialog({
  *  before committing.
  * =================================================================== */
 function ModifierPickerDialog({
-  item, onCancel, onConfirm,
+  item, currency, onCancel, onConfirm,
 }: {
   item: shopApi.PublicShopItem | null;
+  /** The shop's currency — prices and option deltas are already in it. */
+  currency: string;
   onCancel: () => void;
   onConfirm: (modifiers: SelectedModifier[]) => void;
 }) {
@@ -2608,7 +2630,7 @@ function ModifierPickerDialog({
                       <div className="font-medium">{o.label}</div>
                       {Number(o.priceAdj) !== 0 && (
                         <div className="text-[11px] text-gray-500 tabular-nums">
-                          {o.priceAdj > 0 ? '+' : '−'}{formatUSD(Math.abs(Number(o.priceAdj)))}
+                          {o.priceAdj > 0 ? '+' : '−'}{formatCurrencyAmount(Math.abs(Number(o.priceAdj)), currency)}
                         </div>
                       )}
                     </button>
@@ -2622,7 +2644,7 @@ function ModifierPickerDialog({
         <DialogFooter className="border-t pt-3 gap-2">
           <div className="flex-1 text-left">
             <p className="text-[11px] text-gray-500 uppercase tracking-wide">{t('shop.line_total')}</p>
-            <p className="text-base font-bold text-emerald-700">{formatUSD(previewPrice)}</p>
+            <p className="text-base font-bold text-emerald-700">{formatCurrencyAmount(previewPrice, currency)}</p>
           </div>
           <Button variant="outline" onClick={onCancel}>{t('shop.cancel')}</Button>
           <Button

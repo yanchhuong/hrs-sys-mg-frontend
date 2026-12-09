@@ -21,7 +21,9 @@ import type {
   UpsertCommissionProgram,
 } from '../../api/commission';
 import * as usersApi from '../../api/users';
-import { formatMoney, formatNumber } from '../../utils/format';
+import { formatCurrencyAmount, formatNumber } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { currencySymbol } from '../../api/currencySettings';
 import { NumericInput } from '../common/NumericInput';
 import { ListEmpty, ListError } from '../common/ListStates';
 import { TableRowsSkeleton } from '../common/LoadingSkeletons';
@@ -30,7 +32,7 @@ import { useAuth } from '../../context/AuthContext';
 import { statusBadgeClass } from '../../utils/statusTones';
 
 const TYPE_META: Record<CommissionType, { label: string; hint: string; cls: string }> = {
-  PER_INVOICE: { label: 'Per Invoice', hint: 'Rate applied to the invoiced total (% or $).',                  cls: 'border-blue-200 bg-blue-50 text-blue-700' },
+  PER_INVOICE: { label: 'Per Invoice', hint: 'Rate applied to the invoiced total (% or a fixed amount).',                  cls: 'border-blue-200 bg-blue-50 text-blue-700' },
   PER_ITEM:    { label: 'Per Item',    hint: 'Rate applied per line item on the invoice.',                    cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
   TOTAL_PAID:  { label: 'Total Paid',  hint: 'Rate applied to money the customer has actually paid, not the invoiced total.', cls: 'border-purple-200 bg-purple-50 text-purple-700' },
 };
@@ -54,6 +56,7 @@ export function CommissionSettings() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<CommissionProgram | null>(null);
   const confirm = useConfirm();
+  const ccy = usePrimaryCurrency();
   // CommissionController is hasAnyRole('ADMIN','MANAGER') on the API.
   const { currentUser } = useAuth();
   const canManage = currentUser?.role === 'admin' || currentUser?.role === 'manager';
@@ -162,7 +165,9 @@ export function CommissionSettings() {
                           ? <span className="text-gray-400">—</span>
                           : r.mode === 'PERCENT'
                             ? `${formatNumber(r.rate)}%`
-                            : `$${formatMoney(r.rate)}`}
+                            // v-primary-currency-everywhere — a fixed rate is an
+                            // amount in the company's primary currency.
+                            : formatCurrencyAmount(r.rate, ccy.primary)}
                       </TableCell>
                       <TableCell className="text-sm">
                         {r.assignedUserIds.length === 0
@@ -223,6 +228,7 @@ function CommissionDialog({
   const [mode, setMode] = useState<CommissionMode>('PERCENT');
   const [rate, setRate] = useState<string>('');
   const [assigned, setAssigned] = useState<string[]>([]);
+  const ccy = usePrimaryCurrency();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -325,12 +331,12 @@ function CommissionDialog({
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="PERCENT">% of sale</SelectItem>
-                  <SelectItem value="FIXED">Fixed $</SelectItem>
+                  <SelectItem value="FIXED">Fixed {currencySymbol(ccy.primary)}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Rate {mode === 'PERCENT' ? '(%)' : '($)'}</Label>
+              <Label>Rate {mode === 'PERCENT' ? '(%)' : `(${currencySymbol(ccy.primary)})`}</Label>
               <NumericInput
                 decimals={2}
                 maxInt={mode === 'PERCENT' ? 3 : 10}

@@ -13,6 +13,10 @@ import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { ListEmpty } from '../common/ListStates';
 import * as txApi from '../../api/transactions';
 import * as currencyApi from '../../api/currencySettings';
+import { formatPrimaryTotal, primaryFirst, rowsInPrimary } from '../../utils/currencyMath';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
+import { paymentRateText } from '../common/PaymentCurrencyFields';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronRight, Info, RefreshCw, Wallet } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { useDateFormat } from '../../context/DateFormatContext';
@@ -82,6 +86,7 @@ function categoryLabel(c: string): string {
  */
 export function Transactions() {
   const { formatDate } = useDateFormat();
+  const company = usePrimaryCurrency();
   const { t } = useI18n();
   const [rows, setRows] = useState<txApi.Transaction[]>([]);
   const [loading, setLoading] = useState(false);
@@ -157,10 +162,39 @@ export function Transactions() {
       else bucket.out += Number(r.amount) || 0;
       acc.set(r.currency, bucket);
     }
-    return Array.from(acc.entries()).map(([ccy, b]) => ({
-      currency: ccy, in: b.in, out: b.out, net: b.in - b.out,
-    }));
-  }, [visibleRows]);
+    // Primary-currency row first, then the secondary.
+    const order = primaryFirst(company);
+    return Array.from(acc.entries())
+      .sort(([a], [b]) => order(a, b))
+      .map(([ccy, b]) => ({
+        currency: ccy, in: b.in, out: b.out, net: b.in - b.out,
+      }));
+  }, [visibleRows, company]);
+
+  /** v-primary-currency-everywhere — with more than one currency on
+   *  screen, one more footer row adds them all up in the company's
+   *  primary: each row at its own rate (the payment's), else the
+   *  company rate. Money no rate can reach is named apart. */
+  const primaryTotals = useMemo(() => {
+    if (totals.length < 2) return null;
+    const sum = (dir: 'in' | 'out' | null) => rowsInPrimary(
+      visibleRows
+        .filter(r => !isChildSpend(r) && (dir == null || (dir === 'in') === (r.direction === 'in')))
+        .map(r => ({
+          amount: (Number(r.amount) || 0) * (dir == null && r.direction !== 'in' ? -1 : 1),
+          currency: r.currency,
+          rate: r.exchangeRate,
+        })),
+      company,
+    );
+    const net = sum(null);
+    return {
+      in: formatPrimaryTotal(sum('in'), company, compactCurrencyAmount),
+      out: formatPrimaryTotal(sum('out'), company, compactCurrencyAmount),
+      net: formatPrimaryTotal(net, company, compactCurrencyAmount),
+      positive: net.total >= 0,
+    };
+  }, [totals.length, visibleRows, company]);
 
   /** Build a render plan: each advance gets its parent row first,
    *  then its child spends right after (when expanded). Rows that
@@ -389,6 +423,9 @@ export function Transactions() {
                       : (r.direction === 'in' ? 'text-emerald-700' : 'text-rose-700')
                   }`} title={isChildSpend(r) ? 'Funded from a Cash Advance — already counted at disbursement' : undefined}>
                     {!isChildSpend(r) && r.direction === 'out' ? '− ' : ''}{fmtMoney(Number(r.amount), r.currency)}
+                    {r.currency !== company.primary && paymentRateText(r.exchangeRate) && (
+                      <div className="text-[11px] font-normal not-italic text-gray-400">{paymentRateText(r.exchangeRate)}</div>
+                    )}
                   </TableCell>
                 </TableRow>
                 );
@@ -422,6 +459,32 @@ export function Transactions() {
                     </TableCell>
                   </TableRow>
                 ))}
+                {primaryTotals && (
+                  <TableRow className="bg-slate-100">
+                    <TableCell colSpan={4} className="text-xs uppercase tracking-wide text-gray-600 font-medium">
+                      Total in {company.primary}
+                    </TableCell>
+                    <TableCell className="text-xs text-emerald-700 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <ArrowDownLeft className="h-3 w-3" />
+                        {primaryTotals.in.value}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-xs text-rose-700 tabular-nums" colSpan={2}>
+                      <span className="inline-flex items-center gap-1">
+                        <ArrowUpRight className="h-3 w-3" />
+                        {primaryTotals.out.value}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-xs uppercase text-gray-500">{company.primary}</TableCell>
+                    <TableCell className={`text-right font-semibold tabular-nums ${primaryTotals.positive ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      Net: {primaryTotals.net.value}
+                      {primaryTotals.net.sub && (
+                        <div className="text-[11px] font-normal text-gray-500">{primaryTotals.net.sub}</div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableFooter>
             )}
           </ListTable>

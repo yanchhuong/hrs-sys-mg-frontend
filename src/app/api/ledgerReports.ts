@@ -15,7 +15,9 @@ export interface LedgerEntry {
   /** Per-chain balance, set only on the parent (Invoice / Bill) row.
    *  Null on Credit Note / Debit Note children — the UI hides the
    *  cell so the table reads one Balance line per invoice chain
-   *  (same principle as the Invoice list page). */
+   *  (same principle as the Invoice list page).
+   *  v-primary-currency-everywhere — a running balance across the
+   *  party's chains, so it is in the company's PRIMARY currency. */
   balance: number | null;
   currency: string;
   /** USD-only portion of received. */
@@ -40,6 +42,14 @@ export interface LedgerEntry {
   /** Sale side: summed line quantity of the document (negative on a
    *  Credit Note). Feeds the Sellers tab's Items column. */
   itemQty?: number | null;
+  /** v-primary-currency-everywhere — {@link amount} in the company's
+   *  primary at the document's own rate. Absent from older servers. */
+  amountPrimary?: number | null;
+  /** Received in the primary: each payment at its own rate (the
+   *  document's when the payment has none). */
+  receivedPrimary?: number | null;
+  /** Refund in the primary, same rule as {@link receivedPrimary}. */
+  refundPrimary?: number | null;
 }
 
 export interface LedgerGroup {
@@ -51,6 +61,9 @@ export interface LedgerGroup {
   totalReceived: number;
   totalRefund: number;
   closingBalance: number;
+  /** v-primary-currency-everywhere — the company's primary: every
+   *  group-level figure above is in it (each document and payment
+   *  converted at its own rate). */
   currency: string;
   entries: LedgerEntry[];
 }
@@ -62,6 +75,10 @@ export interface LedgerReportResponse {
   grandTotalReceived: number;
   grandTotalRefund: number;
   grandTotalBalance: number;
+  /** v-primary-currency-everywhere — the currency every group and
+   *  grand total is in (the company's primary). Absent from older
+   *  servers. */
+  currency?: string;
   groups: LedgerGroup[];
 }
 

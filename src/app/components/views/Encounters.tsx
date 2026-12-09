@@ -31,7 +31,9 @@ import { AuditCell } from '../common/AuditCell';
 import { DateInput } from '../common/DateInput';
 import { useConfirm } from '../../context/ConfirmContext';
 import { statusBadgeClass } from '../../utils/statusTones';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount } from '../../utils/format';
+import { primaryFirst } from '../../utils/currencyMath';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { useOpenIntent } from '../../utils/openIntent';
 import { DropdownSelect } from '../common/DropdownSelect';
 
@@ -64,6 +66,11 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
 export function Encounters() {
   const { canCreate, canDelete } = useAuth();
   const { formatDate } = useDateFormat();
+  const company = usePrimaryCurrency();
+  // Received lines: every currency the encounter was paid in (won
+  // included), the primary first.
+  const receivedOrder = (totals: Partial<Record<string, number>> | undefined): string[] =>
+    Object.keys(totals ?? {}).sort(primaryFirst(company));
   const confirm = useConfirm();
   const canAdd    = canCreate('encounter');
   const canRemove = canDelete('encounter');
@@ -76,7 +83,7 @@ export function Encounters() {
   // Per-encounter payments totals, split by currency. Populated by a
   // single batched call after the encounter list lands so the Received
   // (USD) column can render without a per-row round-trip.
-  const [receivedByCurrency, setReceivedByCurrency] = useState<Record<string, Partial<Record<paymentsApi.PaymentCurrency, number>>>>({});
+  const [receivedByCurrency, setReceivedByCurrency] = useState<Record<string, Partial<Record<string, number>>>>({});
 
   const [formOpen, setFormOpen]     = useState(false);
   const [formEditing, setFormEditing] = useState<invoicesApi.Invoice | null>(null);
@@ -318,20 +325,21 @@ export function Encounters() {
                         {r.diagnosis || '—'}
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-sm">
-                        {r.currency} {formatMoneyForCurrency(r.total, r.currency)}
+                        {formatCurrencyAmount(r.total, r.currency)}
                       </TableCell>
                       {/* Received — net receipts per currency (credits
                           minus refund debits) from the batched totals.
-                          USD and KHR each get their own line; they are
+                          Each currency gets its own line; they are
                           never added together. Blank on soft-fail or
                           when nothing has been paid yet. */}
                       <TableCell className="text-right tabular-nums text-sm text-emerald-700">
                         {(() => {
-                          const parts = (['USD', 'KHR'] as const)
-                            .map(c => [c, receivedByCurrency[r.id]?.[c] ?? 0] as const)
+                          const totals = receivedByCurrency[r.id];
+                          const parts = receivedOrder(totals)
+                            .map(c => [c, totals?.[c] ?? 0] as const)
                             .filter(([, v]) => v > 0);
                           return parts.length > 0
-                            ? parts.map(([c, v]) => <div key={c}>{c} {formatMoneyForCurrency(v, c)}</div>)
+                            ? parts.map(([c, v]) => <div key={c}>{formatCurrencyAmount(v, c)}</div>)
                             : <span className="text-gray-400">—</span>;
                         })()}
                       </TableCell>

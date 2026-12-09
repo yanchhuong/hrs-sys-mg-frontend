@@ -54,7 +54,14 @@ export interface Consignment {
   items: ConsignmentItem[];
   createdAt: string;
   updatedAt: string;
+  /** v-single-currency-tenants — the currency of every amount on the
+   *  consignment (line supplier / selling prices, amount commissions,
+   *  totals). Absent on an older server = USD. */
+  currency?: ConsignmentCurrency | null;
 }
+
+/** What a consignment (and its settlements) is kept in. */
+export type ConsignmentCurrency = 'USD' | 'KHR' | 'KRW';
 
 export interface ConsignmentItemRequest {
   /** Null on insert; server-issued UUID on update. */
@@ -83,6 +90,9 @@ export interface ConsignmentRequest {
   settlementPeriod?: string | null;
   notes?: string | null;
   items: ConsignmentItemRequest[];
+  /** v-single-currency-tenants — the consignment's currency. Null on a
+   *  create = the company's primary; null on an update keeps the old one. */
+  currency?: ConsignmentCurrency | null;
 }
 
 export interface ListParams {

@@ -24,7 +24,7 @@ import { DateInput } from '../common/DateInput';
 import * as bookingsApi from '../../api/bookings';
 import * as itemsApi from '../../api/paymentPlanItems';
 import type * as customersApi from '../../api/customers';
-import { formatMoney } from '../../utils/format';
+import { usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 
 const HOUR_W = 56;             // px per hour column
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
@@ -46,6 +46,7 @@ export function DayView({ items, customers, canWrite, onOpenBooking, onChanged }
   onOpenBooking: (bookingId: string) => void;
   onChanged: () => void;
 }) {
+  const money = usePrimaryMoney();
   const bookable = useMemo(() => items.filter(i =>
     (i.options ?? []).length + (i.optionGroups ?? []).reduce((n, g) => n + (g.options ?? []).length, 0) > 0), [items]);
   const [itemId, setItemId] = useState('');
@@ -128,7 +129,7 @@ export function DayView({ items, customers, canWrite, onOpenBooking, onChanged }
                 <div className="w-[180px] shrink-0 px-3 py-1 flex flex-col justify-center border-r">
                   <div className="text-sm font-medium truncate">{u.name}</div>
                   <div className="text-[10px] text-gray-500 truncate">
-                    {[u.code, u.type, u.capacity ? `${u.capacity} ppl` : null, u.price != null ? `$${formatMoney(u.price)} ${unitLabel}` : null].filter(Boolean).join(' · ')}
+                    {[u.code, u.type, u.capacity ? `${u.capacity} ppl` : null, u.price != null ? `${money(u.price)} ${unitLabel}` : null].filter(Boolean).join(' · ')}
                   </div>
                 </div>
                 <div className="relative" style={{ width: HOUR_W * 24 }}>
@@ -196,6 +197,7 @@ function QuickBookDialog({ itemId, unit, priceUnit, from, to, customers, onClose
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const money = usePrimaryMoney();
   const [start, setStart] = useState(from);
   const [end, setEnd] = useState(to);
   const [customerId, setCustomerId] = useState('');
@@ -254,8 +256,8 @@ function QuickBookDialog({ itemId, unit, priceUnit, from, to, customers, onClose
           </div>
           {qty > 0 && (
             <div className="flex items-baseline justify-between rounded-md bg-gray-50 px-3 py-2 text-sm">
-              <span className="text-gray-600">{qty} {per}{qty === 1 ? '' : 's'} × ${formatMoney(Number(unit.price) || 0)}</span>
-              <span className="text-lg font-semibold tabular-nums">${formatMoney(total)}</span>
+              <span className="text-gray-600">{qty} {per}{qty === 1 ? '' : 's'} × {money(Number(unit.price) || 0)}</span>
+              <span className="text-lg font-semibold tabular-nums">{money(total)}</span>
             </div>
           )}
         </div>

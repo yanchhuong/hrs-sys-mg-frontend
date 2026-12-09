@@ -47,7 +47,6 @@ function stripScheduleSuffix(text: string | null | undefined): string {
 import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n/I18nContext';
-import { formatMoney } from '../../utils/format';
 import * as bookingsApi from '../../api/bookings';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { Pagination } from '../common/Pagination';
@@ -55,6 +54,7 @@ import { usePagination } from '../../hooks/usePagination';
 import * as customersApi from '../../api/customers';
 import * as paymentPlanItemsApi from '../../api/paymentPlanItems';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 
 /**
  * Booking module (v-booking-mvp, V288). Under Receivables → Booking.
@@ -69,6 +69,7 @@ import { DropdownSelect } from '../common/DropdownSelect';
  * (respecting the parent's selectMode).</p>
  */
 export function Bookings() {
+  const money = usePrimaryMoney();
   const { canCreate, canUpdate, canDelete } = useAuth();
   // v-session-picker-date-format — user-preferred date format for
   // the Session column in the Bookings table (matches the Date
@@ -361,7 +362,7 @@ export function Bookings() {
                         {formatDate(r.bookingDate)}
                         {r.endAt && <div className="text-[10px] text-gray-500">→ {formatDate(r.endAt.slice(0, 10))}</div>}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">${formatMoney(r.amount)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(r.amount)}</TableCell>
                       <TableCell className="text-center">
                         <Badge variant="outline" className={statusBadgeClass(r.status)}>
                           {bookingsApi.BOOKING_STATUS_META[r.status].label}
@@ -419,6 +420,7 @@ function CreateBookingDialogContent({
   trips: bookingTripsApi.BookingTrip[];
   onSaved: () => void;
 }) {
+  const money = usePrimaryMoney();
   const [customerId, setCustomerId] = useState('');
   const [itemId, setItemId] = useState('');
   const [scheduleId, setScheduleId] = useState('');
@@ -838,7 +840,7 @@ function CreateBookingDialogContent({
               <div className="text-xs italic text-gray-400 py-2 text-center">Pick a property first</div>
               <div className="border-t pt-2 mt-2 flex items-center justify-between text-xs">
                 <span className="text-gray-500">Total Amount</span>
-                <span className="tabular-nums font-semibold text-2xl text-gray-300">$0.00</span>
+                <span className="tabular-nums font-semibold text-2xl text-gray-300">{money(0)}</span>
               </div>
               <Button className="w-full mt-3 h-11 bg-indigo-600 hover:bg-indigo-700" disabled>
                 Create booking
@@ -999,7 +1001,7 @@ function CreateBookingDialogContent({
               <div className="border-t pt-2 mt-2 flex items-center justify-between text-xs">
                 <span className="text-gray-500">Total Amount</span>
                 <span className="tabular-nums font-semibold text-2xl text-indigo-700">
-                  ${Number(amount || 0).toFixed(2)}
+                  {money(Number(amount || 0))}
                 </span>
               </div>
               <div className="space-y-2 mt-3 border-t pt-3">
@@ -1096,6 +1098,7 @@ function SeatMapPanel({
   nights: number;
   onPeriodChange: (from: string, to: string) => void;
 }) {
+  const money = usePrimaryMoney();
   // v-session-picker-date-format — Session dropdown formats trip
   // dates using the app-wide user format (matches the Date field
   // above it) instead of the raw ISO string.
@@ -1242,7 +1245,7 @@ function SeatMapPanel({
           <div className="border-t pt-2 mt-2 flex items-center justify-between text-xs">
             <span className="text-gray-500">Total Amount</span>
             <span className="tabular-nums font-semibold text-2xl text-indigo-700">
-              ${Number(amount || 0).toFixed(2)}
+              {money(Number(amount || 0))}
             </span>
           </div>
           <div className="space-y-2 mt-3 border-t pt-3">
@@ -1294,6 +1297,7 @@ function BookingDetailDialog({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const money = usePrimaryMoney();
   const [busy, setBusy] = useState(false);
   /** v-booking-phase1 — Mark as Paid asks how it was paid. */
   const [payOpen, setPayOpen] = useState(false);
@@ -1369,7 +1373,7 @@ function BookingDetailDialog({
               <div className="text-xs text-gray-700">{picks.map(o => o.name).join(', ')}</div>
             </div>
           )}
-          <div><Label className="text-xs">Amount</Label><div className="tabular-nums font-semibold">${formatMoney(booking.amount)}</div></div>
+          <div><Label className="text-xs">Amount</Label><div className="tabular-nums font-semibold">{money(booking.amount)}</div></div>
           <div><Label className="text-xs">Paid Date</Label><div>{booking.paidDate
             ? <>{formatDate(booking.paidDate)}{booking.paymentMethod && <span className="text-gray-500"> · {bookingsApi.paymentMethodLabel(booking.paymentMethod)}</span>}</>
             : <span className="text-gray-400">—</span>}</div></div>
@@ -1389,7 +1393,7 @@ function BookingDetailDialog({
               <div className="flex justify-end gap-1.5">
                 <Button variant="ghost" size="sm" onClick={() => setPayOpen(false)} disabled={busy}>Back</Button>
                 <Button size="sm" onClick={() => doTransition('paid', 'Mark paid on', payMethod)} disabled={busy}>
-                  <DollarSign className="h-3.5 w-3.5 mr-1.5" /> Record ${formatMoney(booking.amount)}
+                  <DollarSign className="h-3.5 w-3.5 mr-1.5" /> Record {money(booking.amount)}
                 </Button>
               </div>
             </div>
@@ -1447,6 +1451,7 @@ function OptionPickRow({
   itemId: string;
   onToggle: () => void;
 }) {
+  const money = usePrimaryMoney();
   return (
     <label
       className={`flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded border transition ${
@@ -1469,7 +1474,7 @@ function OptionPickRow({
         {!blocked && disabled && <span className="shrink-0 text-[10px] text-gray-400">Booked</span>}
       </span>
       <span className="tabular-nums text-gray-700 shrink-0">
-        {o.price == null ? '—' : `$${Number(o.price).toFixed(2)}`}
+        {o.price == null ? '—' : money(Number(o.price))}
       </span>
     </label>
   );

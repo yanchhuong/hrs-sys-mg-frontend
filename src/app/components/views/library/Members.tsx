@@ -46,6 +46,9 @@ import { useConfirm } from '../../../context/ConfirmContext';
 import { useI18n } from '../../../i18n/I18nContext';
 import { useDateFormat } from '../../../context/DateFormatContext';
 import { usePagination } from '../../../hooks/usePagination';
+import { usePrimaryCurrency } from '../../../hooks/usePrimaryCurrency';
+import { defaultPayCurrency } from '../../common/PaymentCurrencyFields';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../../utils/format';
 import { Pagination } from '../../common/Pagination';
 import { MembershipTypesDialog } from './MembershipTypesDialog';
 import { SearchablePicker } from '../../common/SearchablePicker';
@@ -64,7 +67,7 @@ type Status = 'active' | 'expired' | 'suspended';
 type StatusFilter = 'all' | Status;
 
 type Method = 'cash' | 'bank' | 'card' | 'cheque' | 'khqr' | 'other';
-type Currency = 'USD' | 'KHR';
+type Currency = 'USD' | 'KHR' | 'KRW';
 
 interface FormState {
   name: string;
@@ -118,6 +121,10 @@ const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
 
 export function Members() {
   const { canCreate, canUpdate, canDelete } = useAuth();
+  // v-primary-currency-everywhere — a new member's payment starts in
+  // the company's primary (riel at a riel-first company).
+  const companyCcy = usePrimaryCurrency();
+  const payDefault = defaultPayCurrency(companyCcy);
   const { t } = useI18n();
   const { formatDate } = useDateFormat();
   const confirm = useConfirm();
@@ -141,6 +148,15 @@ export function Members() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  // The payment's currency choices: the company's own (primary first),
+  // plus whatever the picked membership type is priced in.
+  const currencyChoices = useMemo(() => {
+    const out: Currency[] = [];
+    for (const c of [companyCcy.primary, companyCcy.secondary, form.currency]) {
+      if ((c === 'USD' || c === 'KHR' || c === 'KRW') && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [companyCcy.primary, companyCcy.secondary, form.currency]);
   const [saving, setSaving] = useState(false);
 
   const [typesDialogOpen, setTypesDialogOpen] = useState(false);
@@ -212,7 +228,7 @@ export function Members() {
     // 07:00 in UTC+7, and EMPTY_FORM's value went stale past midnight.
     const today = format(new Date(), 'yyyy-MM-dd');
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, registrationDate: today, effectiveDate: today });
+    setForm({ ...EMPTY_FORM, registrationDate: today, effectiveDate: today, currency: payDefault });
     setDialogOpen(true);
   };
   const openEdit = (m: library.Member) => {
@@ -234,7 +250,7 @@ export function Members() {
       // green Renew button, not on the Edit dialog.
       recordPayment: false,
       amount: '0',
-      currency: 'USD',
+      currency: payDefault,
       method: 'cash',
     });
     setDialogOpen(true);
@@ -346,7 +362,7 @@ export function Members() {
    *  free-text value so an edit doesn't silently blank a row that
    *  was created before the Types settings landed. */
   const typeOptions = useMemo(() => {
-    const opts = activeTypes.map(t => ({ value: t.name, label: `${t.name}${t.price > 0 ? ` — ${t.currency} ${Number(t.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : ''}` }));
+    const opts = activeTypes.map(t => ({ value: t.name, label: `${t.name}${t.price > 0 ? ` — ${formatCurrencyAmount(Number(t.price), t.currency)}` : ''}` }));
     if (form.membershipType && !opts.some(o => o.value === form.membershipType)) {
       opts.unshift({ value: form.membershipType, label: `${form.membershipType} (legacy)` });
     }
@@ -800,7 +816,7 @@ export function Members() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label>Amount</Label>
-                    <NumericInput decimals={form.currency === 'KHR' ? 0 : 2} value={form.amount}
+                    <NumericInput decimals={isWholeUnitCurrency(form.currency) ? 0 : 2} value={form.amount}
                                   onChange={v => setForm({ ...form, amount: v })} />
                   </div>
                   <div className="space-y-1.5">
@@ -808,8 +824,9 @@ export function Members() {
                     <Select value={form.currency} onValueChange={v => setForm({ ...form, currency: v as Currency })}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="USD">USD</SelectItem>
-                        <SelectItem value="KHR">KHR</SelectItem>
+                        {currencyChoices.map(c => (
+                          <SelectItem key={c} value={c}>{c}</SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>

@@ -10,6 +10,9 @@ export interface ProfitLossLine {
    *  the server's total exactly. */
   amount: number;
   currency: string;
+  /** v-primary-currency — {@code amount} in the report's currency, at
+   *  the document's rate. Absent on older servers. */
+  amountInReportCurrency?: number;
 }
 
 export interface ProfitLossMonth {
@@ -30,6 +33,10 @@ export interface ProfitLossReportResponse {
   monthly: ProfitLossMonth[];
   incomeLines: ProfitLossLine[];
   expenseLines: ProfitLossLine[];
+  /** v-primary-currency — the currency every total and month is in:
+   *  the company's primary. Absent on older servers (they added every
+   *  document at face value). */
+  currency?: string;
 }
 
 export interface ProfitLossQuery {

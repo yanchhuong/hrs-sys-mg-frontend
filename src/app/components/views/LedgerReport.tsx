@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -11,51 +11,59 @@ import {
 } from '../ui/table';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { toast } from 'sonner';
-import { BookOpen, Printer, Eye, ArrowLeft, Info, FileText, TrendingUp, DollarSign, RotateCcw, Wallet } from 'lucide-react';
+import { BookOpen, Printer, Eye, ArrowLeft, Info, FileText, TrendingUp, DollarSign, RotateCcw } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import * as ledgerApi from '../../api/ledgerReports';
-import * as currencyApi from '../../api/currencySettings';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount } from '../../utils/format';
+import { formatPrimaryTotal, paymentRailsText, toPrimary, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { useI18n } from '../../i18n/I18nContext';
 import { StatCard } from '../common/StatCard';
 import { StatCardsSkeleton, TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { ListError } from '../common/ListStates';
 
-/** Render an amount with the currency in front (matches the Bills /
- *  Invoices list pages). USD collapses to "$" with 2dp, KHR uses ISO
- *  prefix with no decimals, other currencies fall back to 2dp. */
-const fmtMoney = (n: number, currency: string): string => {
-  const num = formatMoneyForCurrency(Math.abs(n ?? 0), currency);
-  if (currency === 'USD') return `$${num}`;
-  if (currency === 'KHR') return `៛ ${num}`;
-  return `${currency} ${num}`;
-};
-const formatMoney = fmtMoney;
+/** Render an amount with the currency in front ("$1,200.00",
+ *  "៛ 20,000", "₩ 1,300"). Unsigned — callers add their own sign. */
+const fmtMoney = (n: number, currency: string): string =>
+  formatCurrencyAmount(Math.abs(n ?? 0), currency);
 /** Same as {@link fmtMoney} but preserves a minus sign — used for CN
- *  rows on the Total column and refund rows on the Received column
- *  so the negative contribution is visually distinct. Sign formatted
- *  as "− $X" (space after the minus) to match the convention used in
- *  the Invoice / Bill / Receipt views. */
+ *  rows on the Total column so the negative contribution is visually
+ *  distinct ("− $X", space after the minus, as on Invoice / Bill). */
 const signedMoney = (n: number, currency: string): string =>
-  (n < 0 ? '− ' : '') + fmtMoney(n, currency);
+  formatCurrencyAmount(n ?? 0, currency);
 
-/** Amounts keyed by currency — totals across parties / entries are
- *  kept per currency so USD and KHR are never added into one number. */
-type ByCurrency = Record<string, number>;
-const addTo = (acc: ByCurrency, currency: string | null | undefined, n: number) => {
-  const c = currency || 'USD';
-  acc[c] = (acc[c] ?? 0) + (n ?? 0);
-};
-/** "$1,200.00 · ៛ 40,000" — one figure per currency, USD first; an
- *  empty map reads as the fallback currency's zero. `prefix` is
- *  applied to each non-zero figure (e.g. the refund sign). */
-const fmtByCurrency = (acc: ByCurrency, opts: { signed?: boolean; prefix?: string; fallback?: string } = {}): string => {
-  const keys = Object.keys(acc).filter(c => acc[c] !== 0)
-    .sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : a.localeCompare(b)));
-  if (keys.length === 0) return fmtMoney(0, opts.fallback ?? 'USD');
-  return keys.map(c => `${opts.prefix ?? ''}${opts.signed ? signedMoney(acc[c], c) : fmtMoney(acc[c], c)}`).join(' · ');
-};
+/**
+ * v-primary-currency-everywhere — the ledger reads in the company's
+ * primary currency: every document at its own saved rate, every payment
+ * at its own rate (the server sends these as `amountPrimary`,
+ * `receivedPrimary`, `refundPrimary`; the group and grand figures come
+ * already in the primary). An older server without them is converted
+ * here at each document's rate.
+ */
+function entryInPrimary(e: ledgerApi.LedgerEntry, ccy: CompanyCurrencyPair) {
+  const rate = e.exchangeRate && e.exchangeRate > 0 ? e.exchangeRate : null;
+  const conv = (n: number | null | undefined, cur: string | null | undefined) =>
+    toPrimary(n ?? 0, cur, ccy, rate) ?? 0;
+  return {
+    amount: e.amountPrimary ?? conv(e.amount, e.currency),
+    received: e.receivedPrimary ?? (conv(e.receivedUsd, 'USD') + conv(e.receivedKhr, 'KHR')),
+    refund: e.refundPrimary ?? (conv(e.refundUsd, 'USD') + conv(e.refundKhr, 'KHR')),
+  };
+}
+
+/** A figure with a small grey line under it (the document's own amount,
+ *  or the payment rails) when there is one. */
+function WithHint({ main, hint }: { main: ReactNode; hint?: string }) {
+  if (!hint) return <>{main}</>;
+  return (
+    <div className="flex flex-col items-end leading-tight">
+      <span>{main}</span>
+      <span className="text-[11px] text-gray-400 font-normal">{hint}</span>
+    </div>
+  );
+}
 
 interface LedgerReportProps {
   /** Drives the endpoint + labels. 'sale' shows AR (customer side);
@@ -97,10 +105,16 @@ function SettledTooltip({ kind }: { kind: 'sale' | 'purchase' }) {
  * so the page lands with a useful view on first open. Empty groups
  * (party with no in-range activity but a non-zero opening) still
  * render so the user can see the carry-forward state.</p>
+ *
+ * <p>v-primary-currency-everywhere — every money column is in the
+ * company's primary currency (one Received / Paid column instead of a
+ * column per payment currency); a document or payment in the other
+ * currency shows its own amount as a small grey line under the figure.</p>
  */
 export function LedgerReport({ kind }: LedgerReportProps) {
   const { formatDate } = useDateFormat();
   const { t } = useI18n();
+  const ccy = usePrimaryCurrency();
   // Default range = the current month; Clear returns to it.
   const [defaultFrom] = useState<string>(() => format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [defaultTo]   = useState<string>(() => format(endOfMonth(new Date()),   'yyyy-MM-dd'));
@@ -109,17 +123,6 @@ export function LedgerReport({ kind }: LedgerReportProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [report, setReport] = useState<ledgerApi.LedgerReportResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  // Tenant currency setting — decides which of the USD / KHR split
-  // columns actually render. A USD-only tenant hides the KHR column,
-  // and vice versa; USD+KHR (default) shows both.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, []);
-  const enabled = currencyApi.enabledCurrencies(currencySettings);
-  const showUsd = enabled.includes('USD');
-  const showKhr = enabled.includes('KHR');
-  const splitCols = (showUsd ? 1 : 0) + (showKhr ? 1 : 0);
   // Drives the two-level navigation: null = summary list (one row
   // per party), partyId = detail page for that customer / vendor.
   // Lives in component state instead of the URL because the Ledger
@@ -129,6 +132,26 @@ export function LedgerReport({ kind }: LedgerReportProps) {
     () => report?.groups.find(g => g.partyId === selectedPartyId) ?? null,
     [report, selectedPartyId]
   );
+
+  /** The currency every figure on the page is in: the server says
+   *  (`currency`); an older server's report falls back to the company's
+   *  primary as read here. */
+  const rc = report?.currency || ccy.primary;
+  /** True when the server already sent group / balance figures in the
+   *  primary. An older server sent each group in its first document's
+   *  currency — those are converted below at the company rate. */
+  const serverPrimary = !!report?.currency;
+  const company: CompanyCurrencyPair = useMemo(
+    () => ({
+      primary: rc,
+      // The company's other currency, seen from the report's currency.
+      secondary: rc === ccy.primary ? ccy.secondary : (ccy.secondary === rc ? ccy.primary : ccy.secondary),
+      rate: ccy.rate,
+    }),
+    [rc, ccy.primary, ccy.secondary, ccy.rate],
+  );
+  const groupMoney = (n: number, g: ledgerApi.LedgerGroup) =>
+    serverPrimary ? n : (toPrimary(n, g.currency, company) ?? n);
 
   const labels = useMemo(() => kind === 'sale'
     ? {
@@ -197,48 +220,39 @@ export function LedgerReport({ kind }: LedgerReportProps) {
     : (kind === 'sale' ? (n > 0 ? 'text-amber-700' : 'text-emerald-700')
                        : (n > 0 ? 'text-rose-700'  : 'text-emerald-700'));
 
-  /** Per-group Received/Paid split by currency. Reads
-   *  {@code receivedUsd} / {@code receivedKhr} from each entry —
-   *  the backend tags every payment with its native currency so a
-   *  USD invoice paid partly in KHR keeps both rails visible on the
-   *  summary list instead of mashing the KHR amount into the USD
-   *  column. */
-  const receivedByCurrencyPerGroup = useMemo(() => {
-    const out: Record<string, { usd: number; khr: number }> = {};
-    if (!report) return out;
-    for (const g of report.groups) {
-      const slot = { usd: 0, khr: 0 };
-      for (const e of g.entries) {
-        slot.usd += e.receivedUsd ?? 0;
-        slot.khr += e.receivedKhr ?? 0;
-      }
-      out[g.partyId] = slot;
+  /** Per-group figures in the primary. Received comes from the entries
+   *  (each payment at its own rate) so the column agrees with the rows
+   *  of the detail view; the rest is the server's group figure. */
+  const groupFigures = useMemo(() => {
+    const out: Record<string, { opening: number; total: number; received: number; refund: number; closing: number }> = {};
+    for (const g of report?.groups ?? []) {
+      let received = 0;
+      for (const e of g.entries) received += entryInPrimary(e, company).received;
+      out[g.partyId] = {
+        opening: groupMoney(g.openingBalance, g),
+        total: groupMoney(g.totalAmount, g),
+        received: serverPrimary ? g.totalReceived : received,
+        refund: groupMoney(g.totalRefund, g),
+        closing: groupMoney(g.closingBalance, g),
+      };
     }
     return out;
-  }, [report]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, company, serverPrimary]);
 
   /** v-sale-ledger-sellers — regroup the flat entry list by
    *  seller (invoice.createdById). Only the parent doc rows count
    *  (child CN/DN carry balance=null but still contribute to
    *  Total / Received / Refund). Empty when no entry carries a
    *  seller ID (e.g., pre-v-sale-ledger-sellers data or Purchase
-   *  side). */
+   *  side). Every figure in the primary. */
   const sellerGroups = useMemo(() => {
-    if (!report) return [] as Array<{
-      sellerId: string; sellerName: string;
-      invoiceCount: number; itemCount: number;
-      totalAmount: ByCurrency;
-      receivedUsd: number; receivedKhr: number;
-      totalRefund: ByCurrency;
-    }>;
     const acc = new Map<string, {
       sellerId: string; sellerName: string;
       invoiceCount: number; itemCount: number;
-      totalAmount: ByCurrency;
-      receivedUsd: number; receivedKhr: number;
-      totalRefund: ByCurrency;
+      total: number; received: number; refund: number;
     }>();
-    for (const g of report.groups) {
+    for (const g of report?.groups ?? []) {
       for (const e of g.entries) {
         if (!e.sellerId) continue;
         // Only count parent docs (balance != null) as invoices
@@ -247,57 +261,41 @@ export function LedgerReport({ kind }: LedgerReportProps) {
         // != null: the API leaves null fields out, so a child row's
         // balance arrives as undefined, not null.
         const isRoot = e.balance != null;
-        const key = e.sellerId;
-        const cur = acc.get(key) ?? {
+        const cur = acc.get(e.sellerId) ?? {
           sellerId: e.sellerId,
           sellerName: e.sellerName ?? '(unknown)',
-          invoiceCount: 0,
-          itemCount: 0,
-          totalAmount: {} as ByCurrency,
-          receivedUsd: 0,
-          receivedKhr: 0,
-          totalRefund: {} as ByCurrency,
+          invoiceCount: 0, itemCount: 0, total: 0, received: 0, refund: 0,
         };
+        const p = entryInPrimary(e, company);
         cur.invoiceCount += isRoot ? 1 : 0;
         cur.itemCount    += e.itemQty ?? 0;
-        addTo(cur.totalAmount, e.currency || g.currency, e.amount ?? 0);
-        cur.receivedUsd  += e.receivedUsd ?? 0;
-        cur.receivedKhr  += e.receivedKhr ?? 0;
-        addTo(cur.totalRefund, e.currency || g.currency, e.refund ?? 0);
-        acc.set(key, cur);
+        cur.total        += p.amount;
+        cur.received     += p.received;
+        cur.refund       += p.refund;
+        acc.set(e.sellerId, cur);
       }
     }
     return Array.from(acc.values()).sort((a, b) => a.sellerName.localeCompare(b.sellerName));
-  }, [report]);
+  }, [report, company]);
 
-  /** Grand-strip Received split: sum of every group's per-currency
-   *  Received. Drives the two cards in the totals strip. */
-  /** Grand Total / Refund / Closing per currency — the server's
-   *  grandTotal* fields add USD and KHR parties into one number. */
-  const grandByCurrency = useMemo(() => {
-    const amount: ByCurrency = {}, refund: ByCurrency = {}, closing: ByCurrency = {};
-    for (const g of report?.groups ?? []) {
-      addTo(amount, g.currency, g.totalAmount);
-      addTo(refund, g.currency, g.totalRefund);
-      addTo(closing, g.currency, g.closingBalance);
+  /** Grand strip — every party in the primary. */
+  const grand = useMemo(() => {
+    const s = { total: 0, received: 0, refund: 0, closing: 0 };
+    for (const id in groupFigures) {
+      const f = groupFigures[id];
+      s.total += f.total; s.received += f.received; s.refund += f.refund; s.closing += f.closing;
     }
-    return { amount, refund, closing };
-  }, [report]);
+    return s;
+  }, [groupFigures]);
+  /** Tile text: the figure in the primary, "≈ other currency" under it. */
+  const tile = (n: number) => formatPrimaryTotal({ total: n, apart: {} }, company, compactCurrencyAmount);
 
-  const grandReceivedByCurrency = useMemo(() => {
-    const slot = { usd: 0, khr: 0 };
-    for (const partyId in receivedByCurrencyPerGroup) {
-      slot.usd += receivedByCurrencyPerGroup[partyId].usd;
-      slot.khr += receivedByCurrencyPerGroup[partyId].khr;
-    }
-    return slot;
-  }, [receivedByCurrencyPerGroup]);
-
-  /** Render a cell — em-dash when the rail has no activity so the
-   *  column doesn't fill with $0.00 / ៛0 on parties that only used
-   *  one currency. */
-  const moneyOrDash = (n: number, currency: string) =>
-    n === 0 ? <span className="text-gray-300">—</span> : formatMoney(n, currency);
+  /** Render a cell — em-dash when there is no activity so the column
+   *  doesn't fill with $0.00 / ៛ 0. */
+  const moneyOrDash = (n: number) =>
+    Math.abs(n) < 1e-9 ? <span className="text-gray-300">—</span> : fmtMoney(n, rc);
+  const refundText = (n: number) =>
+    Math.abs(n) < 1e-9 ? fmtMoney(0, rc) : `${labels.refundSign}${fmtMoney(n, rc)}`;
 
   /** Compact date-range filter — matches Transactions verbatim
    *  (feedback: filter strips must be consistent across list
@@ -345,12 +343,7 @@ export function LedgerReport({ kind }: LedgerReportProps) {
           <TableHead>{labels.party}</TableHead>
           <TableHead className="text-right w-28">Opening</TableHead>
           <TableHead className="text-right w-28">{labels.amountHeader}</TableHead>
-          {showUsd && (
-            <TableHead className="text-right w-28">{labels.settledHeader} (USD)</TableHead>
-          )}
-          {showKhr && (
-            <TableHead className="text-right w-28">{labels.settledHeader} (KHR)</TableHead>
-          )}
+          <TableHead className="text-right w-28">{labels.settledHeader}</TableHead>
           <TableHead className="text-right w-28">{labels.refundHeader}</TableHead>
           <TableHead className="text-right w-32">Closing ({labels.balanceLabel})</TableHead>
           <TableHead className="w-28 print:hidden"></TableHead>
@@ -358,7 +351,7 @@ export function LedgerReport({ kind }: LedgerReportProps) {
       </TableHeader>
       <TableBody>
         {report!.groups.map(g => {
-          const split = receivedByCurrencyPerGroup[g.partyId] ?? { usd: 0, khr: 0 };
+          const f = groupFigures[g.partyId];
           return (
             <TableRow key={g.partyId} className="hover:bg-gray-50 cursor-pointer"
                       onClick={() => setSelectedPartyId(g.partyId)}>
@@ -374,23 +367,14 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                   )}
                 </div>
               </TableCell>
-              <TableCell className="text-right tabular-nums text-sm">
-                {formatMoney(g.openingBalance, g.currency)}
-              </TableCell>
-              <TableCell className="text-right tabular-nums text-sm">{formatMoney(g.totalAmount, g.currency)}</TableCell>
-              {showUsd && (
-                <TableCell className="text-right tabular-nums text-sm">{moneyOrDash(split.usd, 'USD')}</TableCell>
-              )}
-              {showKhr && (
-                <TableCell className="text-right tabular-nums text-sm">{moneyOrDash(split.khr, 'KHR')}</TableCell>
-              )}
+              <TableCell className="text-right tabular-nums text-sm">{signedMoney(f.opening, rc)}</TableCell>
+              <TableCell className="text-right tabular-nums text-sm">{signedMoney(f.total, rc)}</TableCell>
+              <TableCell className="text-right tabular-nums text-sm">{moneyOrDash(f.received)}</TableCell>
               <TableCell className={`text-right tabular-nums text-sm ${kind === 'sale' ? 'text-rose-600' : 'text-emerald-700'}`}>
-                {g.totalRefund === 0
-                  ? formatMoney(0, g.currency)
-                  : `${labels.refundSign}${formatMoney(g.totalRefund, g.currency)}`}
+                {refundText(f.refund)}
               </TableCell>
-              <TableCell className={`text-right tabular-nums text-sm font-medium ${grandClass(g.closingBalance)}`}>
-                {formatMoney(g.closingBalance, g.currency)}
+              <TableCell className={`text-right tabular-nums text-sm font-medium ${grandClass(f.closing)}`}>
+                {signedMoney(f.closing, rc)}
               </TableCell>
               <TableCell className="text-right print:hidden">
                 <Button size="sm" variant="outline"
@@ -404,6 +388,11 @@ export function LedgerReport({ kind }: LedgerReportProps) {
       </TableBody>
     </ListTable>
   );
+
+  const grandTotal = tile(grand.total);
+  const grandReceived = tile(grand.received);
+  const grandRefund = tile(grand.refund);
+  const grandClosing = tile(grand.closing);
 
   return (
     <div className="space-y-6 print:space-y-3">
@@ -441,7 +430,7 @@ export function LedgerReport({ kind }: LedgerReportProps) {
           old vs. new without a jarring re-mount. */}
       {loading && !report && (
         <>
-          <StatCardsSkeleton cards={splitCols === 2 ? 5 : splitCols === 1 ? 4 : 3} />
+          <StatCardsSkeleton cards={4} />
           <Card>
             <CardContent className="pt-4">
               <ListTable>
@@ -465,56 +454,43 @@ export function LedgerReport({ kind }: LedgerReportProps) {
       )}
 
       {/* Grand totals strip — one Card per metric, Payroll Report
-          style. Card count is 3 / 4 / 5 depending on which
-          currencies the tenant has enabled (USD-only, KHR-only,
-          or both). Received splits per-currency so mixed-currency
-          payments stay on their own rail. */}
+          style, every figure in the primary with the other currency
+          on the second line. */}
       {report && (
         // `.stat-strip` turns this row into a swipeable horizontal
         // strip on mobile (cards keep a readable 260px width instead
         // of cramping into a 2-col grid) and reverts to the desired
         // column count on ≥md via the `.stat-cols-N` modifier. See
         // styles/index.css for the responsive contract.
-        <div className={`stat-strip ${['stat-cols-3', 'stat-cols-4', 'stat-cols-5'][splitCols]}`}>
+        <div className="stat-strip stat-cols-4">
           <StatCard
             icon={FileText}
             tone="blue"
             label="Total"
-            value={fmtByCurrency(grandByCurrency.amount)}
+            value={grandTotal.value}
+            sub={grandTotal.sub}
           />
-          {showUsd && (
-            <StatCard
-              icon={TrendingUp}
-              tone="green"
-              label={`${labels.settledHeader} (USD)`}
-              value={grandReceivedByCurrency.usd === 0
-                ? formatMoney(0, 'USD')
-                : formatMoney(grandReceivedByCurrency.usd, 'USD')}
-              hint={<SettledTooltip kind={kind} />}
-            />
-          )}
-          {showKhr && (
-            <StatCard
-              icon={Wallet}
-              tone="amber"
-              label={`${labels.settledHeader} (KHR)`}
-              value={grandReceivedByCurrency.khr === 0
-                ? formatMoney(0, 'KHR')
-                : formatMoney(grandReceivedByCurrency.khr, 'KHR')}
-              hint={<SettledTooltip kind={kind} />}
-            />
-          )}
+          <StatCard
+            icon={TrendingUp}
+            tone="green"
+            label={labels.settledHeader}
+            value={grandReceived.value}
+            sub={grandReceived.sub}
+            hint={<SettledTooltip kind={kind} />}
+          />
           <StatCard
             icon={RotateCcw}
             tone={kind === 'sale' ? 'red' : 'green'}
             label={labels.refundHeader}
-            value={fmtByCurrency(grandByCurrency.refund, { prefix: labels.refundSign })}
+            value={Math.abs(grand.refund) < 1e-9 ? grandRefund.value : `${labels.refundSign}${grandRefund.value}`}
+            sub={grandRefund.sub}
           />
           <StatCard
             icon={DollarSign}
             tone="purple"
             label={`Closing Balance (${labels.balanceLabel})`}
-            value={fmtByCurrency(grandByCurrency.closing)}
+            value={grandClosing.value}
+            sub={grandClosing.sub}
           />
         </div>
       )}
@@ -566,12 +542,7 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                         <TableHead className="text-right w-28">Invoices</TableHead>
                         <TableHead className="text-right w-24">Items</TableHead>
                         <TableHead className="text-right w-28">{labels.amountHeader}</TableHead>
-                        {showUsd && (
-                          <TableHead className="text-right w-28">{labels.settledHeader} (USD)</TableHead>
-                        )}
-                        {showKhr && (
-                          <TableHead className="text-right w-28">{labels.settledHeader} (KHR)</TableHead>
-                        )}
+                        <TableHead className="text-right w-28">{labels.settledHeader}</TableHead>
                         <TableHead className="text-right w-28">{labels.refundHeader}</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -588,20 +559,13 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                             {s.itemCount.toLocaleString('en-US', { maximumFractionDigits: 2 })}
                           </TableCell>
                           <TableCell className="text-right tabular-nums text-sm">
-                            {fmtByCurrency(s.totalAmount)}
+                            {signedMoney(s.total, rc)}
                           </TableCell>
-                          {showUsd && (
-                            <TableCell className="text-right tabular-nums text-sm">
-                              {moneyOrDash(s.receivedUsd, 'USD')}
-                            </TableCell>
-                          )}
-                          {showKhr && (
-                            <TableCell className="text-right tabular-nums text-sm">
-                              {moneyOrDash(s.receivedKhr, 'KHR')}
-                            </TableCell>
-                          )}
+                          <TableCell className="text-right tabular-nums text-sm">
+                            {moneyOrDash(s.received)}
+                          </TableCell>
                           <TableCell className={`text-right tabular-nums text-sm ${kind === 'sale' ? 'text-rose-600' : 'text-emerald-700'}`}>
-                            {fmtByCurrency(s.totalRefund, { prefix: labels.refundSign })}
+                            {refundText(s.refund)}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -657,7 +621,9 @@ export function LedgerReport({ kind }: LedgerReportProps) {
 
       {report && selectedPartyId !== null && report.groups
         .filter(g => g.partyId === selectedPartyId)
-        .map(g => (
+        .map(g => {
+        const f = groupFigures[g.partyId];
+        return (
         <Card key={g.partyId} className="print:shadow-none print:border print:break-inside-avoid">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -672,9 +638,9 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                 )}
               </CardTitle>
               <div className="text-xs text-gray-500 flex gap-4">
-                <span>Opening: <span className="tabular-nums">{formatMoney(g.openingBalance, g.currency)}</span></span>
-                <span>Closing: <span className={`tabular-nums font-medium ${grandClass(g.closingBalance)}`}>
-                  {formatMoney(g.closingBalance, g.currency)}
+                <span>Opening: <span className="tabular-nums">{signedMoney(f.opening, rc)}</span></span>
+                <span>Closing: <span className={`tabular-nums font-medium ${grandClass(f.closing)}`}>
+                  {signedMoney(f.closing, rc)}
                 </span></span>
               </div>
             </div>
@@ -688,32 +654,23 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                   <TableHead className="w-32">Type</TableHead>
                   <TableHead>Reference</TableHead>
                   <TableHead className="text-right w-28">{labels.amountHeader}</TableHead>
-                  {/* Received/Paid split per currency — matches the
-                      summary list so the operator sees the same shape
-                      after drilling into a single party. Rails are
-                      gated on the tenant Currency setting. */}
-                  {showUsd && (
-                    <TableHead className="text-right w-28">{labels.settledHeader} (USD)</TableHead>
-                  )}
-                  {showKhr && (
-                    <TableHead className="text-right w-28">{labels.settledHeader} (KHR)</TableHead>
-                  )}
+                  <TableHead className="text-right w-28">{labels.settledHeader}</TableHead>
                   <TableHead className="text-right w-28">{labels.refundHeader}</TableHead>
                   <TableHead className="text-right w-32">Balance</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {g.openingBalance !== 0 && (
+                {Math.abs(f.opening) > 1e-9 && (
                   <TableRow className="bg-gray-50/60">
-                    <TableCell className="text-xs text-gray-500" colSpan={6 + splitCols}>Opening balance</TableCell>
+                    <TableCell className="text-xs text-gray-500" colSpan={7}>Opening balance</TableCell>
                     <TableCell className="text-right tabular-nums text-xs">
-                      {formatMoney(g.openingBalance, g.currency)}
+                      {signedMoney(f.opening, rc)}
                     </TableCell>
                   </TableRow>
                 )}
                 {g.entries.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7 + splitCols} className="text-center text-gray-400 py-6 text-sm">
+                    <TableCell colSpan={8} className="text-center text-gray-400 py-6 text-sm">
                       No activity in this period.
                     </TableCell>
                   </TableRow>
@@ -722,7 +679,14 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                   // which is how the backend signals "indent + hide
                   // Balance cell". Same shape as the Invoice list page:
                   // one Balance line per chain, on the parent row.
-                  const isChild = e.balance === null;
+                  const isChild = e.balance == null;
+                  const p = entryInPrimary(e, company);
+                  const docCur = e.currency || rc;
+                  // The document's own amount under the primary figure,
+                  // only when it is in another currency.
+                  const amountHint = docCur !== rc && e.amount !== 0 ? signedMoney(e.amount, docCur) : undefined;
+                  const balance = e.balance == null ? null
+                    : serverPrimary ? e.balance : (toPrimary(e.balance, docCur, company, e.exchangeRate) ?? e.balance);
                   return (
                   <TableRow key={e.id} className={isChild ? 'bg-gray-50/40' : ''}>
                     <TableCell className={`text-sm ${isChild ? 'pl-8 text-gray-500' : ''}`}>{formatDate(e.date)}</TableCell>
@@ -732,60 +696,43 @@ export function LedgerReport({ kind }: LedgerReportProps) {
                     </TableCell>
                     <TableCell className={`text-sm ${isChild ? 'text-gray-500' : ''}`}>{e.docType}</TableCell>
                     <TableCell className="text-xs text-gray-500">{e.reference}</TableCell>
-                    <TableCell className={`text-right tabular-nums text-sm ${e.amount < 0 ? 'text-rose-600' : ''}`}>
-                      {e.amount === 0 ? '—' : signedMoney(e.amount, e.currency)}
+                    <TableCell className={`text-right tabular-nums text-sm ${p.amount < 0 ? 'text-rose-600' : ''}`}>
+                      {e.amount === 0 ? '—' : <WithHint main={signedMoney(p.amount, rc)} hint={amountHint} />}
                     </TableCell>
-                    {showUsd && (
-                      <TableCell className="text-right tabular-nums text-sm">
-                        {moneyOrDash(e.receivedUsd ?? 0, 'USD')}
-                      </TableCell>
-                    )}
-                    {showKhr && (
-                      <TableCell className="text-right tabular-nums text-sm">
-                        {moneyOrDash(e.receivedKhr ?? 0, 'KHR')}
-                      </TableCell>
-                    )}
+                    <TableCell className="text-right tabular-nums text-sm">
+                      {Math.abs(p.received) < 1e-9 && !paymentRailsText(e.receivedUsd, e.receivedKhr, rc)
+                        ? <span className="text-gray-300">—</span>
+                        : <WithHint main={fmtMoney(p.received, rc)} hint={paymentRailsText(e.receivedUsd, e.receivedKhr, rc)} />}
+                    </TableCell>
                     <TableCell className={`text-right tabular-nums text-sm ${kind === 'sale' ? 'text-rose-600' : 'text-emerald-700'}`}>
-                      {e.refund === 0 ? '—' : `${labels.refundSign}${formatMoney(e.refund, e.currency)}`}
+                      {Math.abs(p.refund) < 1e-9 && !paymentRailsText(e.refundUsd, e.refundKhr, rc)
+                        ? '—'
+                        : <WithHint main={`${labels.refundSign}${fmtMoney(p.refund, rc)}`} hint={paymentRailsText(e.refundUsd, e.refundKhr, rc)} />}
                     </TableCell>
-                    <TableCell className={`text-right tabular-nums text-sm ${e.balance == null ? 'text-gray-300' : grandClass(e.balance)}`}>
-                      {e.balance == null ? '—' : formatMoney(e.balance, e.currency)}
+                    <TableCell className={`text-right tabular-nums text-sm ${balance == null ? 'text-gray-300' : grandClass(balance)}`}>
+                      {balance == null ? '—' : signedMoney(balance, rc)}
                     </TableCell>
                   </TableRow>
                   );
                 })}
-                {/* Subtotal — per-currency Received sums from the
-                    entries themselves so the column footer agrees
-                    with the per-row values above. */}
-                {(() => {
-                  const sumUsd = g.entries.reduce((s, e) => s + (e.receivedUsd ?? 0), 0);
-                  const sumKhr = g.entries.reduce((s, e) => s + (e.receivedKhr ?? 0), 0);
-                  return (
+                {/* Subtotal — the party's figures in the primary. */}
                 <TableRow className="bg-gray-50 font-medium">
                   <TableCell colSpan={4}>Subtotal</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatMoney(g.totalAmount, g.currency)}</TableCell>
-                  {showUsd && (
-                    <TableCell className="text-right tabular-nums">{moneyOrDash(sumUsd, 'USD')}</TableCell>
-                  )}
-                  {showKhr && (
-                    <TableCell className="text-right tabular-nums">{moneyOrDash(sumKhr, 'KHR')}</TableCell>
-                  )}
+                  <TableCell className="text-right tabular-nums">{signedMoney(f.total, rc)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{moneyOrDash(f.received)}</TableCell>
                   <TableCell className={`text-right tabular-nums ${kind === 'sale' ? 'text-rose-600' : 'text-emerald-700'}`}>
-                    {g.totalRefund === 0
-                      ? formatMoney(0, g.currency)
-                      : `${labels.refundSign}${formatMoney(g.totalRefund, g.currency)}`}
+                    {refundText(f.refund)}
                   </TableCell>
-                  <TableCell className={`text-right tabular-nums ${grandClass(g.closingBalance)}`}>
-                    {formatMoney(g.closingBalance, g.currency)}
+                  <TableCell className={`text-right tabular-nums ${grandClass(f.closing)}`}>
+                    {signedMoney(f.closing, rc)}
                   </TableCell>
                 </TableRow>
-                  );
-                })()}
               </TableBody>
             </ListTable>
           </CardContent>
         </Card>
-      ))}
+        );
+      })}
     </div>
   );
 }

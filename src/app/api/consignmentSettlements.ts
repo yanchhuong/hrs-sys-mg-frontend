@@ -41,6 +41,9 @@ export interface ConsignmentSettlement {
   lineBreakdown?: { consignmentItemId: string; sold: number }[];
   createdAt: string;
   updatedAt: string;
+  /** v-single-currency-tenants — copied from the consignment; every
+   *  amount above is in it. Absent on an older server = USD. */
+  currency?: 'USD' | 'KHR' | 'KRW' | null;
 }
 
 export interface ConsignmentSettlementRequest {

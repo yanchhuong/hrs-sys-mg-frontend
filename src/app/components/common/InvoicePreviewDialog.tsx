@@ -11,6 +11,7 @@ import {
 import { Loader2, ExternalLink } from 'lucide-react';
 import * as invoicesApi from '../../api/invoices';
 import * as customersApi from '../../api/customers';
+import { formatCurrencyAmount } from '../../utils/format';
 
 /**
  * v-invoice-no-and-auto-payment — read-only preview modal that
@@ -160,8 +161,8 @@ export function InvoicePreviewDialog({ open, onOpenChange, invoiceId, onNavigate
                         )}
                       </TableCell>
                       <TableCell className="text-sm text-right tabular-nums">{li.quantity}</TableCell>
-                      <TableCell className="text-sm text-right tabular-nums">{li.unitPrice.toFixed(2)}</TableCell>
-                      <TableCell className="text-sm text-right tabular-nums">{li.lineTotal.toFixed(2)}</TableCell>
+                      <TableCell className="text-sm text-right tabular-nums">{formatCurrencyAmount(li.unitPrice, invoice.currency)}</TableCell>
+                      <TableCell className="text-sm text-right tabular-nums">{formatCurrencyAmount(li.lineTotal, invoice.currency)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -171,32 +172,32 @@ export function InvoicePreviewDialog({ open, onOpenChange, invoiceId, onNavigate
             <div className="border-t pt-3 space-y-1 text-sm">
               <div className="flex justify-between">
                 <span className="text-gray-500">Subtotal</span>
-                <span className="tabular-nums">{invoice.subtotal.toFixed(2)}</span>
+                <span className="tabular-nums">{formatCurrencyAmount(invoice.subtotal, invoice.currency)}</span>
               </div>
               {invoice.discountAmount > 0 && (
                 <div className="flex justify-between">
                   <span className="text-gray-500">Discount</span>
-                  <span className="tabular-nums">−{invoice.discountAmount.toFixed(2)}</span>
+                  <span className="tabular-nums">−{formatCurrencyAmount(invoice.discountAmount, invoice.currency)}</span>
                 </div>
               )}
               {invoice.taxAmount > 0 && (
                 <div className="flex justify-between">
                   <span className="text-gray-500">Tax</span>
-                  <span className="tabular-nums">{invoice.taxAmount.toFixed(2)}</span>
+                  <span className="tabular-nums">{formatCurrencyAmount(invoice.taxAmount, invoice.currency)}</span>
                 </div>
               )}
               <div className="flex justify-between font-medium">
                 <span>Total</span>
-                <span className="tabular-nums">{invoice.total.toFixed(2)} {invoice.currency}</span>
+                <span className="tabular-nums">{formatCurrencyAmount(invoice.total, invoice.currency)}</span>
               </div>
               <div className="flex justify-between text-emerald-700">
                 <span>Paid</span>
-                <span className="tabular-nums">{(invoice.paidAmount ?? 0).toFixed(2)}</span>
+                <span className="tabular-nums">{formatCurrencyAmount(invoice.paidAmount ?? 0, invoice.currency)}</span>
               </div>
               {balance > 0 && (
                 <div className="flex justify-between text-rose-700">
                   <span>Balance</span>
-                  <span className="tabular-nums">{balance.toFixed(2)}</span>
+                  <span className="tabular-nums">{formatCurrencyAmount(balance, invoice.currency)}</span>
                 </div>
               )}
             </div>

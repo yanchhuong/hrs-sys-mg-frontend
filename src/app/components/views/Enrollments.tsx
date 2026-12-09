@@ -26,8 +26,9 @@ import { NumericInput } from '../common/NumericInput';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { ListEmpty, ListError } from '../common/ListStates';
 import { TONE_CLASS, statusBadgeClass } from '../../utils/statusTones';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatMoneyForCurrency, isWholeUnitCurrency } from '../../utils/format';
 import { usePagination } from '../../hooks/usePagination';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { Pagination } from '../common/Pagination';
 import { DocAuditLine } from '../common/DocAuditLine';
 import { EnrollmentSettingsDialog } from '../common/EnrollmentSettingsDialog';
@@ -92,6 +93,7 @@ export function Enrollments({ onNavigate }: { onNavigate?: (view: string) => voi
   const { canCreate, canUpdate, canDelete, canView } = useAuth();
   const { formatDate } = useDateFormat();
   const confirm = useConfirm();
+  const company = usePrimaryCurrency();
   const canAdd = canCreate('enrollment');
   const canEdit = canUpdate('enrollment');
   const canRemove = canDelete('enrollment');
@@ -243,7 +245,10 @@ export function Enrollments({ onNavigate }: { onNavigate?: (view: string) => voi
 
   const openCreate = () => {
     setEditing(null);
-    setForm(emptyForm);
+    // v-primary-currency-everywhere — a new enrollment (and the invoice
+    // it generates) is in the company's primary, at the company rate,
+    // like a new invoice; tuition fees are entered in the primary.
+    setForm({ ...emptyForm, currency: company.primary, exchangeRate: company.rate ?? emptyForm.exchangeRate });
     setDialogOpen(true);
   };
 
@@ -720,7 +725,7 @@ export function Enrollments({ onNavigate }: { onNavigate?: (view: string) => voi
                 <Label htmlFor="enr-fee" className="text-xs">Tuition fee</Label>
                 <NumericInput
                   id="enr-fee"
-                  decimals={form.currency === 'KHR' ? 0 : 2}
+                  decimals={isWholeUnitCurrency(form.currency) ? 0 : 2}
                   value={form.unitPrice == null ? '' : String(form.unitPrice)}
                   onChange={v => setForm(f => ({ ...f, unitPrice: v === '' ? null : Number(v) }))}
                 />

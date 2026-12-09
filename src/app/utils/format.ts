@@ -42,12 +42,38 @@ export function formatUSD(n: number | null | undefined): string {
  * sign placement and column alignment.
  */
 export function formatMoneyForCurrency(n: number | null | undefined, currency: string): string {
-  if (n == null || !Number.isFinite(Number(n))) return currency === 'KHR' ? '0' : '0.00';
-  const isKhr = currency === 'KHR';
+  // v-primary-currency — KRW has no minor unit either (₩1,300, never
+  // ₩1,300.00), the same as riel.
+  const whole = isWholeUnitCurrency(currency);
+  if (n == null || !Number.isFinite(Number(n))) return whole ? '0' : '0.00';
   return Number(n).toLocaleString('en-US', {
-    minimumFractionDigits: isKhr ? 0 : 2,
-    maximumFractionDigits: isKhr ? 0 : 2,
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: whole ? 0 : 2,
   });
+}
+
+/** Riel and won are counted in whole units — no decimals on screen. */
+export function isWholeUnitCurrency(currency: string | null | undefined): boolean {
+  return currency === 'KHR' || currency === 'KRW';
+}
+
+/**
+ * v-primary-currency — an amount with its currency in front:
+ * "$1,234.50", "៛ 20,000", "₩ 1,300", "EUR 9.00". A negative reads
+ * "− $55.00" (sign before the symbol), and a value that rounds to zero
+ * loses its sign, so float dust never shows as "− $0.00".
+ */
+export function formatCurrencyAmount(n: number | null | undefined, currency: string | null | undefined): string {
+  const cur = currency || 'USD';
+  let v = Number(n ?? 0);
+  if (!Number.isFinite(v)) v = 0;
+  if (Math.abs(v) < (isWholeUnitCurrency(cur) ? 0.5 : 0.005)) v = 0;
+  const num = formatMoneyForCurrency(Math.abs(v), cur);
+  const body = cur === 'USD' ? `$${num}`
+    : cur === 'KHR' ? `៛ ${num}`
+    : cur === 'KRW' ? `₩ ${num}`
+    : `${cur} ${num}`;
+  return v < 0 ? `− ${body}` : body;
 }
 
 /**

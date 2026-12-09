@@ -52,7 +52,8 @@ export interface DisplayState {
   total: number;
   currency: string;
   /** USD → KHR exchange rate snapshot (V141). The display shows the
-   *  KHR equivalent next to the USD total when this is positive. */
+   *  KHR equivalent next to the USD total when this is positive (a
+   *  riel or won sale shows none). */
   exchangeRate: number;
   /** Receipt kind derived from the cart's Tax dropdown — 'tax' / 'commercial'. */
   invoiceKind: 'commercial' | 'tax';
@@ -123,6 +124,8 @@ export type DisplayMessage =
 export function fmtDisplayMoney(amount: number, currency: string): string {
   if (currency === 'USD') return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (currency === 'KHR') return `៛ ${amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  // v-single-currency-tenants — won, like riel, has no minor unit.
+  if (currency === 'KRW') return `₩ ${amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
   return `${currency} ${amount.toLocaleString('en-US')}`;
 }
 

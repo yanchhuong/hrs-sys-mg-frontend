@@ -93,6 +93,9 @@ export function itemImages(it: PublicShopItem): string[] {
   return it.imageUrl ? [it.imageUrl] : [];
 }
 
+/** v-single-currency-tenants — what a public shop sells in. */
+export type ShopCurrency = 'USD' | 'KHR' | 'KRW';
+
 export interface PublicShopPayload {
   code: string;
   shopName: string;
@@ -103,6 +106,12 @@ export interface PublicShopPayload {
   address?: string | null;
   phone?: string | null;
   email?: string | null;
+  /** v-pos-cart-currency — the shop's currency: KHR or KRW when that is
+   *  the company's primary, else USD (v-single-currency-tenants). Every
+   *  item's unitPrice and every modifier option's priceAdj arrive already
+   *  converted into it (whole units for KHR / KRW), and the order the
+   *  server creates is in it. Absent (an older API) means USD. */
+  currency?: ShopCurrency;
   items: PublicShopItem[];
   /** Cloudflare Turnstile config the checkout sheet needs to render
    *  the invisible captcha widget. When {@code enabled=false} the
@@ -230,6 +239,7 @@ export interface PublicOrderRequest {
 export interface PublicOrderResult {
   id: string;
   queueNo: string;
+  /** In the shop's currency (PublicShopPayload.currency). */
   total: number;
   /** v-shop-khqr-proof — lets this customer attach a payment proof to
    *  this order for a couple of hours. */

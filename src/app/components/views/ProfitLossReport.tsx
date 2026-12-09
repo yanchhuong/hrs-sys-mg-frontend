@@ -16,6 +16,7 @@ import { StatCard } from '../common/StatCard';
 import { StatCardsSkeleton, TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { ListError } from '../common/ListStates';
 import { useDateFormat } from '../../context/DateFormatContext';
+import { formatCurrencyAmount } from '../../utils/format';
 
 /** Render an amount with the tenant's primary currency prefix. USD
  *  collapses to "$", KHR / KRW show the local symbol without decimals;
@@ -92,14 +93,15 @@ export function ProfitLossReport({ onNavigate }: { onNavigate?: (view: string) =
   const [showIncome, setShowIncome] = useState(false);
   const [showExpense, setShowExpense] = useState(false);
   // Tenant currency setting drives the money prefix on every cell.
-  // Backend returns numbers in a single native currency, so the P&L
-  // renders in the tenant's PRIMARY code — a KHR-primary tenant sees
-  // "៛ …" everywhere instead of "$ …".
+  // v-primary-currency — the server converts every document into the
+  // tenant's PRIMARY currency and names it in report.currency; the
+  // settings call is only the fallback for an older server. A
+  // KHR-primary tenant sees "៛ …" everywhere instead of "$ …".
   const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
   useEffect(() => {
     currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
   }, []);
-  const primaryCode = currencySettings?.primaryCurrency ?? 'USD';
+  const primaryCode = report?.currency ?? currencySettings?.primaryCurrency ?? 'USD';
   const { fmt: fmtMoney, signed: signedMoney } = useMemo(
     () => makeMoneyFormatters(primaryCode), [primaryCode]);
 
@@ -352,6 +354,7 @@ export function ProfitLossReport({ onNavigate }: { onNavigate?: (view: string) =
                 sideLabel="Customer"
                 side="income"
                 signedMoney={signedMoney}
+                reportCurrency={primaryCode}
                 onOpenDoc={onNavigate ? (line) => openDocDetail(line, 'income', onNavigate) : undefined}
               />
             </CardContent>
@@ -380,6 +383,7 @@ export function ProfitLossReport({ onNavigate }: { onNavigate?: (view: string) =
                 sideLabel="Vendor"
                 side="expense"
                 signedMoney={signedMoney}
+                reportCurrency={primaryCode}
                 onOpenDoc={onNavigate ? (line) => openDocDetail(line, 'expense', onNavigate) : undefined}
               />
             </CardContent>
@@ -418,7 +422,7 @@ function openDocDetail(
  *  When {@code onOpenDoc} is provided, every row becomes clickable and
  *  navigates to the source document's page + auto-opens its detail
  *  dialog. */
-function ProfitLossLineTable({ lines, sideLabel, side, signedMoney, onOpenDoc }: {
+function ProfitLossLineTable({ lines, sideLabel, side, signedMoney, reportCurrency, onOpenDoc }: {
   lines: plApi.ProfitLossLine[];
   sideLabel: string;
   // Kept on the prop signature for potential future per-side styling
@@ -428,6 +432,8 @@ function ProfitLossLineTable({ lines, sideLabel, side, signedMoney, onOpenDoc }:
    *  is shared with the summary cards — no double-init and the money
    *  reads identically everywhere on the page. */
   signedMoney: (n: number) => string;
+  /** The currency the totals are in (the company's primary). */
+  reportCurrency: string;
   onOpenDoc?: (line: plApi.ProfitLossLine) => void;
 }) {
   void side;
@@ -465,7 +471,17 @@ function ProfitLossLineTable({ lines, sideLabel, side, signedMoney, onOpenDoc }:
             <TableCell className="text-sm">{l.docType}</TableCell>
             <TableCell>{l.partyName}</TableCell>
             <TableCell className={`text-right tabular-nums text-sm ${l.amount < 0 ? 'text-rose-600' : ''}`}>
-              {signedMoney(l.amount)}
+              {/* v-primary-currency — each document in its own currency;
+                  one in the other currency also shows what it adds to
+                  the totals (converted at its own rate). */}
+              {!l.currency || l.currency === reportCurrency || l.amountInReportCurrency == null
+                ? signedMoney(l.amountInReportCurrency ?? l.amount)
+                : (
+                  <>
+                    {formatCurrencyAmount(l.amount, l.currency)}
+                    <div className="text-[11px] text-gray-400">≈ {signedMoney(l.amountInReportCurrency)}</div>
+                  </>
+                )}
             </TableCell>
           </TableRow>
         ))}

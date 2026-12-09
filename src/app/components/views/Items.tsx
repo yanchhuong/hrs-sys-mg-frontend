@@ -24,6 +24,10 @@ import {
 } from '../ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { usePagination } from '../../hooks/usePagination';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { primaryTotalText, toPrimary, totalInPrimary, type CompanyCurrencyPair } from '../../utils/currencyMath';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+import { compactCurrencyAmount } from '../../utils/compactMoney';
 import { Pagination } from '../common/Pagination';
 import { StatCard } from '../common/StatCard';
 import { InlineTextCell } from '../common/InlineTextCell';
@@ -112,8 +116,9 @@ interface FormState {
   quickType: string;
   /** v-quick-tanks — a Quick Item's max stock; for fuel, the tank size ('' = not set). */
   tankCapacity: string;
-  /** v-item-currency — a Quick Item's price/cost currency (KHR for a new one). */
-  currency: 'USD' | 'KHR';
+  /** v-item-currency — the price/cost currency; any item but a Market
+   *  Based one (v-item-currency-any). A new item starts in the primary. */
+  currency: itemsApi.ItemCurrency;
 }
 
 const EMPTY_FORM: FormState = {
@@ -172,6 +177,41 @@ const DRINK_DEFAULT_MODIFIERS: itemsApi.ModifierGroup[] = [
   },
 ];
 
+/** v-item-currency-any — the same defaults on a riel-priced item:
+ *  M +៛2,000 and L +៛4,000 instead of +$0.50 / +$1.00; on a won-priced
+ *  one M +₩500 and L +₩1,000. */
+function drinkDefaultModifiers(currency?: string | null): itemsApi.ModifierGroup[] {
+  const per = currency === 'KHR' ? 4000 : currency === 'KRW' ? 1000 : 0;
+  if (!per) return DRINK_DEFAULT_MODIFIERS;
+  return DRINK_DEFAULT_MODIFIERS.map(g => ({
+    ...g,
+    options: g.options.map(o => ({ ...o, priceAdj: Math.round(o.priceAdj * per) })),
+  }));
+}
+
+/** A riel / won modifier delta is whole units, and may be negative. */
+const SIGNED_WHOLE = { int: 12, dec: 0, signed: true } as const;
+
+/** v-single-currency-tenants — the currencies an item can be priced in
+ *  at this company: its primary and secondary when riel or won, and
+ *  dollars always (primary first); plus the item's own currency when it
+ *  is an older one outside that set. */
+function itemCurrencyChoices(
+  company: { primary: string; secondary: string | null },
+  current?: string | null,
+): itemsApi.ItemCurrency[] {
+  const out: itemsApi.ItemCurrency[] = [];
+  for (const c of [company.primary, company.secondary, 'USD', current]) {
+    if ((c === 'USD' || c === 'KHR' || c === 'KRW') && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+/** The currency chip labels. */
+const ITEM_CURRENCY_LABEL: Record<itemsApi.ItemCurrency, string> = {
+  USD: 'USD ($)', KHR: 'KHR (៛)', KRW: 'KRW (₩)',
+};
+
 
 /* -------------------------------------------------------------------------- */
 /* Inline "Receive Stock" popover — anchored to the + button in each row's    */
@@ -209,6 +249,12 @@ function ReceiveStockPopover({
   const [cost, setCost] = useState<string>('');
   const [price, setPrice] = useState<string>('');
   const [busy, setBusy] = useState(false);
+  // v-items-primary — the cost and price are in the item's currency;
+  // the labels say so when that is not the company's primary.
+  const ccy = usePrimaryCurrency();
+  const ownCur = itemsApi.itemCurrencyOf(item.currency);
+  const curNote = ccy.known && ownCur !== ccy.primary ? ` (${ownCur})` : '';
+  const ownWhole = isWholeUnitCurrency(ownCur);
 
   // Reset every time the popover opens so a previous partial entry
   // doesn't carry over. Pre-fill Cost / Selling Price with the item's
@@ -352,21 +398,23 @@ function ReceiveStockPopover({
                 with the item's current values; leave as-is to skip. */}
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs">New Cost</Label>
+                <Label className="text-xs">New Cost{curNote}</Label>
                 <NumericInput
                   value={cost}
                   onChange={setCost}
-                  placeholder="0.00"
+                  decimals={ownWhole ? 0 : 2}
+                  placeholder={ownWhole ? '0' : '0.00'}
                   className="h-8 text-sm tabular-nums"
                   disabled={busy}
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Selling Price</Label>
+                <Label className="text-xs">Selling Price{curNote}</Label>
                 <NumericInput
                   value={price}
                   onChange={setPrice}
-                  placeholder="0.00"
+                  decimals={ownWhole ? 0 : 2}
+                  placeholder={ownWhole ? '0' : '0.00'}
                   className="h-8 text-sm tabular-nums"
                   disabled={busy}
                 />
@@ -719,6 +767,7 @@ function RowModifiersPopover({
               groups={groups}
               onChange={setGroups}
               disabled={busy}
+              currency={item.currency}
             />
           </div>
           <DialogFooter className="gap-2">
@@ -785,6 +834,8 @@ export function Items() {
     totalRetailValue: number;
     /** v-item-currency — the same over KHR items, kept apart. */
     totalRetailValueKhr: number;
+    /** v-single-currency-tenants — and over KRW items. */
+    totalRetailValueKrw: number;
   } | null>(null);
   const CATALOG_MAX = 1000;
   const [loading, setLoading] = useState(false);
@@ -908,8 +959,15 @@ export function Items() {
   const [usageSettingsOpen, setUsageSettingsOpen] = useState(false);
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
-  /** v-item-currency — the form's prices are riel (a KHR Quick Item). */
-  const formKhr = !form.goldTitle && form.quick && form.currency === 'KHR';
+  const formCcy = usePrimaryCurrency();
+  /** v-item-currency — the form's price currency (a gold item is USD). */
+  const formCur: itemsApi.ItemCurrency = form.goldTitle ? 'USD' : form.currency;
+  /** v-single-currency-tenants — riel / won prices are whole units. */
+  const formWhole = isWholeUnitCurrency(formCur);
+  /** v-items-primary — " (USD)" / " (KHR)" / " (KRW)" on the price labels
+   *  whenever the item is not priced in the company's primary currency,
+   *  so riel is never typed into a dollar field. */
+  const formCurNote = formWhole || (formCcy.known && formCur !== formCcy.primary) ? ` (${formCur})` : '';
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<itemsApi.Item | null>(null);
 
@@ -942,6 +1000,7 @@ export function Items() {
         totalStock:      Number(first.totalStock ?? 0),
         totalRetailValue: Number(first.totalRetailValue ?? 0),
         totalRetailValueKhr: Number(first.totalRetailValueKhr ?? 0),
+        totalRetailValueKrw: Number(first.totalRetailValueKrw ?? 0),
       });
       setLoading(false);
       setTimeout(() => {
@@ -996,11 +1055,14 @@ export function Items() {
   // Range bounds — derived from the loaded rows so a tenant with $2
   // items and one $2000 outlier sees a sensible full-width slider.
   // Ceil / floor by 1 so bounds always land on whole units.
+  // v-item-currency-any — items are priced in dollars or riel, so the
+  // range runs in the company's primary currency. An item with no rate
+  // to convert it has no place on the range.
   const priceBounds = useMemo<[number, number]>(() => {
-    const prices = rows.map(r => r.unitPrice ?? 0);
+    const prices = rows.map(r => itemPriceInPrimary(r, formCcy)).filter((p): p is number => p != null);
     const hi = prices.length ? Math.ceil(Math.max(...prices)) : 100;
     return [0, Math.max(hi, 1)];
-  }, [rows]);
+  }, [rows, formCcy]);
   const stockBounds = useMemo<[number, number]>(() => {
     const qtys = rows.map(r => r.stockQty ?? 0);
     const lo = qtys.length ? Math.floor(Math.min(0, ...qtys)) : 0;
@@ -1036,8 +1098,8 @@ export function Items() {
         if (imageFilter === 'no'  &&  hasImage) return false;
       }
       if (priceRange) {
-        const price = r.unitPrice ?? 0;
-        if (price < priceRange[0] || price > priceRange[1]) return false;
+        const price = itemPriceInPrimary(r, formCcy);
+        if (price == null || price < priceRange[0] || price > priceRange[1]) return false;
       }
       if (stockRange) {
         const stk = r.stockQty ?? 0;
@@ -1045,7 +1107,7 @@ export function Items() {
       }
       return true;
     });
-  }, [rows, categoryFilter, stockIoFilter, activeFilter, imageFilter, priceRange, stockRange, pickedItemId]);
+  }, [rows, categoryFilter, stockIoFilter, activeFilter, imageFilter, priceRange, stockRange, pickedItemId, formCcy]);
 
   // Distinct category options for the dropdown — derived from the
   // items currently on the page so a tenant's custom labels (e.g.
@@ -1099,15 +1161,18 @@ export function Items() {
   // shelf I'm looking at right now worth?". Reads unitCost /
   // unitPrice / stockQty — same fields the row cells render.
   const totals = useMemo(() => {
-    let cost = 0, price = 0, qty = 0, active = 0, outOfStock = 0, costKhr = 0, priceKhr = 0;
+    let cost = 0, price = 0, qty = 0, active = 0, outOfStock = 0, costKhr = 0, priceKhr = 0, costKrw = 0, priceKrw = 0;
     for (const r of filtered) {
       // v-not-tracked — stock figures count tracked items only, as the
       // server's do: an untracked item's number isn't kept up to date.
       const q = r.deductionEnabled ? Number(r.stockQty ?? 0) : 0;
-      // v-item-currency — riel items are summed apart, never into dollars.
+      // v-item-currency — riel and won items are summed apart, never into dollars.
       if (r.currency === 'KHR') {
         costKhr  += q * Number(r.unitCost  ?? 0);
         priceKhr += q * Number(r.unitPrice ?? 0);
+      } else if (r.currency === 'KRW') {
+        costKrw  += q * Number(r.unitCost  ?? 0);
+        priceKrw += q * Number(r.unitPrice ?? 0);
       } else {
         cost  += q * Number(r.unitCost  ?? 0);
         price += q * Number(r.unitPrice ?? 0);
@@ -1122,13 +1187,34 @@ export function Items() {
         outOfStock += 1;
       }
     }
-    return { cost, price, qty, active, outOfStock, costKhr, priceKhr };
+    return { cost, price, qty, active, outOfStock, costKhr, priceKhr, costKrw, priceKrw };
   }, [filtered]);
   // Total Cost has no server-side figure, so it is only trustworthy
   // once every row is loaded (or when the tiles already follow the
   // client-side filter, like every other tile does).
   const costTileComplete = tilesUseFiltered || serverTotals == null
     || rows.length >= serverTotals.totalElements;
+  // v-primary-currency-everywhere — Total Cost / Total Price in the
+  // company's primary currency: dollar and riel items converted at the
+  // company rate, the other currency on the second line.
+  const ccy = usePrimaryCurrency();
+  // v-items-primary — money that could not be converted (no rate saved
+  // for that currency) is listed apart on the tile; the hint says why.
+  const noRateHint = (sums: Record<string, number | null | undefined>) => {
+    const apart = Object.keys(totalInPrimary(sums, ccy).apart);
+    if (apart.length === 0) return undefined;
+    const names = apart.map(c => (c === 'KHR' ? 'riel' : c === 'KRW' ? 'won' : 'dollar')).join(' and ');
+    return `No exchange rate for ${names} items — set one in Accounting settings to convert them.`;
+  };
+  // v-single-currency-tenants — dollar, riel and won sums, each kept apart.
+  const costSums = { USD: totals.cost, KHR: totals.costKhr, KRW: totals.costKrw };
+  const priceSums = tilesUseFiltered || !serverTotals
+    ? { USD: totals.price, KHR: totals.priceKhr, KRW: totals.priceKrw }
+    : { USD: serverTotals.totalRetailValue, KHR: serverTotals.totalRetailValueKhr, KRW: serverTotals.totalRetailValueKrw };
+  const costApartHint = noRateHint(costSums);
+  const priceApartHint = noRateHint(priceSums);
+  const costTile = primaryTotalText(costSums, ccy, compactCurrencyAmount);
+  const priceTile = primaryTotalText(priceSums, ccy, compactCurrencyAmount);
   // v-items-pagesize-15 — 15 per page keeps the row height above the
   // fold on a 1080p screen and shrinks the initial image payload (the
   // <img loading="lazy"> tag below only helps for rows below the fold).
@@ -1179,7 +1265,9 @@ export function Items() {
       return;
     }
     setEditing(null);
-    setForm(EMPTY_FORM);
+    // v-item-currency-any — a new item is priced in the company's primary
+    // when that is riel or won, else in dollars.
+    setForm({ ...EMPTY_FORM, currency: itemsApi.itemCurrencyOf(formCcy.primary) });
     setDialogOpen(true);
   };
   const openEdit = async (row: itemsApi.Item) => {
@@ -1221,7 +1309,7 @@ export function Items() {
       quick: !!it.quick,
       quickType: it.quickType ?? '',
       tankCapacity: it.tankCapacity != null ? String(it.tankCapacity) : '',
-      currency: it.currency === 'KHR' ? 'KHR' : 'USD',
+      currency: itemsApi.itemCurrencyOf(it.currency),
       // Weight is stored in chi; shown in the unit it was saved in.
       weight: it.weightChi != null ? String(marketApi.chiInUnit(Number(it.weightChi), marketApi.goldUnitOf(it.unit))) : '',
       weightUnit: marketApi.goldUnitOf(it.unit),
@@ -1296,8 +1384,8 @@ export function Items() {
         ...(!goldTitle && form.quick && form.quickType ? { quickType: form.quickType } : {}),
         // v-quick-tanks — a Quick Item's max stock; '' clears it (0).
         ...(!goldTitle && form.quick ? { tankCapacity: Number(form.tankCapacity) || 0 } : {}),
-        // v-item-currency — KHR on a Quick Item only; everything else USD.
-        currency: !goldTitle && form.quick ? form.currency : 'USD',
+        // v-item-currency-any — any item but a Market Based one (USD).
+        currency: goldTitle ? 'USD' : form.currency,
         // V265 — send the full ordered list; the BE derives imageUrl
         // from imageUrls[0] so legacy readers keep working. An empty
         // array clears every image.
@@ -1687,18 +1775,16 @@ export function Items() {
               already show catalogue-wide figures — show "—" instead of
               a number that disagrees with its neighbours. */}
           <StatCard label="Total Cost" icon={Coins} tone="green"
-            hint={costTileComplete ? undefined : 'Shown once the full item list has loaded.'}
-            value={costTileComplete ? `$${totals.cost.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '—'}
-            sub={costTileComplete && totals.costKhr > 0 ? `៛ ${totals.costKhr.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : undefined} />
+            hint={costTileComplete ? costApartHint : 'Shown once the full item list has loaded.'}
+            value={costTileComplete ? costTile.value : '—'}
+            sub={costTileComplete ? costTile.sub : undefined} />
           {/* Price x quantity whichever figure is shown. The server's sum of
               unit prices counted an out-of-stock item at its price, so the
               unfiltered tile disagreed with In stock + Out. */}
           <StatCard label="Total Price" icon={Tag} tone="blue"
-            value={`$${(tilesUseFiltered ? totals.price : (serverTotals?.totalRetailValue ?? totals.price)).toLocaleString('en-US', { maximumFractionDigits: 2 })}`}
-            sub={(() => {
-              const khr = tilesUseFiltered ? totals.priceKhr : (serverTotals?.totalRetailValueKhr ?? totals.priceKhr);
-              return khr > 0 ? `៛ ${khr.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : undefined;
-            })()} />
+            hint={priceApartHint}
+            value={priceTile.value}
+            sub={priceTile.sub} />
           <StatCard label="Total Stock (QTY)" icon={Package} tone="amber"
             value={(tilesUseFiltered ? totals.qty : (serverTotals?.totalStock ?? totals.qty)).toLocaleString('en-US', { maximumFractionDigits: 3 })} />
         </div>
@@ -1786,7 +1872,7 @@ export function Items() {
                       >
                         <span>
                           {priceRange
-                            ? `Price: $${priceRange[0].toLocaleString()} – $${priceRange[1].toLocaleString()}`
+                            ? `Price: ${formatCurrencyAmount(priceRange[0], formCcy.primary)} – ${formatCurrencyAmount(priceRange[1], formCcy.primary)}`
                             : '+ Price'}
                         </span>
                         {priceRange && (
@@ -1805,7 +1891,7 @@ export function Items() {
                       <div className="flex justify-between items-baseline text-xs text-gray-600 mb-2">
                         <Label className="text-xs">Price range</Label>
                         <span className="tabular-nums text-gray-500">
-                          ${effPrice[0].toLocaleString()} – ${effPrice[1].toLocaleString()}
+                          {formatCurrencyAmount(effPrice[0], formCcy.primary)} – {formatCurrencyAmount(effPrice[1], formCcy.primary)}
                         </span>
                       </div>
                       <Slider
@@ -2152,7 +2238,7 @@ export function Items() {
                           />
                         </TableCell>
                         <TableCell className="text-right tabular-nums text-gray-600">
-                          {fmtItemMoney(it.unitCost, it.currency)}
+                          {itemMoneyCell(it.unitCost, it.currency, ccy)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {it.goldTitle && (
@@ -2162,7 +2248,7 @@ export function Items() {
                               Gold
                             </span>
                           )}
-                          {fmtItemMoney(it.unitPrice, it.currency)}
+                          {itemMoneyCell(it.unitPrice, it.currency, ccy)}
                         </TableCell>
                         <TableCell className={`text-right tabular-nums ${it.deductionEnabled && onHand <= 0 ? 'text-rose-700 font-medium' : ''}`}>
                           {/* v-items-receive-inline — Receive-stock
@@ -2532,20 +2618,20 @@ export function Items() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs text-gray-600 justify-end">Cost Price{formKhr ? ' (KHR)' : ''}</Label>
+                <Label className="text-xs text-gray-600 justify-end">Cost Price{formCurNote}</Label>
                 <NumericInput
                   value={form.unitCost}
-                  decimals={formKhr ? 0 : 2}
+                  decimals={formWhole ? 0 : 2}
                   onChange={v => setForm({ ...form, unitCost: v })}
                 />
               </div>
               {/* A gold item's selling price is in its Information panel above. */}
               {!form.goldTitle && (
                 <div className="space-y-1.5">
-                  <Label className="text-xs text-gray-600 justify-end">Selling Price{formKhr ? ' (KHR)' : ''}</Label>
+                  <Label className="text-xs text-gray-600 justify-end">Selling Price{formCurNote}</Label>
                   <NumericInput
                     value={form.unitPrice}
-                    decimals={formKhr ? 0 : 2}
+                    decimals={formWhole ? 0 : 2}
                     onChange={v => setForm({ ...form, unitPrice: v })}
                   />
                 </div>
@@ -2748,6 +2834,7 @@ export function Items() {
                 groups={form.modifierGroups}
                 onChange={g => setForm({ ...form, modifierGroups: g })}
                 disabled={saving}
+                currency={formCur}
               />
             )}
           </div>
@@ -2800,12 +2887,17 @@ export function Items() {
  * =================================================================== */
 
 function ModifiersEditor({
-  groups, onChange, disabled,
+  groups, onChange, disabled, currency,
 }: {
   groups: itemsApi.ModifierGroup[];
   onChange: (next: itemsApi.ModifierGroup[]) => void;
   disabled?: boolean;
+  /** v-item-currency-any — the item's currency; a riel item's deltas are
+   *  riel, a won item's won. */
+  currency?: string | null;
 }) {
+  const whole = isWholeUnitCurrency(currency);
+  const adjSymbol = currency === 'KHR' ? '±៛' : currency === 'KRW' ? '±₩' : '±$';
   const setGroup = (idx: number, patch: Partial<itemsApi.ModifierGroup>) =>
     onChange(groups.map((g, i) => (i === idx ? { ...g, ...patch } : g)));
   const setOption = (gi: number, oi: number, patch: Partial<itemsApi.ModifierOption>) =>
@@ -2852,7 +2944,7 @@ function ModifiersEditor({
         <div className="flex-1 min-w-0 flex justify-end gap-1.5 overflow-x-auto hover-scroll-x [&>*]:shrink-0">
           {groups.length === 0 && (
             <Button type="button" variant="outline" size="sm" className="h-7 text-xs"
-              onClick={() => onChange(DRINK_DEFAULT_MODIFIERS)} disabled={disabled}>
+              onClick={() => onChange(drinkDefaultModifiers(currency))} disabled={disabled}>
               Use Size + Sugar defaults
             </Button>
           )}
@@ -2899,11 +2991,11 @@ function ModifiersEditor({
                     disabled={disabled}
                     maxLength={32}
                   />
-                  <span className="text-xs text-gray-500">±$</span>
+                  <span className="text-xs text-gray-500">{adjSymbol}</span>
                   <Input
-                    type="number" step="0.01"
+                    type="number" step={whole ? '100' : '0.01'}
                     value={o.priceAdj}
-                    onChange={e => setOption(gi, oi, { priceAdj: parseFloat(maskNumber(e.target.value, NUM.signedMoney)) || 0 })}
+                    onChange={e => setOption(gi, oi, { priceAdj: parseFloat(maskNumber(e.target.value, whole ? SIGNED_WHOLE : NUM.signedMoney)) || 0 })}
                     className="h-7 text-sm w-20 text-right"
                     disabled={disabled}
                   />
@@ -3026,13 +3118,29 @@ function pickerOptions(names: string[], current: string) {
  * The Market Based tab shows once the company has a USD gold price (or the
  * item already follows one), as on mobile; the other two always show.
  */
-/** v-item-currency — a price or cost in the row's currency: "12.50" for
- *  dollars (the column header carries no symbol), "៛ 4,500" for riel. */
-function fmtItemMoney(n: number | null | undefined, currency: string | null | undefined): string {
+/** v-items-primary — a price or cost cell in the company's primary
+ *  currency, symbol shown ("៛ 3,690"), with the item's own price under it
+ *  in grey ("$0.90") when it is priced in the other currency. With no
+ *  rate to convert at, the item's own price stays, symbol shown. */
+/** v-item-currency-any — an item's selling price in the company's
+ *  primary currency; null when there is no rate to convert it. */
+function itemPriceInPrimary(r: itemsApi.Item, ccy: CompanyCurrencyPair): number | null {
+  const own = itemsApi.itemCurrencyOf(r.currency);
+  const p = r.unitPrice ?? 0;
+  return own === ccy.primary ? p : toPrimary(p, own, ccy);
+}
+
+function itemMoneyCell(n: number | null | undefined, currency: string | null | undefined, ccy: CompanyCurrencyPair) {
+  const own = itemsApi.itemCurrencyOf(currency);
   const v = Number(n ?? 0);
-  return currency === 'KHR'
-    ? `៛ ${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
-    : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const p = own === ccy.primary ? null : toPrimary(v, own, ccy);
+  if (p == null) return formatCurrencyAmount(v, own);
+  return (
+    <>
+      <div>{formatCurrencyAmount(p, ccy.primary)}</div>
+      <div className="text-[10px] text-gray-400">{formatCurrencyAmount(v, own)}</div>
+    </>
+  );
 }
 
 function MarketBasedFields({ form, setForm, goldPrices, quickTypes, editingId, quickOnly, category }: {
@@ -3067,6 +3175,8 @@ function MarketBasedFields({ form, setForm, goldPrices, quickTypes, editingId, q
     });
   };
   const hasMarket = options.length > 0 || !!form.goldTitle;
+  const ccy = usePrimaryCurrency();
+  const currencyChoices = itemCurrencyChoices(ccy, form.currency);
   const market = !!form.goldTitle;
   const quick = !market && form.quick;
   const g = options.find(p => p.title === form.goldTitle);
@@ -3141,15 +3251,18 @@ function MarketBasedFields({ form, setForm, goldPrices, quickTypes, editingId, q
         </div>
       )}
 
-      {/* v-item-currency — a Quick Item is priced in riel or dollars. */}
-      {quick && (
+      {/* v-item-currency-any — any item but a Market Based one is priced in
+          dollars or the company's riel / won, the primary first. A
+          dollar-only company sees no choice (unless the item already is in
+          riel or won). */}
+      {!market && (currencyChoices.length > 1 || form.currency !== 'USD') && (
         <div className="space-y-1.5">
           <p className={label}>Currency</p>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Currency">
-            {(['KHR', 'USD'] as const).map(c => (
+            {currencyChoices.map(c => (
               <button key={c} type="button" role="radio" aria-checked={form.currency === c} className={chip(form.currency === c)}
                 onClick={() => setForm({ ...form, currency: c })}>
-                {c === 'KHR' ? 'KHR (៛)' : 'USD ($)'}
+                {ITEM_CURRENCY_LABEL[c]}
               </button>
             ))}
           </div>

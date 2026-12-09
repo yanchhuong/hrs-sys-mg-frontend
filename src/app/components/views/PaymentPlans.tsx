@@ -31,12 +31,13 @@ import { ListEmpty, ListError } from '../common/ListStates';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { useI18n } from '../../i18n/I18nContext';
-import { formatMoney } from '../../utils/format';
 import * as paymentPlansApi from '../../api/paymentPlans';
 import * as customersApi from '../../api/customers';
 import * as invoicesApi from '../../api/invoices';
 import { PaymentPlanDetailDialog } from '../common/PaymentPlanDetailDialog';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { usePrimaryCurrency, usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
+import { amountText } from '../common/PaymentCurrencyFields';
 
 type PlanRow = paymentPlansApi.PaymentPlan;
 
@@ -49,6 +50,7 @@ const PLAN_TYPE_BADGE: Record<string, string> = {
 };
 
 export function PaymentPlans() {
+  const money = usePrimaryMoney();
   const { canCreate, canUpdate, canDelete } = useAuth();
   const { formatDate } = useDateFormat();
   // v-page-title-i18n — header follows the sidebar leaf label so
@@ -348,16 +350,16 @@ export function PaymentPlans() {
                             <div>
                               <div className="text-gray-800">{it.name}</div>
                               {it.price != null && (
-                                <div className="text-[11px] text-gray-500 tabular-nums">${Number(it.price).toFixed(2)}</div>
+                                <div className="text-[11px] text-gray-500 tabular-nums">{money(Number(it.price))}</div>
                               )}
                             </div>
                           );
                         })()
                       ) : <span className="text-gray-300">—</span>}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">${formatMoney(p.totalAmount)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-green-700">${formatMoney(p.totalPaid)}</TableCell>
-                    <TableCell className="text-right tabular-nums font-medium">${formatMoney(p.outstanding)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{money(p.totalAmount)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-green-700">{money(p.totalPaid)}</TableCell>
+                    <TableCell className="text-right tabular-nums font-medium">{money(p.outstanding)}</TableCell>
                     <TableCell className="text-sm text-gray-700 whitespace-nowrap">
                       {p.startDate ? formatDate(p.startDate) : <span className="text-gray-300">—</span>}
                     </TableCell>
@@ -384,7 +386,7 @@ export function PaymentPlans() {
                       {p.nextDueDate ? (
                         <div>
                           <div className="text-gray-700">{formatDate(p.nextDueDate)}</div>
-                          <div className="text-[11px] text-gray-500 tabular-nums">${formatMoney(p.nextDueAmount ?? 0)}</div>
+                          <div className="text-[11px] text-gray-500 tabular-nums">{money(p.nextDueAmount ?? 0)}</div>
                         </div>
                       ) : <span className="text-gray-300">—</span>}
                     </TableCell>
@@ -444,6 +446,11 @@ function CreatePlanDialogContent({
   invoices: invoicesApi.Invoice[];
   onSaved: () => void;
 }) {
+  const money = usePrimaryMoney();
+  // Plan amounts are in the company's primary: riel / won fill in as
+  // whole units ("41000"), dollars with cents ("12.50").
+  const { primary } = usePrimaryCurrency();
+  const amt = (n: number) => amountText(n, primary);
   const [customerId, setCustomerId] = useState('');
   const [invoiceId, setInvoiceId] = useState('');
   const [planType, setPlanType] = useState<paymentPlansApi.PlanType>('installment');
@@ -612,14 +619,15 @@ function CreatePlanDialogContent({
       setAmountMaster('regular');
       setRegularPay(String(sum));
       const n = Number(numberOfTerms) || 0;
-      setTotalAmount(n > 0 ? (sum * n).toFixed(2) : '');
+      setTotalAmount(amt(n > 0 ? sum * n : 0));
     } else {
       // Installment / loan / tuition / custom: option = one-shot
       // contribution. Total sums the picks, Regular derives from it.
       setAmountMaster('total');
       setTotalAmount(String(sum));
     }
-  }, [numberOfTerms]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [numberOfTerms, primary]);
 
   /** Direct handlers — the sync between Total and Regular Pay
    *  happens INSIDE the onChange, not via useEffect, so every
@@ -631,7 +639,7 @@ function CreatePlanDialogContent({
     const t = Number(v) || 0;
     const d = Number(downPayment) || 0;
     const per = computePerTerm(Math.max(0, t - d));
-    setRegularPay(per > 0 ? per.toFixed(2) : '');
+    setRegularPay(amt(per));
   };
   const setRegularPayFromUser = (v: string) => {
     setAmountMaster('regular');
@@ -639,7 +647,7 @@ function CreatePlanDialogContent({
     const p = Number(v) || 0;
     const principal = computeFinancedFromPerTerm(p);
     const d = Number(downPayment) || 0;
-    setTotalAmount(principal > 0 ? (principal + d).toFixed(2) : '');
+    setTotalAmount(amt(principal > 0 ? principal + d : 0));
   };
   const setDownPaymentFromUser = (v: string) => {
     setDownPayment(v);
@@ -648,11 +656,11 @@ function CreatePlanDialogContent({
     if (amountMaster === 'total') {
       const t = Number(totalAmount) || 0;
       const per = computePerTerm(Math.max(0, t - (Number(v) || 0)));
-      setRegularPay(per > 0 ? per.toFixed(2) : '');
+      setRegularPay(amt(per));
     } else {
       const p = Number(regularPay) || 0;
       const principal = computeFinancedFromPerTerm(p);
-      setTotalAmount(principal > 0 ? (principal + (Number(v) || 0)).toFixed(2) : '');
+      setTotalAmount(amt(principal > 0 ? principal + (Number(v) || 0) : 0));
     }
   };
 
@@ -678,12 +686,12 @@ function CreatePlanDialogContent({
   useEffect(() => {
     if (amountMaster === 'total') {
       const per = computePerTerm(financed);
-      setRegularPay(per > 0 ? per.toFixed(2) : '');
+      setRegularPay(amt(per));
     } else {
       const p = Number(regularPay) || 0;
       const principal = computeFinancedFromPerTerm(p);
       const d = Number(downPayment) || 0;
-      setTotalAmount(principal > 0 ? (principal + d).toFixed(2) : '');
+      setTotalAmount(amt(principal > 0 ? principal + d : 0));
     }
     // regularPay + totalAmount + financed are intentionally OUT of the
     // deps — they'd cause the effect to run on every keystroke, and
@@ -870,7 +878,7 @@ function CreatePlanDialogContent({
               value: i.id,
               label: i.name,
               secondary: [
-                i.price != null ? `$${Number(i.price).toFixed(2)}` : null,
+                i.price != null ? money(Number(i.price)) : null,
                 (i.options?.filter(o => o.active).length ?? 0) > 0
                   ? `${i.options.filter(o => o.active).length} option${i.options.filter(o => o.active).length === 1 ? '' : 's'}`
                   : null,
@@ -949,7 +957,7 @@ function CreatePlanDialogContent({
                       <span className="truncate">{o.name}</span>
                     </span>
                     <span className="tabular-nums text-gray-700 shrink-0">
-                      {o.price == null ? '—' : `$${Number(o.price).toFixed(2)}`}
+                      {o.price == null ? '—' : money(Number(o.price))}
                     </span>
                   </label>
                 );
@@ -960,8 +968,8 @@ function CreatePlanDialogContent({
                 Picked: <span className="font-medium text-gray-700">{pickedOptionsList.map(o => o.name).join(', ')}</span>
                 {' · '}
                 {planType === 'rental'
-                  ? <>Regular Pay auto-set to <span className="tabular-nums">${regularPay || '0'}</span> · Total = Regular × Terms</>
-                  : <>Total auto-set to <span className="tabular-nums">${totalAmount || '0'}</span></>}
+                  ? <>Regular Pay auto-set to <span className="tabular-nums">{money(Number(regularPay) || 0)}</span> · Total = Regular × Terms</>
+                  : <>Total auto-set to <span className="tabular-nums">{money(Number(totalAmount) || 0)}</span></>}
               </div>
             )}
           </div>
@@ -1093,11 +1101,11 @@ function CreatePlanDialogContent({
         <div className="col-span-2 rounded-md border bg-emerald-50/40 p-3 text-sm space-y-1">
           <div className="flex justify-between">
             <span className="text-gray-600">Financed Amount:</span>
-            <span className="font-semibold tabular-nums">${formatMoney(financed)}</span>
+            <span className="font-semibold tabular-nums">{money(financed)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-600">Approx. per term:</span>
-            <span className="font-semibold tabular-nums text-emerald-700">${formatMoney(perTermPreview)}</span>
+            <span className="font-semibold tabular-nums text-emerald-700">{money(perTermPreview)}</span>
           </div>
           <div className="text-[11px] text-gray-500 inline-flex items-center gap-1">
             <Calendar className="h-3 w-3" />

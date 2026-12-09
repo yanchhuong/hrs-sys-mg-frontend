@@ -21,6 +21,10 @@ import { toast } from 'sonner';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
 import { DateInput } from '../common/DateInput';
 import { NumericInput } from '../common/NumericInput';
+import {
+  PaymentCurrencyButtons, PaymentRateField, paymentRateText,
+  useDefaultedPaymentAmount, usePaymentCurrency,
+} from '../common/PaymentCurrencyFields';
 import { TableRowsSkeleton } from '../common/LoadingSkeletons';
 import * as invoicesApi from '../../api/invoices';
 import * as paymentsApi from '../../api/payments';
@@ -33,6 +37,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { statusBadgeClass } from '../../utils/statusTones';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+import { convertAmount } from '../../utils/currencyMath';
 
 /**
  * Read-only encounter detail (v-encounters-first-class). Bundles the
@@ -171,25 +177,25 @@ export function EncounterDetailDialog({
   }, [enc]);
 
   // Paid, in the encounter's own currency. Receipts can be taken in
-  // USD or KHR, so each one is converted with the rate captured on the
-  // encounter (USD -> KHR) instead of adding riel and dollars into one
-  // number. Without a rate an other-currency receipt can't be
-  // converted, so it is left out rather than counted at face value.
+  // USD, KHR or KRW, so each one is converted with its own rate
+  // (v-payment-rate), else the rate captured on the encounter, instead
+  // of adding riel and dollars into one number. Without a rate an
+  // other-currency receipt can't be converted, so it is left out rather
+  // than counted at face value.
   const totalPaid = useMemo(() => {
     const cur  = enc?.currency ?? 'USD';
     const rate = enc?.exchangeRate || 0;
     return payments.reduce((s, p) => {
       const signed = p.direction === 'debit' ? -p.amount : p.amount;
-      if ((p.currency ?? 'USD') === cur) return s + signed;
-      if (rate <= 0) return s;
-      // KHR receipt on a USD encounter -> divide; USD on a KHR one -> multiply.
-      return s + (p.currency === 'KHR' ? signed / rate : signed * rate);
+      const v = convertAmount(signed, p.currency ?? 'USD', cur, p.exchangeRate || rate);
+      return v == null ? s : s + v;
     }, 0);
   }, [payments, enc?.currency, enc?.exchangeRate]);
   const remain = enc ? Math.max(0, enc.total - totalPaid) : 0;
 
+  // "$12.50", "៛ 120,000", "₩ 1,300" — riel and won in whole units.
   const fmtMoney = (n: number, currency = enc?.currency ?? 'USD') =>
-    `${currency} ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    formatCurrencyAmount(n, currency);
 
   const doVoid = async () => {
     if (!enc) return;
@@ -490,47 +496,7 @@ function PaymentsBlock({ encounter, payments, onChanged, fmtMoney, formatDate, r
   remain: number;
 }) {
   const [showForm, setShowForm]   = useState(false);
-  const [amount, setAmount]       = useState('');
-  const [currency, setCurrency]   = useState<paymentsApi.PaymentCurrency>('USD');
-  const [method, setMethod]       = useState<paymentsApi.PaymentMethod>('cash');
-  const [referenceNo, setReferenceNo] = useState('');
-  const [payDate, setPayDate]     = useState(() => fnsFormat(new Date(), 'yyyy-MM-dd'));
-  const [saving, setSaving]       = useState(false);
-
-  useEffect(() => {
-    // Prefill the currency to the encounter's own so the receptionist
-    // doesn't have to re-pick on every payment.
-    setCurrency((encounter.currency === 'KHR' ? 'KHR' : 'USD') as paymentsApi.PaymentCurrency);
-    setAmount(remain > 0 ? remain.toFixed(2) : '');
-  }, [encounter.currency, encounter.id, remain, showForm]);
-
   const canRecord = encounter.status !== 'void' && encounter.status !== 'paid';
-
-  const submit = async () => {
-    const amt = parseFloat(amount);
-    if (!(amt > 0)) { toast.error('Enter a payment amount greater than zero'); return; }
-    setSaving(true);
-    try {
-      await paymentsApi.create({
-        invoiceId: encounter.id,
-        amount: amt,
-        currency,
-        method,
-        direction: 'credit',
-        paymentDate: payDate,
-        referenceNo: referenceNo.trim() || undefined,
-      });
-      toast.success('Payment recorded');
-      setShowForm(false);
-      setAmount('');
-      setReferenceNo('');
-      await onChanged();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to record payment');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   return (
     <div>
@@ -544,6 +510,91 @@ function PaymentsBlock({ encounter, payments, onChanged, fmtMoney, formatDate, r
       </div>
 
       {showForm && (
+        <EncounterPaymentForm
+          encounter={encounter}
+          remain={remain}
+          onCancel={() => setShowForm(false)}
+          onSaved={async () => { setShowForm(false); await onChanged(); }}
+        />
+      )}
+
+      {payments.length === 0 ? (
+        <div className="text-sm text-gray-500 py-3">No payments recorded yet.</div>
+      ) : (
+        <ListTable>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[110px]">Date</TableHead>
+              <TableHead>Method</TableHead>
+              <TableHead>Reference</TableHead>
+              <TableHead className="text-right w-[120px]">Amount</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {payments.map(p => (
+              <TableRow key={p.id}>
+                <TableCell className="text-sm tabular-nums">{formatDate(p.paymentDate)}</TableCell>
+                <TableCell className="text-sm capitalize">{p.method}</TableCell>
+                <TableCell className="text-sm text-gray-600">{p.referenceNo || '—'}</TableCell>
+                <TableCell className="text-right tabular-nums text-sm">
+                  {p.direction === 'debit' ? '− ' : ''}{fmtMoney(p.amount, p.currency)}
+                  {paymentRateText(p.exchangeRate) && (
+                    <div className="text-[10px] text-gray-400">{paymentRateText(p.exchangeRate)}</div>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </ListTable>
+      )}
+    </div>
+  );
+}
+
+/** The compact Record Payment form under an encounter. v-payment-rate —
+ *  starts in the company's primary currency; the other one needs its
+ *  own rate; the amount defaults to what is left, in the chosen
+ *  currency. Mounted per open, so every open starts fresh. */
+function EncounterPaymentForm({ encounter, remain, onCancel, onSaved }: {
+  encounter: invoicesApi.Invoice;
+  remain: number;
+  onCancel: () => void;
+  onSaved: () => void | Promise<void>;
+}) {
+  const pay = usePaymentCurrency({ docCurrency: encounter.currency, docRate: encounter.exchangeRate });
+  const currency = pay.currency;
+  const [amount, setAmount]       = useDefaultedPaymentAmount(Math.max(0, remain), pay);
+  const [method, setMethod]       = useState<paymentsApi.PaymentMethod>('cash');
+  const [referenceNo, setReferenceNo] = useState('');
+  const [payDate, setPayDate]     = useState(() => fnsFormat(new Date(), 'yyyy-MM-dd'));
+  const [saving, setSaving]       = useState(false);
+
+  const submit = async () => {
+    const amt = parseFloat(amount);
+    if (!(amt > 0)) { toast.error('Enter a payment amount greater than zero'); return; }
+    if (pay.rateError) { toast.error(pay.rateError); return; }
+    setSaving(true);
+    try {
+      await paymentsApi.create({
+        invoiceId: encounter.id,
+        amount: amt,
+        currency,
+        exchangeRate: pay.exchangeRate,
+        method,
+        direction: 'credit',
+        paymentDate: payDate,
+        referenceNo: referenceNo.trim() || undefined,
+      });
+      toast.success('Payment recorded');
+      await onSaved();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to record payment');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
         <Card className="mb-3">
           <CardContent className="pt-4 space-y-3">
             <div className="grid grid-cols-5 gap-3">
@@ -552,19 +603,13 @@ function PaymentsBlock({ encounter, payments, onChanged, fmtMoney, formatDate, r
                 <NumericInput
                   value={amount}
                   onChange={setAmount}
-                  decimals={currency === 'KHR' ? 0 : 2}
+                  decimals={isWholeUnitCurrency(currency) ? 0 : 2}
                 />
+                {pay.equivalent(Number(amount)) && (
+                  <p className="text-[11px] text-gray-500 tabular-nums">{pay.equivalent(Number(amount))}</p>
+                )}
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Currency</Label>
-                <Select value={currency} onValueChange={v => setCurrency(v as paymentsApi.PaymentCurrency)}>
-                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="USD">USD</SelectItem>
-                    <SelectItem value="KHR">KHR</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <PaymentCurrencyButtons pay={pay} />
               <div className="space-y-1.5">
                 <Label className="text-xs">Method</Label>
                 <Select value={method} onValueChange={v => setMethod(v as paymentsApi.PaymentMethod)}>
@@ -588,42 +633,18 @@ function PaymentsBlock({ encounter, payments, onChanged, fmtMoney, formatDate, r
                 <Input value={referenceNo} onChange={e => setReferenceNo(e.target.value)} placeholder="Txn / receipt no." />
               </div>
             </div>
+            {pay.needsRate && (
+              <div className="max-w-xs">
+                <PaymentRateField pay={pay} />
+              </div>
+            )}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setShowForm(false)} disabled={saving}>Cancel</Button>
-              <Button size="sm" onClick={submit} disabled={saving}>
+              <Button variant="outline" size="sm" onClick={onCancel} disabled={saving}>Cancel</Button>
+              <Button size="sm" onClick={submit} disabled={saving || !!pay.rateError}>
                 {saving ? 'Saving…' : 'Save Payment'}
               </Button>
             </div>
           </CardContent>
         </Card>
-      )}
-
-      {payments.length === 0 ? (
-        <div className="text-sm text-gray-500 py-3">No payments recorded yet.</div>
-      ) : (
-        <ListTable>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-[110px]">Date</TableHead>
-              <TableHead>Method</TableHead>
-              <TableHead>Reference</TableHead>
-              <TableHead className="text-right w-[120px]">Amount</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {payments.map(p => (
-              <TableRow key={p.id}>
-                <TableCell className="text-sm tabular-nums">{formatDate(p.paymentDate)}</TableCell>
-                <TableCell className="text-sm capitalize">{p.method}</TableCell>
-                <TableCell className="text-sm text-gray-600">{p.referenceNo || '—'}</TableCell>
-                <TableCell className="text-right tabular-nums text-sm">
-                  {p.direction === 'debit' ? '− ' : ''}{fmtMoney(p.amount, p.currency)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </ListTable>
-      )}
-    </div>
   );
 }

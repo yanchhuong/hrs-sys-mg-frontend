@@ -33,6 +33,11 @@ export interface DashboardSummary {
   approvals?: { leavePending: number; otPending: number; payrollPending: number };
   payrollMonth?: { month: string; netTotal: string; totalEarnings: string; totalDeductions: string };
   contracts?: { expiringIn30Days: number };
+  /** v-primary-currency — the currency every KPI, trend point and
+   *  activity {@code amount} is in: the company's primary currency
+   *  (pos / accounting / payroll / management). Absent on older
+   *  servers, which meant USD. */
+  currency?: string;
   /** V316 — every category with real widgets shares the {@code kpi}
    *  key on the wire. Each bundle reads only the fields it knows
    *  about; the union keeps TS from complaining while surfaces
@@ -44,7 +49,7 @@ export interface DashboardSummary {
     avgOrderValue?:  number | string;
     todayCustomers?: number;
     todayDiscount?:  number | string;
-    // Accounting (MTD, USD-normalized)
+    // Accounting (MTD, in the summary's currency)
     revenueMtd?: number | string;
     expenseMtd?: number | string;
     profitMtd?:  number | string;
@@ -87,6 +92,8 @@ export interface DashboardSummary {
     customerName: string;
     currency: string;
     total: number | string;
+    /** The ticket total in the summary's currency. */
+    amount?: number | string;
     paymentMethod: string;
     checkedOutAt: string | null;
   }[];
@@ -96,7 +103,10 @@ export interface DashboardSummary {
     kind: 'invoice' | 'bill';
     docNo: string;
     issueDate: string;
+    /** In the summary's currency (the old name; {@code amount} is the
+     *  same value). {@code currency} is the document's own. */
     amountUsd: number | string;
+    amount?: number | string;
     currency: string;
     status: string;
   }[];
@@ -111,6 +121,8 @@ export interface DashboardSummary {
     status: string;
     netSalaryTotal: number | string;
     currency: string;
+    /** The net in the summary's currency. */
+    amount?: number | string;
   }[];
   /** Management-only. Merged feed of accounting / payroll / POS
    *  rows. Positive amountUsd = money in; negative = money out.
@@ -125,6 +137,8 @@ export interface DashboardSummary {
     date: string | null;
     status: string;
     amountUsd?: number | string;
+    /** In the summary's currency; same value as amountUsd. */
+    amount?: number | string;
     priceText?: string;
   }[];
   /** School-only. */

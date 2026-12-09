@@ -26,6 +26,10 @@ import { StatCard } from '../common/StatCard';
 import { ListEmpty, ListError } from '../common/ListStates';
 import { TableBodySkeletonRows } from '../common/LoadingSkeletons';
 import { statusBadgeClass } from '../../utils/statusTones';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+import { amountText } from '../common/PaymentCurrencyFields';
+import { primaryFirst } from '../../utils/currencyMath';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { format as formatLocalDate } from 'date-fns';
 import * as cashAdvancesApi from '../../api/cashAdvances';
 import * as cashAdvancePurposesApi from '../../api/cashAdvancePurposes';
@@ -70,11 +74,8 @@ const COMMON_EXPENSE_CATEGORIES = [
   'hotel', 'taxi', 'meals', 'fuel', 'office_supplies', 'flight', 'parking', 'other',
 ];
 
-function fmtMoney(amt: number, ccy: string): string {
-  if (ccy === 'KHR') return `៛ ${amt.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
-  if (ccy === 'USD') return `$${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `${ccy} ${amt.toLocaleString('en-US')}`;
-}
+/** Shared formatter: ៛ / ₩ without decimals, $ with two, "− " for negatives. */
+const fmtMoney = (amt: number, ccy: string): string => formatCurrencyAmount(amt, ccy);
 
 /**
  * Cash Flow → Cash Advance. List + detail dialog (V158).
@@ -86,6 +87,7 @@ function fmtMoney(amt: number, ccy: string): string {
  */
 export function CashAdvances() {
   const { formatDate } = useDateFormat();
+  const ccy = usePrimaryCurrency();
   const { t } = useI18n();
   const { canCreate, canUpdate } = useAuth();
   const [rows, setRows] = useState<cashAdvancesApi.CashAdvance[]>([]);
@@ -165,8 +167,12 @@ export function CashAdvances() {
       b.balance += Number(r.balance) || 0;
       acc.set(r.currency, b);
     }
-    return Array.from(acc.entries()).map(([currency, b]) => ({ currency, ...b }));
-  }, [visibleRows]);
+    // Primary-currency row first, then the secondary.
+    const order = primaryFirst(ccy);
+    return Array.from(acc.entries())
+      .sort(([a], [b]) => order(a, b))
+      .map(([currency, b]) => ({ currency, ...b }));
+  }, [visibleRows, ccy]);
 
   return (
     <div className="space-y-6">
@@ -449,14 +455,23 @@ function CashAdvanceFormDialog({
   /** Ordered approver user ids; '' is a row added but not yet picked. */
   const [approvers, setApprovers] = useState<string[]>(['']);
   // Tenant currency settings — hide the picker when only one currency
-  // is enabled (single-currency tenant has nothing to pick). Refetched
-  // on each open so a currency change made via Settings picks up.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
-  const currencyOptions = currencyApi.enabledCurrencies(currencySettings);
+  // is enabled (single-currency tenant has nothing to pick). Read
+  // through usePrimaryCurrency — open to every signed-in user, where
+  // the full settings need settings:view and a 403 used to leave a
+  // riel / won company's advance in USD.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary]);
+  // The company's currencies, plus the advance's own when it is in one
+  // the company no longer uses (editing an older advance).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
   // When settings arrive after form open, pin the currency to the
   // tenant primary — unless we're editing an existing row (respect
   // the saved currency snapshot).
@@ -622,7 +637,7 @@ function CashAdvanceFormDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-xs">Amount <span className="text-red-500">*</span></Label>
-              <NumericInput decimals={currency === 'KHR' ? 0 : 2} value={amount} onChange={setAmount} className="text-right" />
+              <NumericInput decimals={isWholeUnitCurrency(currency) ? 0 : 2} value={amount} onChange={setAmount} className="text-right" />
             </div>
             {/* Picker hidden on single-currency tenants — currency is
                 pinned to the primary. Gated on `currencySettings`
@@ -687,6 +702,7 @@ function CashAdvanceDetailDialog({
 }) {
   const { formatDate } = useDateFormat();
   const confirm = useConfirm();
+  const company = usePrimaryCurrency();
   // Edit / cancel / disburse / settle / expenses are all cashadvance:update on the API.
   const canUpdateAdvance = useAuth().canUpdate('cashadvance');
   const [advance, setAdvance] = useState<cashAdvancesApi.CashAdvance | null>(null);
@@ -819,10 +835,22 @@ function CashAdvanceDetailDialog({
       if (!newAmount) { toast.error('Amount required'); return; }
       setBusy(true);
       try {
+        // The advance's own currency (won included); anything a payment
+        // cannot be in falls back to USD as before.
+        const payCurrency: receiptPaymentsApi.PaymentCurrency =
+          advance.currency === 'KHR' || advance.currency === 'KRW' ? advance.currency : 'USD';
+        // v-payment-rate — cash out of an advance is in the advance's
+        // currency; when that is not the company's primary the payment
+        // carries a rate: the expense's saved rate, else the company's.
+        const rateOf = (r: number | null | undefined) => (r && r > 0 ? (r < 1 ? 1 / r : r) : null);
+        const payRate = payCurrency !== company.primary
+          ? rateOf(matchedReceipt.exchangeRate) ?? rateOf(company.rate) ?? undefined
+          : undefined;
         await receiptPaymentsApi.create({
           receiptId: matchedReceipt.id,
           amount: Number(newAmount) || 0,
-          currency: advance.currency === 'KHR' ? 'KHR' : 'USD',
+          currency: payCurrency,
+          exchangeRate: payRate,
           method: 'cash_advance',
           direction: 'debit',
           cashAdvanceId: advance.id,
@@ -1019,7 +1047,7 @@ function CashAdvanceDetailDialog({
                     if (match) {
                       setNewDate(match.issueDate.slice(0, 10));
                       const remaining = Math.max(0, Number(match.amount) - Math.abs(Number(match.paidAmount)));
-                      setNewAmount(remaining.toFixed(2));
+                      setNewAmount(amountText(remaining, advance.currency));
                     }
                   }}
                   // Optional field, so the None row stays. The trigger
@@ -1054,7 +1082,7 @@ function CashAdvanceDetailDialog({
               </div>
               <div className="col-span-2 space-y-1">
                 <Label className="text-[11px]">Amount <span className="text-red-500">*</span></Label>
-                <NumericInput decimals={advance.currency === 'KHR' ? 0 : 2} value={newAmount} onChange={setNewAmount} className="h-9 text-sm text-right" />
+                <NumericInput decimals={isWholeUnitCurrency(advance.currency) ? 0 : 2} value={newAmount} onChange={setNewAmount} className="h-9 text-sm text-right" />
               </div>
               <div className="col-span-4 space-y-1">
                 <Label className="text-[11px]">Category</Label>

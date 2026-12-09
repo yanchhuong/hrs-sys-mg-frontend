@@ -18,6 +18,8 @@ import {
 } from '../../utils/itemBulkParser';
 import * as itemsApi from '../../api/items';
 import * as warehousesApi from '../../api/warehouses';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount } from '../../utils/format';
 
 interface Props {
   open: boolean;
@@ -71,6 +73,13 @@ async function runWithConcurrency<T, R>(
 export function BulkUploadItemsDialog({
   open, onOpenChange, onImported, existingItems = [],
 }: Props) {
+  // v-item-currency-any — prices preview in each row's currency. A new
+  // row with a blank Currency cell gets the company's primary (KHR or
+  // KRW, else USD).
+  const ccy = usePrimaryCurrency();
+  const newItemCurrency = itemsApi.itemCurrencyOf(ccy.primary);
+  const money = (v: number | null | undefined, cur: string | null | undefined) =>
+    v == null ? '' : formatCurrencyAmount(v, cur || 'USD');
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parsed, setParsed] = useState<ParsedItemData | null>(null);
@@ -701,16 +710,14 @@ export function BulkUploadItemsDialog({
                         </td>
                         <td className="px-3 py-2 text-right">
                           <DiffCell isUpdate={!!r.existingItemId}
-                                    before={r.existing?.unitCost}
-                                    after={r.data.unitCost}
-                                    format={(v) => Number(v).toFixed(2)}
+                                    before={r.existing ? money(r.existing.unitCost, r.existing.currency) : undefined}
+                                    after={money(r.data.unitCost, r.data.currency ?? r.existing?.currency ?? newItemCurrency)}
                                     align="right" />
                         </td>
                         <td className="px-3 py-2 text-right">
                           <DiffCell isUpdate={!!r.existingItemId}
-                                    before={r.existing?.unitPrice}
-                                    after={r.data.unitPrice}
-                                    format={(v) => Number(v).toFixed(2)}
+                                    before={r.existing ? money(r.existing.unitPrice, r.existing.currency) : undefined}
+                                    after={money(r.data.unitPrice, r.data.currency ?? r.existing?.currency ?? newItemCurrency)}
                                     align="right" />
                         </td>
                         <td className="px-3 py-2 text-right">

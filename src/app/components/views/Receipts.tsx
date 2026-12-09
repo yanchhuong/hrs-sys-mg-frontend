@@ -25,6 +25,12 @@ import { toast } from 'sonner';
 import { LEN } from '../../utils/validation';
 import { SearchablePicker } from '../common/SearchablePicker';
 import { NumericInput } from '../common/NumericInput';
+import {
+  PaymentCurrencyButtons, PaymentRateField, paymentRateText,
+  useDefaultedPaymentAmount, usePaymentCurrency,
+} from '../common/PaymentCurrencyFields';
+import { convertAmount, primaryFirst } from '../../utils/currencyMath';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
 import { DocAuditLine } from '../common/DocAuditLine';
 import { AccountingSettingsDialog } from '../common/AccountingSettingsDialog';
@@ -47,22 +53,17 @@ import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '../../context/DateFormatContext';
 import { useI18n } from '../../i18n/I18nContext';
 import { useConfirm } from '../../context/ConfirmContext';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
 import { useOpenIntent } from '../../utils/openIntent';
 
-/** Render an amount with the currency prefix. USD collapses to "$" with
- *  2dp; KHR uses the ISO code with no decimals ("KHR 17,488,013");
- *  other currencies keep ISO + 2dp. */
+/** Render an amount with the currency prefix: "$1,234.50",
+ *  "៛ 17,488,013", "₩ 1,300". */
 const fmtMoney = (n: number, currency: string): string => {
   // Consistent negative format across the app: "− $X" (leading minus
   // + unsigned amount), never "$-X". The Paid column in particular
   // shows signed values from credit-direction refunds; this keeps it
   // visually aligned with explicit "− {fmtMoney(positive)}" labels.
-  const num = formatMoneyForCurrency(Math.abs(n), currency);
-  const body = currency === 'USD' ? `$${num}`
-    : currency === 'KHR' ? `៛ ${num}`
-    : `${currency} ${num}`;
-  return n < 0 ? `− ${body}` : body;
+  return formatCurrencyAmount(n, currency);
 };
 
 /** V98 simplified the status set to Progress / Paid (+ Void). Legacy
@@ -140,7 +141,21 @@ export function Receipts() {
   // Per-currency Paid totals for the visible page. Signed the same
   // as sumForReceipt (credit positive, debit negative — debit is the
   // typical "we paid the supplier" case; render flips the sign).
-  const [paidByCurrency, setPaidByCurrency] = useState<Record<string, Partial<Record<receiptPaymentsApi.PaymentCurrency, number>>>>({});
+  const [paidByCurrency, setPaidByCurrency] = useState<Record<string, Partial<Record<string, number>>>>({});
+  // v-primary-currency-everywhere — the Paid columns follow the
+  // company's currencies, primary first (a won-only company gets one
+  // "Paid (KRW)"), as on Invoices and Bills; a currency that still
+  // holds payments on this page keeps its column.
+  const listCompany = usePrimaryCurrency();
+  const paidCurrencies = useMemo(() => {
+    const out: string[] = [listCompany.primary];
+    if (listCompany.secondary) out.push(listCompany.secondary);
+    for (const id in paidByCurrency) {
+      const m = paidByCurrency[id];
+      for (const c in m) if (m[c] && !out.includes(c)) out.push(c);
+    }
+    return out.sort(primaryFirst(listCompany));
+  }, [listCompany, paidByCurrency]);
 
   const load = async () => {
     if (!canView('receipt')) return;
@@ -324,8 +339,9 @@ export function Receipts() {
                   <TableHead className="w-28">Date</TableHead>
                   <TableHead className="text-right w-32">Amount</TableHead>
                   <TableHead className="text-right w-32">Tax</TableHead>
-                  <TableHead className="text-right w-28">Paid (USD)</TableHead>
-                  <TableHead className="text-right w-28">Paid (KHR)</TableHead>
+                  {paidCurrencies.map(c => (
+                    <TableHead key={c} className="text-right w-28">Paid ({c})</TableHead>
+                  ))}
                   <TableHead className="w-24">Status</TableHead>
                   <TableHead className="w-40 text-right"></TableHead>
                 </TableRow>
@@ -355,20 +371,15 @@ export function Receipts() {
                        *  paidAmount in the receipt's native currency
                        *  until the batched call resolves. */}
                       {(() => {
-                        const totals = paidByCurrency[r.id];
-                        const loaded = !!totals;
                         // Backend uses sale-side sign (credit positive).
                         // Receipts are purchases, so we negate here: a
                         // debit payment (money out to the vendor) renders
                         // as a positive Paid amount, a refund (credit)
-                        // renders negative.
-                        const usd = -(loaded
-                          ? (totals.USD ?? 0)
-                          : (r.currency === 'USD' ? r.paidAmount : 0));
-                        const khr = -(loaded
-                          ? (totals.KHR ?? 0)
-                          : (r.currency === 'KHR' ? r.paidAmount : 0));
-                        const render = (val: number, cur: 'USD' | 'KHR') => {
+                        // renders negative. Until the batched call
+                        // resolves, the legacy paidAmount stands in, in
+                        // the receipt's own currency.
+                        const totals = paidByCurrency[r.id] ?? { [r.currency || 'USD']: r.paidAmount };
+                        const render = (val: number, cur: string) => {
                           if (!val) return <span className="text-gray-300">—</span>;
                           return val < 0
                             ? `− ${fmtMoney(Math.abs(val), cur)}`
@@ -376,8 +387,9 @@ export function Receipts() {
                         };
                         return (
                           <>
-                            <TableCell className="text-right tabular-nums">{render(usd, 'USD')}</TableCell>
-                            <TableCell className="text-right tabular-nums">{render(khr, 'KHR')}</TableCell>
+                            {paidCurrencies.map(c => (
+                              <TableCell key={c} className="text-right tabular-nums">{render(-(totals[c] ?? 0), c)}</TableCell>
+                            ))}
                           </>
                         );
                       })()}
@@ -495,13 +507,18 @@ function ReceiptFormDialog({
   // default currency / exchange rate for fresh receipts, plus the
   // visibility of the exchange-rate field (hidden when the receipt's
   // currency matches the secondary — no meaningful conversion).
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  // Refetch each time the dialog OPENS so a Settings > Currency
-  // change lands here on the next open without needing a page reload.
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
+  // Read through usePrimaryCurrency — open to every signed-in user,
+  // where the full settings need settings:view and a 403 used to leave
+  // a riel / won company's receipt in USD. A Settings > Currency save
+  // in this tab reaches the hook at once.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary, secondaryRate: companyCcy.rate }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary, companyCcy.rate]);
+  /** The company's rate for a fresh receipt — none at a one-currency
+   *  company, which has nothing to convert to. */
+  const companyRateText = currencySettings?.secondaryCurrency && currencySettings.secondaryRate
+    ? String(currencySettings.secondaryRate) : '';
   // V-bill-receipt-purpose — load tenant's prior purposes each
   // time the dialog opens so freshly-typed ones show up as one-
   // click options in the picker.
@@ -509,8 +526,16 @@ function ReceiptFormDialog({
     if (!open) return;
     receiptsApi.listPurposes().then(setPurposeOptions).catch(() => setPurposeOptions([]));
   }, [open]);
-  const currencyOptions = currencyApi.enabledCurrencies(currencySettings);
-  const [exchangeRate, setExchangeRate] = useState('4100');
+  // The company's currencies, plus the receipt's own when it is in one
+  // the company no longer uses (editing an older receipt).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
+  const [exchangeRate, setExchangeRate] = useState('');
   const [amount, setAmount] = useState('0');
   const [taxType, setTaxType] = useState<receiptsApi.ReceiptTaxType | ''>('');
   const [notes, setNotes] = useState('');
@@ -550,7 +575,7 @@ function ReceiptFormDialog({
       setSupplierType('taxable_person');
       setTaxId('');
       setCurrency(currencySettings?.primaryCurrency ?? 'USD');
-      setExchangeRate(String(currencySettings?.secondaryRate ?? 4100));
+      setExchangeRate(companyRateText);
       setAmount('0');
       setTaxType('');
       setNotes('');
@@ -583,8 +608,8 @@ function ReceiptFormDialog({
   useEffect(() => {
     if (!open || editing || !currencySettings) return;
     setCurrency(currencySettings.primaryCurrency);
-    setExchangeRate(String(currencySettings.secondaryRate ?? 4100));
-  }, [open, editing, currencySettings]);
+    setExchangeRate(companyRateText);
+  }, [open, editing, currencySettings, companyRateText]);
 
   // Pre-fill Tax ID from vendor TIN on first pick (or vendor change),
   // but only when the user hasn't typed something custom in.
@@ -626,7 +651,11 @@ function ReceiptFormDialog({
       supplierType,
       taxId: taxId.trim() || undefined,
       currency: currency.trim().toUpperCase(),
-      exchangeRate: Number(exchangeRate) || 0,
+      // A one-currency company has no rate: send none rather than a
+      // made-up 4100 (the server keeps what it has).
+      exchangeRate: currencySettings?.secondaryCurrency
+        ? (Number(exchangeRate) || 0)
+        : (Number(exchangeRate) || undefined),
       amount: amountNum,
       taxType: taxType || '',
       taxAmount: computedTax,
@@ -1200,16 +1229,13 @@ function ReceiptPaymentsPanel({
   // Payments can be in USD or KHR; convert each into the expense's own
   // currency before summing — adding riel to dollars made Paid/Remain
   // nonsense (e.g. $40 + ៛164,000 = "$164,040 paid").
-  const rate = Number(receiptExchangeRate) || 0;
-  const toReceiptCurrency = (amt: number, cur: string): number => {
-    if (cur === receiptCurrency) return amt;
-    if (rate <= 0) return 0;
-    if (receiptCurrency === 'USD' && cur === 'KHR') return amt / rate;
-    if (receiptCurrency === 'KHR' && cur === 'USD') return amt * rate;
-    return 0;
-  };
+  // v-payment-rate — each payment at its own rate when it has one,
+  // else the expense's saved rate (the server's rule).
+  const toReceiptCurrency = (amt: number, cur: string, rowRate?: number | null): number =>
+    convertAmount(amt, cur, receiptCurrency,
+      rowRate && rowRate > 0 ? rowRate : receiptExchangeRate) ?? 0;
   const paid = rows.reduce((s, r) => {
-    const v = toReceiptCurrency(r.amount, r.currency);
+    const v = toReceiptCurrency(r.amount, r.currency, r.exchangeRate);
     return s + (r.direction === 'debit' ? v : -v);
   }, 0);
   const remain = receiptAmount - paid;
@@ -1306,6 +1332,9 @@ function ReceiptPaymentsPanel({
                 </TableCell>
                 <TableCell className={`text-right tabular-nums text-xs ${r.direction === 'debit' ? 'text-rose-600' : 'text-emerald-700'}`}>
                   {`${r.direction === 'debit' ? '−' : ''}${fmtMoney(r.amount, r.currency)}`}
+                  {paymentRateText(r.exchangeRate) && (
+                    <div className="text-[10px] text-gray-400 font-normal">{paymentRateText(r.exchangeRate)}</div>
+                  )}
                 </TableCell>
                 {!readOnly && (
                   <TableCell className="text-right">
@@ -1336,11 +1365,14 @@ function ReceiptPaymentsPanel({
       )}
 
       <RecordReceiptPaymentDialog
+        // Fresh state on every open (currency, rate, amount defaults).
+        key={addOpen ? 'open' : 'shut'}
         open={addOpen}
         onOpenChange={setAddOpen}
         receiptId={receiptId}
         defaultAmount={Math.max(0, remain)}
         currency={receiptCurrency}
+        docRate={receiptExchangeRate ?? null}
         onSaved={() => { setAddOpen(false); void load(); }}
       />
     </div>
@@ -1348,37 +1380,26 @@ function ReceiptPaymentsPanel({
 }
 
 function RecordReceiptPaymentDialog({
-  open, onOpenChange, receiptId, defaultAmount, currency, onSaved,
+  open, onOpenChange, receiptId, defaultAmount, currency, docRate, onSaved,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   receiptId: string;
+  /** What is left on the expense, in its own currency. */
   defaultAmount: number;
+  /** The expense's currency. */
   currency: string;
+  /** The expense's saved exchange rate. */
+  docRate?: number | null;
   onSaved: () => void;
 }) {
   const [paymentDate, setPaymentDate] = useState(todayLocal);
-  const [amount, setAmount] = useState(String(defaultAmount.toFixed(2)));
-  // Distinct from the parent's `currency` prop (which describes the
-  // receipt's display currency) — this is the rail the cashier
-  // actually paid in. Receipts are vendor purchases so direction
-  // defaults to debit; KHR is one click away when riel went out
-  // against a USD receipt.
-  const [payCurrency, setPayCurrency] = useState<receiptPaymentsApi.PaymentCurrency>(
-    currency === 'KHR' ? 'KHR' : 'USD',
-  );
-  // Tenant currency settings drive which payment-currency buttons
-  // render — a single-currency tenant sees no picker at all. Payment
-  // options intersect tenant-enabled with what the backend accepts
-  // (USD | KHR only for now).
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
-  const payCurrencyOptions = currencySettings
-    ? currencyApi.enabledCurrencies(currencySettings).filter(c => c === 'USD' || c === 'KHR')
-    : [];
+  // v-payment-rate — the rail the cashier actually paid in starts on the
+  // company's primary; the other currency needs its own rate. The
+  // amount defaults to what is left, in the chosen currency.
+  const pay = usePaymentCurrency({ docCurrency: currency, docRate });
+  const payCurrency = pay.currency;
+  const [amount, setAmount] = useDefaultedPaymentAmount(Math.max(0, defaultAmount), pay);
   // Default to Bank transfer — matches the Invoice- and Bill-side
   // Record Payment defaults; cash is still one click away.
   const [method, setMethod] = useState<receiptPaymentsApi.PaymentMethod>('bank');
@@ -1400,8 +1421,6 @@ function RecordReceiptPaymentDialog({
   useEffect(() => {
     if (!open) return;
     setPaymentDate(todayLocal());
-    setAmount(String(Math.max(0, defaultAmount).toFixed(2)));
-    setPayCurrency(currency === 'KHR' ? 'KHR' : 'USD');
     setMethod('bank');
     setDirection('debit');
     setReferenceNo('');
@@ -1421,12 +1440,16 @@ function RecordReceiptPaymentDialog({
         setOpenAdvances([...(a.content ?? []), ...(b.content ?? [])]);
       } catch { /* silent — picker shows empty state */ }
     })();
-  }, [open, defaultAmount, currency]);
+  }, [open]);
 
   const submit = async () => {
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) {
       toast.error('Amount must be greater than zero');
+      return;
+    }
+    if (pay.rateError) {
+      toast.error(pay.rateError);
       return;
     }
     setSaving(true);
@@ -1441,6 +1464,7 @@ function RecordReceiptPaymentDialog({
         paymentDate,
         amount: amt,
         currency: payCurrency,
+        exchangeRate: pay.exchangeRate,
         method,
         direction,
         referenceNo: method === 'cash_advance' ? selectedAdvance?.advanceNo : (referenceNo.trim() || undefined),
@@ -1462,7 +1486,7 @@ function RecordReceiptPaymentDialog({
         <DialogHeader>
           <DialogTitle>Record Payment</DialogTitle>
           <DialogDescription className="text-xs">
-            {currency} {defaultAmount.toFixed(2)} remaining on this receipt.
+            {fmtMoney(Math.max(0, defaultAmount), currency)} remaining on this receipt.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -1473,34 +1497,24 @@ function RecordReceiptPaymentDialog({
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">Amount *</Label>
-              {/* KHR has no sub-units → step 1; USD keeps cents step 0.01. */}
+              {/* KHR / KRW have no sub-units → step 1; USD keeps cents step 0.01. */}
               <NumericInput
-                decimals={payCurrency === 'KHR' ? 0 : 2}
+                decimals={isWholeUnitCurrency(payCurrency) ? 0 : 2}
                 maxInt={12}
                 value={amount}
                 onChange={setAmount}
               />
+              {pay.equivalent(Number(amount)) && (
+                <p className="text-[11px] text-gray-500 tabular-nums">{pay.equivalent(Number(amount))}</p>
+              )}
             </div>
           </div>
-          {payCurrencyOptions.length > 1 && (
-          <div className="space-y-1.5">
-            <Label className="text-xs">Currency</Label>
-            <div className={`grid gap-2 max-w-[200px] ${payCurrencyOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-              {payCurrencyOptions.map(c => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setPayCurrency(c as receiptPaymentsApi.PaymentCurrency)}
-                  className={`px-2 py-2 rounded-md border text-xs font-medium transition-colors ${
-                    payCurrency === c
-                      ? 'bg-blue-50 border-blue-300 text-blue-700'
-                      : 'border-gray-200 hover:bg-gray-50 text-gray-600'
-                  }`}
-                >{c}</button>
-              ))}
-            </div>
+          {/* Payment currency — the company's primary first; the other
+              one needs its own rate. */}
+          <div className="grid grid-cols-2 gap-3">
+            <PaymentCurrencyButtons pay={pay} />
+            <PaymentRateField pay={pay} />
           </div>
-          )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Method</Label>
@@ -1545,7 +1559,7 @@ function RecordReceiptPaymentDialog({
                     </div>
                   ) : openAdvances.map(a => (
                     <SelectItem key={a.id} value={a.id}>
-                      {a.advanceNo} · {a.employeeName ?? '—'} · {a.currency} {Number(a.balance).toLocaleString('en-US')} left
+                      {a.advanceNo} · {a.employeeName ?? '—'} · {fmtMoney(Number(a.balance) || 0, a.currency || 'USD')} left
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1573,7 +1587,7 @@ function RecordReceiptPaymentDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
-          <Button onClick={submit} disabled={saving}>
+          <Button onClick={submit} disabled={saving || !!pay.rateError}>
             {saving ? 'Saving…' : 'Save Payment'}
           </Button>
         </DialogFooter>

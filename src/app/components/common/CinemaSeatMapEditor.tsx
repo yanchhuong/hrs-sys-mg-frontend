@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Trash2, X, Car } from 'lucide-react';
 import { Input } from '../ui/input';
 import type * as itemsApi from '../../api/paymentPlanItems';
+import { usePrimaryMoney } from '../../hooks/usePrimaryCurrency';
 
 /**
  * v-cinema-shared-canvas (V299) — grid-canvas seat-map editor that
@@ -576,6 +577,8 @@ function FilledCell({
   disabled: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  // Seat prices carry no currency: the company's own money, in its primary.
+  const money = usePrimaryMoney();
   const short = (option.name ?? '').replace(/^.*?[\s\-_.]+/, '');
   if (editing) {
     return (
@@ -601,7 +604,7 @@ function FilledCell({
       className={`group relative h-7 rounded ${
         option.active ? `${color.bg} ${color.text}` : 'bg-gray-200 text-gray-500 line-through'
       } flex items-center justify-center text-[10px] font-semibold cursor-grab active:cursor-grabbing ${color.hover} select-none`}
-      title={`${option.name}${option.price != null ? ` · $${Number(option.price).toFixed(2)}` : ''}\nDouble-click to rename\nDrag to move`}
+      title={`${option.name}${option.price != null ? ` · ${money(Number(option.price))}` : ''}\nDouble-click to rename\nDrag to move`}
     >
       <span className="truncate px-0.5">{short || option.name}</span>
       {!disabled && (

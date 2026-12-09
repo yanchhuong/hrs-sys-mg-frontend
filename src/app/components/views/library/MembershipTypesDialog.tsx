@@ -29,6 +29,9 @@ import {
 import * as library from '../../../api/library';
 import { useConfirm } from '../../../context/ConfirmContext';
 import { NumericInput } from '../../common/NumericInput';
+import { defaultPayCurrency } from '../../common/PaymentCurrencyFields';
+import { usePrimaryCurrency } from '../../../hooks/usePrimaryCurrency';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../../utils/format';
 import { TableRowsSkeleton } from '../../common/LoadingSkeletons';
 import { ListError } from '../../common/ListStates';
 
@@ -67,7 +70,24 @@ export function MembershipTypesDialog({ open, onOpenChange, onChanged }: Props) 
   };
   useEffect(() => { if (open) void load(); }, [open]);
 
-  const startNew = () => { setEditingId(null); setForm(EMPTY); };
+  // v-primary-currency-everywhere — a new type is priced in the
+  // company's primary; the blank form follows it once it is known.
+  const companyCcy = usePrimaryCurrency();
+  const newCurrency = defaultPayCurrency(companyCcy);
+  // Currency choices: the company's own (primary first), plus the
+  // type's own when it is priced in another one.
+  const currencyChoices = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [companyCcy.primary, companyCcy.secondary, form.currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [companyCcy.primary, companyCcy.secondary, form.currency]);
+  useEffect(() => {
+    if (!open || editingId) return;
+    setForm(f => (f.name === '' && f.price === '0' ? { ...f, currency: newCurrency } : f));
+  }, [open, editingId, newCurrency]);
+  const startNew = () => { setEditingId(null); setForm({ ...EMPTY, currency: newCurrency }); };
   const startEdit = (t: library.MembershipType) => {
     setEditingId(t.id);
     setForm({
@@ -186,7 +206,7 @@ export function MembershipTypesDialog({ open, onOpenChange, onChanged }: Props) 
                       {!t.active && <Badge variant="secondary" className="ml-2 text-[10px]">inactive</Badge>}
                     </div>
                     <div className="text-xs text-gray-500 tabular-nums">
-                      {t.currency} {Number(t.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {formatCurrencyAmount(Number(t.price), t.currency)}
                       {t.durationDays ? ` · ${t.durationDays}d` : ''}
                     </div>
                   </div>
@@ -226,7 +246,7 @@ export function MembershipTypesDialog({ open, onOpenChange, onChanged }: Props) 
             <div className="grid grid-cols-3 gap-2">
               <div className="col-span-2 space-y-1.5">
                 <Label>Price</Label>
-                <NumericInput decimals={form.currency === 'KHR' ? 0 : 2} value={form.price}
+                <NumericInput decimals={isWholeUnitCurrency(form.currency) ? 0 : 2} value={form.price}
                               onChange={v => setForm({ ...form, price: v })} />
               </div>
               <div className="space-y-1.5">
@@ -234,8 +254,9 @@ export function MembershipTypesDialog({ open, onOpenChange, onChanged }: Props) 
                 <Select value={form.currency} onValueChange={v => setForm({ ...form, currency: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="USD">USD</SelectItem>
-                    <SelectItem value="KHR">KHR</SelectItem>
+                    {currencyChoices.map(c => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>

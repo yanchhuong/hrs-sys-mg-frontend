@@ -27,6 +27,10 @@ export interface SettlementHeader {
   status: SettlementStatus;
   createdAt: string;
   updatedAt: string;
+  /** v-primary-currency-everywhere — the currency every amount on this
+   *  settlement (and its lines) is in: the company's primary when it was
+   *  made. Missing from an API that predates it — read as the primary. */
+  currency?: string;
 }
 
 export interface SettlementDetail {
@@ -58,6 +62,8 @@ export interface Preview {
   invoiceCount: number;
   totalSales: number;
   totalCommission: number;
+  /** The currency the preview's amounts are in (the company's primary). */
+  currency?: string;
   lines: PreviewLine[];
   /** How many candidate invoices in the range were already tied
    *  to another (non-cancelled) settlement and got excluded. */

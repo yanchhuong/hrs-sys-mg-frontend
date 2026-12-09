@@ -28,6 +28,10 @@ import { Pagination } from '../common/Pagination';
 import { DateInput } from '../common/DateInput';
 import { SearchablePicker } from '../common/SearchablePicker';
 import { NumericInput } from '../common/NumericInput';
+import {
+  PaymentCurrencyButtons, PaymentRateField, paymentRateText,
+  useDefaultedPaymentAmount, usePaymentCurrency,
+} from '../common/PaymentCurrencyFields';
 import { addRecentLineItems, getRecentLineItems } from '../../utils/recentLineItems';
 import { LinkifiedText } from '../common/LinkifiedText';
 import { DocAuditLine } from '../common/DocAuditLine';
@@ -37,7 +41,9 @@ import * as accountingSettingsApi from '../../api/accountingSettings';
 import * as billsApi from '../../api/bills';
 import * as billPaymentsApi from '../../api/billPayments';
 import * as usersApi from '../../api/users';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
+import { convertAmount, itemPriceInDoc, moneyEpsilon, otherCompanyCurrency } from '../../utils/currencyMath';
 import { printWithKhmerFonts } from '../../utils/printFonts';
 import * as vendorsApi from '../../api/vendors';
 import * as customersApi from '../../api/customers';
@@ -140,14 +146,33 @@ const fmtMoney = (n: number, currency: string): string => {
   //
   // Snap floating-point drift to zero so a chain-net like -0.0039
   // doesn't render as "− $0.00".
-  const epsilon = currency === 'KHR' ? 0.5 : 0.005;
-  if (Math.abs(n) < epsilon) n = 0;
-  const num = formatMoneyForCurrency(Math.abs(n), currency);
-  const body = currency === 'USD' ? `$${num}`
-    : currency === 'KHR' ? `៛ ${num}`
-    : `${currency} ${num}`;
-  return n < 0 ? `− ${body}` : body;
+  //
+  // v-primary-currency — the shared formatter ("$55.00", "៛ 20,000",
+  // "₩ 1,300"), same as Invoices.
+  return formatCurrencyAmount(n, currency);
 };
+
+/**
+ * v-primary-currency — what has been paid on a bill, in the bill's own
+ * currency: each payment converted at its own rate (v-payment-rate), else
+ * the bill's saved rate. Money out
+ * (debit) counts up, a vendor refund (credit) down. A payment in a
+ * currency that cannot be converted counts for nothing rather than at
+ * face value.
+ */
+function paidInBillCurrency(
+  payments: ReadonlyArray<{ amount: number; currency?: string | null; direction: string; exchangeRate?: number | null }>,
+  bill: { currency: string; exchangeRate?: number | null },
+): number {
+  let sum = 0;
+  for (const p of payments) {
+    const rate = p.exchangeRate && p.exchangeRate > 0 ? p.exchangeRate : bill.exchangeRate;
+    const v = convertAmount(Number(p.amount) || 0, p.currency || 'USD', bill.currency || 'USD', rate);
+    if (v == null) continue;
+    sum += p.direction === 'debit' ? v : -v;
+  }
+  return sum;
+}
 
 /** Taxation matrix — datakey → display label + percentage. Mirrors
  *  the cross-system reference; backend service uses the same rates. */
@@ -316,7 +341,23 @@ export function Bills() {
   // signed the same as sumForBill (credit positive, debit negative);
   // the table flips the sign when rendering so "Paid" reads positive
   // for the typical "we paid the vendor" case.
-  const [paidByCurrency, setPaidByCurrency] = useState<Record<string, Partial<Record<billPaymentsApi.PaymentCurrency, number>>>>({});
+  const [paidByCurrency, setPaidByCurrency] = useState<Record<string, Partial<Record<string, number>>>>({});
+  // v-primary-currency — Paid columns follow the company's currencies,
+  // primary first (a riel-only company gets one "Paid (KHR)"); a
+  // currency that still holds old payments keeps its column.
+  // Read from usePrimaryCurrency (any signed-in user), not the
+  // settings:view-gated settings, so staff at a won-only company never
+  // get a USD + KHR pair they do not use.
+  const listCompany = usePrimaryCurrency();
+  const paidCurrencies = useMemo(() => {
+    const out: string[] = [listCompany.primary];
+    if (listCompany.secondary) out.push(listCompany.secondary);
+    for (const id in paidByCurrency) {
+      const m = paidByCurrency[id];
+      for (const c in m) if (m[c] && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [listCompany.primary, listCompany.secondary, paidByCurrency]);
 
   const load = async () => {
     setLoading(true);
@@ -464,11 +505,15 @@ export function Bills() {
     }
     for (const root of rows) {
       if (root.parentBillId) continue;
-      const rate = root.exchangeRate || 0;
-      const convert = (usd: number, khr: number): number => {
-        if (root.currency === 'USD') return usd + (rate > 0 ? khr / rate : 0);
-        if (root.currency === 'KHR') return khr + usd * rate;
-        return usd;
+      // v-primary-currency — every payment currency into the root's
+      // currency at the root's rate (KRW too); unconvertible counts 0.
+      const convert = (perCur: Partial<Record<string, number>>): number => {
+        let s = 0;
+        for (const c in perCur) {
+          const v = convertAmount(perCur[c] ?? 0, c, root.currency || 'USD', root.exchangeRate);
+          if (v != null) s += v;
+        }
+        return s;
       };
       const nonVoidKids = (childrenByParent.get(root.id) ?? [])
         .filter(c => c.status !== 'void');
@@ -491,8 +536,11 @@ export function Bills() {
       for (const d of docs) {
         const t = paidByCurrency[d.id];
         if (!t) { anyMissing = true; continue; }
-        const signedUsd = convert(t.USD ?? 0, t.KHR ?? 0);
-        const mag = Math.abs(signedUsd);
+        // v-payment-rate — the server's paid figure is already in the
+        // bill's currency with each payment at its own rate.
+        // (A child in another currency than its root still converts.)
+        const sameAsRoot = (d.currency || 'USD') === (root.currency || 'USD');
+        const mag = Math.abs(sameAsRoot && typeof d.paidAmount === 'number' ? d.paidAmount : convert(t));
         if (d.kind === 'credit_note') {
           outflow -= mag;
         } else {
@@ -509,10 +557,10 @@ export function Bills() {
   }, [rows, paidByCurrency]);
 
   const totalsByCurrency = useMemo(() => {
-    const m = new Map<string, { total: number; paid: number; paidUsd: number; paidKhr: number; remain: number }>();
+    const m = new Map<string, { total: number; paid: number; paidByCur: Record<string, number>; remain: number }>();
     for (const r of groupedRows) {
       const c = r.currency || 'USD';
-      if (!m.has(c)) m.set(c, { total: 0, paid: 0, paidUsd: 0, paidKhr: 0, remain: 0 });
+      if (!m.has(c)) m.set(c, { total: 0, paid: 0, paidByCur: {}, remain: 0 });
       const slot = m.get(c)!;
       // CN total represents what we owe the customer → subtract from
       // the running Total. INV + DN add as receivables.
@@ -524,19 +572,25 @@ export function Bills() {
       // Per-currency paid columns. Pull from the batched
       // /totals-by-currency map; fall back to the legacy paidAmount
       // bucketed into the row's native currency while loading.
-      const perCur = paidByCurrency[r.id];
-      const usd = perCur ? (perCur.USD ?? 0) : (c === 'USD' ? r.paidAmount : 0);
-      const khr = perCur ? (perCur.KHR ?? 0) : (c === 'KHR' ? r.paidAmount : 0);
-      slot.paidUsd += usd;
-      slot.paidKhr += khr;
+      const perCur = paidByCurrency[r.id] ?? { [c]: r.paidAmount };
+      for (const pc in perCur) {
+        slot.paidByCur[pc] = (slot.paidByCur[pc] ?? 0) + (perCur[pc] ?? 0);
+      }
       if (!r.parentBillId) {
         // Use the currency-aware AP so the footer matches what the
         // per-row AP column shows.
         slot.remain += apByRowId[r.id] ?? r.netBalance ?? (r.total - r.paidAmount);
       }
     }
-    return [...m.entries()].map(([currency, sums]) => ({ currency, ...sums }));
-  }, [groupedRows, paidByCurrency, apByRowId]);
+    // v-primary-currency — primary currency's totals row first.
+    const order = (cur: string) => {
+      const i = paidCurrencies.indexOf(cur);
+      return i < 0 ? paidCurrencies.length : i;
+    };
+    return [...m.entries()]
+      .map(([currency, sums]) => ({ currency, ...sums }))
+      .sort((a, b) => order(a.currency) - order(b.currency));
+  }, [groupedRows, paidByCurrency, apByRowId, paidCurrencies]);
 
   const openCreate = (kind: billsApi.BillKind) => {
     setFormEditing(null);
@@ -619,8 +673,15 @@ export function Bills() {
                 { header: 'Tax',        value: r => Number(r.taxAmount ?? 0),                         width: 10 },
                 { header: 'Discount',   value: r => Number(r.discountAmount ?? 0),                    width: 10 },
                 { header: 'Total',      value: r => Number(r.total ?? 0),                             width: 12 },
-                { header: 'Paid',       value: r => Number(r.paidAmount ?? 0),                        width: 12 },
-                { header: 'Remain',     value: r => Number((r.total ?? 0) - (r.paidAmount ?? 0)),     width: 12 },
+                // v-primary-currency — Paid per currency and the
+                // currency-aware AP, as the table shows them.
+                ...paidCurrencies.map(c => ({
+                  header: `Paid (${c})`,
+                  value: (r: billsApi.Bill) => Math.abs(Number(
+                    (paidByCurrency[r.id] ?? { [r.currency || 'USD']: r.paidAmount })[c] ?? 0)),
+                  width: 12,
+                })),
+                { header: 'AP',         value: r => r.parentBillId ? '' : Number(apByRowId[r.id] ?? r.netBalance ?? ((r.total ?? 0) - (r.paidAmount ?? 0))), width: 12 },
                 { header: 'Status',     value: r => r.status,                                         width: 10 },
                 { header: 'Notes',      value: r => r.notes ?? '',                                   width: 40 },
               ],
@@ -743,8 +804,9 @@ export function Bills() {
                     <TableHead>Vendor</TableHead>
                     <TableHead>Issue Date</TableHead>
                     <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="text-right w-[110px]">Paid (USD)</TableHead>
-                    <TableHead className="text-right w-[110px]">Paid (KHR)</TableHead>
+                    {paidCurrencies.map(c => (
+                      <TableHead key={c} className="text-right w-[110px]">Paid ({c})</TableHead>
+                    ))}
                     <TableHead className="text-right">
                       <TooltipProvider>
                         <Tooltip>
@@ -820,15 +882,10 @@ export function Bills() {
                        *  sign so "Paid" shows positive for the common
                        *  case of we-paid-vendor (stored as negative). */}
                       {(() => {
-                        const totals = paidByCurrency[inv.id];
-                        const loaded = !!totals;
-                        const usd = loaded
-                          ? (totals.USD ?? 0)
-                          : (inv.currency === 'USD' ? inv.paidAmount : 0);
-                        const khr = loaded
-                          ? (totals.KHR ?? 0)
-                          : (inv.currency === 'KHR' ? inv.paidAmount : 0);
-                        const render = (val: number, cur: 'USD' | 'KHR') => {
+                        // Before the batched call lands, the legacy
+                        // paidAmount sits in the row's own currency.
+                        const totals = paidByCurrency[inv.id] ?? { [inv.currency || 'USD']: inv.paidAmount };
+                        const render = (val: number, cur: string) => {
                           // val < 0 = we paid vendor (typical); render
                           // as "+ $X" in emerald because that's the
                           // intuitive "we've paid this much" reading.
@@ -843,8 +900,9 @@ export function Bills() {
                         };
                         return (
                           <>
-                            <TableCell className="text-right text-sm tabular-nums">{render(usd, 'USD')}</TableCell>
-                            <TableCell className="text-right text-sm tabular-nums">{render(khr, 'KHR')}</TableCell>
+                            {paidCurrencies.map(c => (
+                              <TableCell key={c} className="text-right text-sm tabular-nums">{render(totals[c] ?? 0, c)}</TableCell>
+                            ))}
                           </>
                         );
                       })()}
@@ -926,12 +984,11 @@ export function Bills() {
                         <TableCell className="text-right text-sm font-semibold tabular-nums">
                           {fmtMoney(t.total, t.currency)}
                         </TableCell>
-                        <TableCell className="text-right text-sm font-semibold tabular-nums text-emerald-700">
-                          {fmtMoney(Math.abs(t.paidUsd), 'USD')}
-                        </TableCell>
-                        <TableCell className="text-right text-sm font-semibold tabular-nums text-emerald-700">
-                          {fmtMoney(Math.abs(t.paidKhr), 'KHR')}
-                        </TableCell>
+                        {paidCurrencies.map(c => (
+                          <TableCell key={c} className="text-right text-sm font-semibold tabular-nums text-emerald-700">
+                            {fmtMoney(Math.abs(t.paidByCur[c] ?? 0), c)}
+                          </TableCell>
+                        ))}
                         <TableCell className={`text-right text-sm font-semibold tabular-nums ${
                           t.remain > 0 ? 'text-red-700' : 'text-gray-500'
                         }`}>
@@ -1086,20 +1143,31 @@ function BillFormDialog({
   const [issueDate, setIssueDate] = useState(() => formatLocalDate(new Date(), 'yyyy-MM-dd'));
   const [dueDate, setDueDate] = useState('');
   const [currency, setCurrency] = useState('USD');
-  const [exchangeRate, setExchangeRate] = useState('4100');
+  const [exchangeRate, setExchangeRate] = useState('');
   // Tenant currency settings (V166). Drives the dropdown options +
   // the default currency / exchange rate for fresh bills.
   //
-  // Refetched every time the dialog OPENS — the tenant currency pair
-  // can change via Bill Settings > Currency while this form was still
-  // mounted, and we want the fresh values on the next open rather
-  // than waiting for a page reload.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
-  const currencyOptions = currencyApi.enabledCurrencies(currencySettings);
+  // Read through usePrimaryCurrency — open to every signed-in user,
+  // where the full settings need settings:view and a 403 used to leave
+  // a riel / won company's bill in USD. A Settings > Currency save in
+  // this tab reaches the hook at once.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary, secondaryRate: companyCcy.rate }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary, companyCcy.rate]);
+  /** The company's rate for a fresh bill — none at a one-currency
+   *  company, which has nothing to convert to. */
+  const companyRateText = currencySettings?.secondaryCurrency && currencySettings.secondaryRate
+    ? String(currencySettings.secondaryRate) : '';
+  // The company's currencies, plus the bill's own when it is in one
+  // the company no longer uses (editing an older bill).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
   const [items, setItems] = useState<FormItem[]>([{ ...blankItem }]);
   // Stock-catalog picker (parity with Invoices / Quotations). Loaded
   // lazily the first time the user opens the picker. Gated by the
@@ -1199,7 +1267,7 @@ function BillFormDialog({
       setCurrency(seedParent?.currency ?? currencySettings?.primaryCurrency ?? 'USD');
       setExchangeRate(seedParent
         ? String(seedParent.exchangeRate)
-        : String(currencySettings?.secondaryRate ?? 4100));
+        : companyRateText);
       setItems([{ ...blankItem }]);
       setTaxType((seedParent?.taxType ?? '') as billsApi.BillTaxType | '');
       setTaxAmount('0');
@@ -1245,8 +1313,8 @@ function BillFormDialog({
   useEffect(() => {
     if (!open || editing || parentPrefill || !currencySettings) return;
     setCurrency(currencySettings.primaryCurrency);
-    setExchangeRate(String(currencySettings.secondaryRate ?? 4100));
-  }, [open, editing, parentPrefill, currencySettings]);
+    setExchangeRate(companyRateText);
+  }, [open, editing, parentPrefill, currencySettings, companyRateText]);
 
   const rootBillOptions = useMemo(() =>
     bills.filter(i => (i.kind === 'commercial' || i.kind === 'tax') && i.status !== 'void'),
@@ -1288,7 +1356,9 @@ function BillFormDialog({
         stockItemId: si.id,
         name: si.name,
         unit: si.unit ?? '',
-        unitPrice: String(si.unitPrice ?? 0),
+        // v-bill-cost — a bill buys at cost, not the selling price.
+        // v-item-price-in-doc — in the bill's currency, at its rate.
+        unitPrice: String(itemPriceInDoc(si.unitCost, si.currency, currency, exchangeRate)),
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `No item found for barcode ${code}`);
@@ -1318,7 +1388,11 @@ function BillFormDialog({
       issueDate,
       dueDate: dueDate || undefined,
       currency,
-      exchangeRate: Number(exchangeRate) || 1,
+      // A one-currency company has no rate: send none rather than a
+      // made-up 4100 / 1 (the server keeps what it has).
+      exchangeRate: currencySettings?.secondaryCurrency
+        ? (Number(exchangeRate) || 1)
+        : (Number(exchangeRate) || undefined),
       taxType: (taxType || null) as billsApi.BillTaxType | null,
       // computedTax mirrors what the server will write — sending it
       // keeps the printed amount in sync if someone reads the request
@@ -1405,7 +1479,10 @@ function BillFormDialog({
     }
   };
 
-  const totalKhr = total * (Number(exchangeRate) || 0);
+  // v-primary-currency — the total in the company's other currency,
+  // converted the right way round (riel → dollars divides).
+  const otherCur = otherCompanyCurrency(currency, currencySettings);
+  const totalOther = otherCur ? convertAmount(total, currency, otherCur, Number(exchangeRate) || 0) : null;
 
   /** Save as Progress + reset the form so HR can chain entries
    *  without re-opening the dialog. Same status path as submit. */
@@ -1600,7 +1677,7 @@ function BillFormDialog({
                   value={exchangeRate}
                   onChange={setExchangeRate}
                   decimals={4}
-                  placeholder={String(currencySettings?.secondaryRate ?? 4100)}
+                  placeholder={companyRateText || undefined}
                 />
               </div>
             )}
@@ -1650,11 +1727,14 @@ function BillFormDialog({
                         // existing on-hand. Any active item is a valid
                         // "we bought X of these" line.
                         requireStock={false}
+                        showCost
                         onPick={si => updateItem(idx, {
                           stockItemId: si.id,
                           name: si.name,
                           unit: si.unit ?? it.unit ?? '',
-                          unitPrice: String(si.unitPrice ?? 0),
+                          // v-bill-cost — a bill buys at cost, not the
+                          // selling price.
+                          unitPrice: String(itemPriceInDoc(si.unitCost, si.currency, currency, exchangeRate)),
                         })}
                       />
                     )}
@@ -1774,8 +1854,8 @@ function BillFormDialog({
                       className="flex-1 h-8 text-sm"
                       value={it.totalEditing !== undefined
                         ? it.totalEditing
-                        : lineTotal.toFixed(2)}
-                      decimals={2}
+                        : lineTotal.toFixed(isWholeUnitCurrency(currency) ? 0 : 2)}
+                      decimals={isWholeUnitCurrency(currency) ? 0 : 2}
                       onChange={raw => {
                         const total = Number(raw);
                         const qty = Number(it.quantity) || 0;
@@ -1861,7 +1941,7 @@ function BillFormDialog({
                   )}
                 </Label>
                 <div className="shrink-0 inline-flex invisible h-0 overflow-hidden" aria-hidden="true">
-                  <span className="px-3 py-1.5 text-sm">$</span>
+                  <span className="px-3 py-1.5 text-sm">{currencyApi.currencySymbol(currency)}</span>
                   <span className="px-3 py-1.5 text-sm border-l">%</span>
                 </div>
               </div>
@@ -1881,7 +1961,7 @@ function BillFormDialog({
                     className={`px-3 py-1.5 text-sm ${discountType === 'amount'
                       ? 'bg-blue-50 text-blue-700' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
                     title="Flat money-off"
-                  >$</button>
+                  >{currencyApi.currencySymbol(currency)}</button>
                   <button
                     type="button"
                     onClick={() => setDiscountType('percent')}
@@ -1976,14 +2056,15 @@ function BillFormDialog({
                     tenant has no secondary configured, or when the
                     bill's currency IS the secondary (nothing to
                     convert into). */}
-                {currencySettings?.secondaryCurrency && currency !== currencySettings.secondaryCurrency && (
+                {currencySettings?.secondaryCurrency && currency !== currencySettings.secondaryCurrency
+                  && otherCur && totalOther != null && (
                   <div className="flex justify-end gap-6 text-gray-700">
                     <span>
-                      Total {currencySettings.secondaryCurrency}
+                      Total {otherCur}
                       {' '}<span className="text-[10px] text-gray-400">@ {Number(exchangeRate) || 0}</span>
                     </span>
                     <span className="tabular-nums w-32 text-right">
-                      {currencySettings.secondaryCurrency} {totalKhr.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                      {fmtMoney(totalOther, otherCur)}
                     </span>
                   </div>
                 )}
@@ -2121,11 +2202,13 @@ function BillDetailDialog({
   // Tenant-wide currency settings — drives the secondary-total row's
   // visibility + label. The bill stores only its own currency +
   // exchange rate; the secondary code (KHR / KRW / …) comes from
-  // the current tenant setting.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, []);
+  // the current tenant setting. Read through usePrimaryCurrency (any
+  // signed-in user), so a one-currency company never prints a second
+  // total or the made-up rate.
+  const detailCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (detailCcy.known
+    ? { primaryCurrency: detailCcy.primary, secondaryCurrency: detailCcy.secondary }
+    : null), [detailCcy.known, detailCcy.primary, detailCcy.secondary]);
   // Payments augmented with the source document they were recorded
   // against — so the unified table on a root invoice can show
   // payments + DN receipts + CN refunds in one chronological view.
@@ -2161,24 +2244,18 @@ function BillDetailDialog({
   // bill currency via its snapshot rate (same convert() as the list's
   // apByRowId) and nets them against bill.total + ΣDN − ΣCN. A KHR
   // bill used to be compared against a USD-converted paid figure.
-  const apBill: number = (() => {
-    if (!invoice) return 0;
+  // v-primary-currency — the same ledger the summary block reads, so
+  // the AP figure, the summary and the print agree.
+  const billLedger = (() => {
+    if (!invoice) return { total: 0, paid: 0, ap: 0, sumDn: 0, sumCn: 0 };
     const nonVoidAdj = (invoice.adjustments ?? []).filter(a => a.status !== 'void');
     const sumDn = nonVoidAdj.filter(a => a.kind === 'debit_note').reduce((s, a) => s + a.total, 0);
     const sumCn = nonVoidAdj.filter(a => a.kind === 'credit_note').reduce((s, a) => s + a.total, 0);
-    const sumByCurrency = (cur: 'USD' | 'KHR') => payments
-      .filter(p => p.currency === cur)
-      .reduce((s, p) => s + (p.direction === 'debit' ? p.amount : -p.amount), 0);
-    const paidUsd = sumByCurrency('USD');
-    const paidKhr = sumByCurrency('KHR');
-    const rate = invoice.exchangeRate || 0;
-    const convert = (usd: number, khr: number): number => {
-      if (invoice.currency === 'USD') return usd + (rate > 0 ? khr / rate : 0);
-      if (invoice.currency === 'KHR') return khr + usd * rate;
-      return usd;
-    };
-    return invoice.total + sumDn - sumCn - convert(paidUsd, paidKhr);
+    const total = invoice.total + sumDn - sumCn;
+    const paid = paidInBillCurrency(payments, invoice);
+    return { total, paid, ap: total - paid, sumDn, sumCn };
   })();
+  const apBill: number = billLedger.ap;
 
   const load = async () => {
     setLoading(true);
@@ -2450,39 +2527,19 @@ function BillDetailDialog({
                     the DN/CN lines fold away so the summary stays
                     compact for the common single-document case. */}
                 {(() => {
-                  const nonVoidAdj = (invoice.adjustments ?? [])
-                    .filter(a => a.status !== 'void');
-                  const sumDn = nonVoidAdj
-                    .filter(a => a.kind === 'debit_note')
-                    .reduce((s, a) => s + a.total, 0);
-                  const sumCn = nonVoidAdj
-                    .filter(a => a.kind === 'credit_note')
-                    .reduce((s, a) => s + a.total, 0);
-                  // Per-currency Paid totals — each payment row stays in
-                  // the currency the cashier captured. Debit direction
-                  // (root bill / DN) = money out; credit-side here =
-                  // refund coming back from the vendor. KHR payments
-                  // fold into the USD-side AP via the bill's snapshot
-                  // exchange rate so the chain collapses to one number
-                  // even when payments came in on both rails (matches
-                  // the AR formula on the Invoice popup).
-                  const sumByCurrency = (cur: 'USD' | 'KHR') => payments
-                    .filter(p => p.currency === cur)
-                    .reduce((s, p) => s + (p.direction === 'debit' ? p.amount : -p.amount), 0);
-                  const paidUsd = sumByCurrency('USD');
-                  const paidKhr = sumByCurrency('KHR');
+                  // v-primary-currency — every figure in the BILL's own
+                  // currency (billLedger: payments converted at the
+                  // bill's rate), then Total and AP once more in the
+                  // company's other currency. "AP (USD)" appears only
+                  // when dollars are the company's primary or secondary.
+                  // It used to treat every bill as a dollar bill, so a
+                  // riel bill read AP (USD) in the thousands.
+                  const { sumDn, sumCn } = billLedger;
+                  const cur = invoice.currency || 'USD';
                   const rate = invoice.exchangeRate || 0;
-                  // Total USD-equivalent paid — KHR converted at the
-                  // bill's snapshot rate so AP reads correctly when
-                  // a USD bill was paid (partly) in KHR.
-                  const paidTotalUsd = paidUsd + (rate > 0 ? paidKhr / rate : 0);
-                  const totalUsd = invoice.total + sumDn - sumCn;
-                  const totalKhr = totalUsd * rate;
-                  // Two views of the same chain-collapsed AP: USD-side
-                  // and the KHR-equivalent (apUsd × rate). They always
-                  // agree on whether the chain is settled (== 0).
-                  const apUsd = totalUsd - paidTotalUsd;
-                  const apKhr = apUsd * rate;
+                  const otherCur = otherCompanyCurrency(cur, currencySettings);
+                  const totalOther = otherCur ? convertAmount(billLedger.total, cur, otherCur, rate) : null;
+                  const apOther = otherCur ? convertAmount(apBill, cur, otherCur, rate) : null;
                   return (
                   <div className="bg-slate-50 rounded-md p-3 space-y-1 text-sm">
                     <div className="flex justify-end gap-6"><span className="text-gray-600">Subtotal</span><span className="tabular-nums w-32 text-right">{fmtMoney(invoice.subtotal, invoice.currency)}</span></div>
@@ -2500,9 +2557,9 @@ function BillDetailDialog({
                       <span className="tabular-nums w-32 text-right">− {fmtMoney(invoice.discountAmount, invoice.currency)}</span>
                     </div>
                     )}
-                    <div className="flex justify-end gap-6 font-semibold border-t pt-1 mt-1"><span>Total {invoice.currency}</span><span className="tabular-nums w-32 text-right">{fmtMoney(totalUsd, invoice.currency)}</span></div>
-                    {currencySettings?.secondaryCurrency && invoice.currency !== currencySettings.secondaryCurrency && (
-                      <div className="flex justify-end gap-6 text-gray-700"><span>Total {currencySettings.secondaryCurrency} <span className="text-[10px] text-gray-400">@ {invoice.exchangeRate}</span></span><span className="tabular-nums w-32 text-right">{fmtMoney(totalKhr, currencySettings.secondaryCurrency)}</span></div>
+                    <div className="flex justify-end gap-6 font-semibold border-t pt-1 mt-1"><span>Total {cur}</span><span className="tabular-nums w-32 text-right">{fmtMoney(billLedger.total, cur)}</span></div>
+                    {otherCur && totalOther != null && (
+                      <div className="flex justify-end gap-6 text-gray-700"><span>Total {otherCur} <span className="text-[10px] text-gray-400">@ {Number(rate).toLocaleString('en-US', { maximumFractionDigits: 4 })}</span></span><span className="tabular-nums w-32 text-right">{fmtMoney(totalOther, otherCur)}</span></div>
                     )}
                     {sumDn > 0 && (
                       <div className="flex justify-end gap-6 text-amber-700"><span>Debit notes</span><span className="tabular-nums w-32 text-right">{fmtMoney(sumDn, invoice.currency)}</span></div>
@@ -2515,29 +2572,21 @@ function BillDetailDialog({
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span className="inline-flex items-center gap-1 cursor-help">
-                              AP (USD)
+                              AP ({cur})
                               <Info className="h-3 w-3 text-gray-400" />
                             </span>
                           </TooltipTrigger>
-                          <TooltipContent>Accounts Payable in USD — Total USD − Paid (USD).</TooltipContent>
+                          <TooltipContent>What is still owed to the vendor — Total minus every payment. Payments in another currency count at this bill's exchange rate.</TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
-                      <span className={`tabular-nums w-32 text-right ${apUsd > 0 ? 'text-red-700' : ''}`}>{fmtMoney(apUsd, 'USD')}</span>
+                      <span className={`tabular-nums w-32 text-right ${apBill >= moneyEpsilon(cur) ? 'text-red-700' : ''}`}>{fmtMoney(apBill, cur)}</span>
                     </div>
-                    <div className="flex justify-end gap-6 font-semibold">
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="inline-flex items-center gap-1 cursor-help">
-                              AP (KHR)
-                              <Info className="h-3 w-3 text-gray-400" />
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>Accounts Payable in KHR — same chain-collapsed AP as the USD row, expressed in riel at the bill's snapshot rate. Both views agree on whether the chain is settled.</TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                      <span className={`tabular-nums w-32 text-right ${apKhr > 0 ? 'text-red-700' : ''}`}>{fmtMoney(apKhr, 'KHR')}</span>
+                    {otherCur && apOther != null && (
+                    <div className="flex justify-end gap-6 text-gray-700">
+                      <span>AP ({otherCur}) <span className="text-[10px] text-gray-400">@ {Number(rate).toLocaleString('en-US', { maximumFractionDigits: 4 })}</span></span>
+                      <span className={`tabular-nums w-32 text-right ${apOther >= moneyEpsilon(otherCur) ? 'text-red-700' : ''}`}>{fmtMoney(apOther, otherCur)}</span>
                     </div>
+                    )}
                   </div>
                   );
                 })()}
@@ -2669,6 +2718,9 @@ function BillDetailDialog({
                         </TableCell>
                         <TableCell className={`text-right text-sm tabular-nums ${isOutflow ? 'text-red-700' : ''}`}>
                           {isOutflow ? '− ' : ''}{fmtMoney(p.amount, p.currency)}
+                          {paymentRateText(p.exchangeRate) && (
+                            <div className="text-[10px] text-gray-400 font-normal">{paymentRateText(p.exchangeRate)}</div>
+                          )}
                         </TableCell>
                         <TableCell className="text-right">
                           {canDelete('bill') && (
@@ -2752,6 +2804,8 @@ function BillDetailDialog({
               customer={vendorAsParty(vendor)}
               company={companyInfo}
               paid={invoice.status === 'paid'}
+              received={billLedger.paid}
+              balance={apBill}
               currencySettings={currencySettings}
               // Suppresses the bank-account footer. Those cards are OUR
               // receiving accounts — printing them on a supplier's
@@ -2811,21 +2865,12 @@ function RecordBillPaymentDialog({
   const [direction, setDirection] = useState<billPaymentsApi.PaymentDirection>(
     invoice.kind === 'credit_note' ? 'credit' : 'debit'
   );
-  const [amount, setAmount] = useState(outstanding.toFixed(2));
-  // Tenant currency settings drive which payment-currency buttons
-  // render — a single-currency tenant sees no picker at all. Payment
-  // options intersect tenant-enabled with what the backend accepts
-  // (USD | KHR only for now).
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, []);
-  const payCurrencyOptions = currencySettings
-    ? currencyApi.enabledCurrencies(currencySettings).filter(c => c === 'USD' || c === 'KHR')
-    : [];
-  const [currency, setCurrency] = useState<billPaymentsApi.PaymentCurrency>(
-    invoice.currency === 'KHR' ? 'KHR' : 'USD',
-  );
+  // v-payment-rate — the payment starts in the company's primary
+  // currency; the other one needs its own rate (see PaymentCurrencyFields).
+  // The amount defaults to the outstanding in the chosen currency.
+  const pay = usePaymentCurrency({ docCurrency: invoice.currency, docRate: invoice.exchangeRate });
+  const currency = pay.currency;
+  const [amount, setAmount] = useDefaultedPaymentAmount(outstanding, pay);
   const [paymentDate, setPaymentDate] = useState(() => formatLocalDate(new Date(), 'yyyy-MM-dd'));
   // Default to Bank transfer — vendor payments typically go by wire
   // rather than cash, matching the Invoice-side default.
@@ -2840,6 +2885,10 @@ function RecordBillPaymentDialog({
       toast.error('Amount must be greater than zero');
       return;
     }
+    if (pay.rateError) {
+      toast.error(pay.rateError);
+      return;
+    }
     setSaving(true);
     try {
       await billPaymentsApi.create({
@@ -2847,6 +2896,7 @@ function RecordBillPaymentDialog({
         paymentDate,
         amount: amt,
         currency,
+        exchangeRate: pay.exchangeRate,
         method,
         direction,
         referenceNo: referenceNo || undefined,
@@ -2910,36 +2960,20 @@ function RecordBillPaymentDialog({
               <Label className="text-xs">Amount *</Label>
               {/* KHR has no sub-units → step 1; USD keeps cents step 0.01. */}
               <NumericInput
-                decimals={currency === 'KHR' ? 0 : 2}
+                decimals={isWholeUnitCurrency(currency) ? 0 : 2}
                 maxInt={12}
                 value={amount}
                 onChange={setAmount}
               />
+              {pay.equivalent(Number(amount)) && (
+                <p className="text-[11px] text-gray-500 tabular-nums">{pay.equivalent(Number(amount))}</p>
+              )}
             </div>
-            {/* Payment currency buttons — one per enabled currency in
-                tenant Settings (intersected with USD/KHR backend
-                support). Hidden entirely when the tenant has one
-                enabled currency (no choice to make). */}
-            {payCurrencyOptions.length > 1 && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">Currency</Label>
-                <div className={`grid gap-1 ${payCurrencyOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-                  {payCurrencyOptions.map(c => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setCurrency(c as billPaymentsApi.PaymentCurrency)}
-                      className={`px-2 py-2 rounded-md border text-xs font-medium transition-colors ${
-                        currency === c
-                          ? 'bg-blue-50 border-blue-300 text-blue-700'
-                          : 'border-gray-200 hover:bg-gray-50 text-gray-600'
-                      }`}
-                    >{c}</button>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Payment currency — the company's primary first; hidden
+                when there is only one to pay in. */}
+            <PaymentCurrencyButtons pay={pay} />
           </div>
+          <PaymentRateField pay={pay} />
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Date <span className="text-red-500">*</span></Label>
@@ -2972,7 +3006,7 @@ function RecordBillPaymentDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button onClick={submit} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          <Button onClick={submit} disabled={saving || !!pay.rateError}>{saving ? 'Saving…' : 'Save'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

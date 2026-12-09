@@ -41,7 +41,8 @@ import { SearchablePicker } from '../common/SearchablePicker';
 import { Pagination } from '../common/Pagination';
 import { DateInput } from '../common/DateInput';
 import { usePagination } from '../../hooks/usePagination';
-import { formatMoneyForCurrency } from '../../utils/format';
+import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
+import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { statusBadgeClass } from '../../utils/statusTones';
 import { ListEmpty, ListError } from '../common/ListStates';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -60,6 +61,7 @@ import * as customersApi from '../../api/customers';
 import * as telegramApi from '../../api/telegram';
 import * as settingsApi from '../../api/settings';
 import * as currencyApi from '../../api/currencySettings';
+import { convertAmount, itemPriceInDoc, otherCompanyCurrency } from '../../utils/currencyMath';
 import * as usersApi from '../../api/users';
 import { loadBankAccounts } from '../../utils/bankAccount';
 import { printWithKhmerFonts } from '../../utils/printFonts';
@@ -132,15 +134,9 @@ function RecipientsPopover({
 }
 
 
-const fmtMoney = (n: number, currency: string): string => {
-  const epsilon = currency === 'KHR' ? 0.5 : 0.005;
-  if (Math.abs(n) < epsilon) n = 0;
-  const num = formatMoneyForCurrency(Math.abs(n), currency);
-  const body = currency === 'USD' ? `$${num}`
-    : currency === 'KHR' ? `៛ ${num}`
-    : `${currency} ${num}`;
-  return n < 0 ? `− ${body}` : body;
-};
+// v-primary-currency — the shared formatter: "$55.00", "៛ 20,000",
+// "₩ 1,300" (won used to read "KRW 1,300").
+const fmtMoney = (n: number, currency: string): string => formatCurrencyAmount(n, currency);
 
 // Labels + colors mirror the mobile app's quotation screens exactly
 // so the same quotation reads the same way on both surfaces, and so
@@ -286,6 +282,12 @@ export function Quotations() {
 
   const hasFilters = statusFilter !== 'all' || !!dateFrom || !!dateTo || !!search.trim();
   const pagination = usePagination(filtered, 25);
+  // A one-currency company (riel-only, won-only) has no rate to show:
+  // the column only appears with a secondary currency, or when some
+  // quotation is in a currency other than the company's own.
+  const listCcy = usePrimaryCurrency();
+  const showRateCol = !!listCcy.secondary
+    || rows.some(q => (q.currency || 'USD').toUpperCase() !== listCcy.primary);
   useEffect(() => {
     pagination.goToPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -413,7 +415,7 @@ export function Quotations() {
                   <TableHead className="w-28">Issue Date</TableHead>
                   <TableHead className="w-28">Expiry</TableHead>
                   <TableHead className="text-right w-32">Total</TableHead>
-                  <TableHead className="text-right w-28">Exchange Rate</TableHead>
+                  {showRateCol && <TableHead className="text-right w-28">Exchange Rate</TableHead>}
                   <TableHead className="w-28">Status</TableHead>
                   <TableHead className="w-40 text-right">Actions</TableHead>
                 </TableRow>
@@ -440,9 +442,11 @@ export function Quotations() {
                       </TableCell>
                       <TableCell className="text-sm">{q.expiryDate ? formatDate(q.expiryDate) : '—'}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmtMoney(q.total, q.currency)}</TableCell>
-                      <TableCell className="text-right tabular-nums text-sm text-gray-600">
-                        {q.exchangeRate ? q.exchangeRate.toLocaleString('en-US') : '—'}
-                      </TableCell>
+                      {showRateCol && (
+                        <TableCell className="text-right tabular-nums text-sm text-gray-600">
+                          {q.exchangeRate ? q.exchangeRate.toLocaleString('en-US') : '—'}
+                        </TableCell>
+                      )}
                       <TableCell>
                         <Badge variant="outline" className={STATUS_BADGE_CLASS[q.status]}>
                           {STATUS_LABEL[q.status]}
@@ -600,7 +604,7 @@ function QuotationFormDialog({
   const [recipientEmail, setRecipientEmail] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [currency, setCurrency] = useState('USD');
-  const [exchangeRate, setExchangeRate] = useState('4100');
+  const [exchangeRate, setExchangeRate] = useState('');
   const [taxType, setTaxType] = useState('');
   const [discountType, setDiscountType] = useState<'amount' | 'percent'>('amount');
   const [discountValue, setDiscountValue] = useState('0');
@@ -645,16 +649,28 @@ function QuotationFormDialog({
   }, []);
 
   // Tenant currency settings (V166). Drives the currency dropdown +
-  // the default new-document currency / exchange rate. Refetched
-  // every time the dialog OPENS so a currency change made via
-  // Settings > Currency lands here on the next open rather than only
-  // after a page reload.
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
-  }, [open]);
-  const currencyOptions = currencyApi.enabledCurrencies(currencySettings);
+  // the default new-document currency / exchange rate. Read through
+  // usePrimaryCurrency — open to every signed-in user, where the full
+  // settings need settings:view and a 403 used to leave a riel / won
+  // company's quotation in USD. A Settings > Currency save in this tab
+  // reaches the hook at once.
+  const companyCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (companyCcy.known
+    ? { primaryCurrency: companyCcy.primary, secondaryCurrency: companyCcy.secondary, secondaryRate: companyCcy.rate }
+    : null), [companyCcy.known, companyCcy.primary, companyCcy.secondary, companyCcy.rate]);
+  /** The company's rate for a fresh quotation — none at a one-currency
+   *  company, which has nothing to convert to. */
+  const companyRateText = currencySettings?.secondaryCurrency && currencySettings.secondaryRate
+    ? String(currencySettings.secondaryRate) : '';
+  // The company's currencies, plus the quotation's own when it is in
+  // one the company no longer uses (editing an older quotation).
+  const currencyOptions = useMemo(() => {
+    const out: string[] = [];
+    for (const c of [currencySettings?.primaryCurrency, currencySettings?.secondaryCurrency, currency]) {
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }, [currencySettings, currency]);
   const ensureCatalog = async () => {
     if (catalogLoaded) return;
     try {
@@ -712,7 +728,7 @@ function QuotationFormDialog({
       setRecipientEmail('');
       setRecipientPhone('');
       setCurrency(currencySettings?.primaryCurrency ?? 'USD');
-      setExchangeRate(String(currencySettings?.secondaryRate ?? 4100));
+      setExchangeRate(companyRateText);
       setTaxType('');
       setDiscountType('amount');
       setDiscountValue('0');
@@ -748,8 +764,8 @@ function QuotationFormDialog({
   useEffect(() => {
     if (!open || editing || !currencySettings) return;
     setCurrency(currencySettings.primaryCurrency);
-    setExchangeRate(String(currencySettings.secondaryRate ?? 4100));
-  }, [open, editing, currencySettings]);
+    setExchangeRate(companyRateText);
+  }, [open, editing, currencySettings, companyRateText]);
 
   // Pre-fill recipient fields when the user picks a customer (only
   // on the first pick — don't clobber edits the operator already
@@ -802,7 +818,8 @@ function QuotationFormDialog({
         stockItemId: si.id,
         name: si.name,
         unit: si.unit ?? '',
-        unitPrice: String(si.unitPrice ?? 0),
+        // v-item-price-in-doc — in the quotation's currency, at its rate.
+        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `No item found for barcode ${code}`);
@@ -846,7 +863,11 @@ function QuotationFormDialog({
       recipientEmail: recipientEmail.trim() || undefined,
       recipientPhone: recipientPhone.trim() || undefined,
       currency: currency.trim().toUpperCase(),
-      exchangeRate: Number(exchangeRate) || 0,
+      // A one-currency company has no rate: send none rather than a
+      // made-up 4100 (the server keeps what it has).
+      exchangeRate: currencySettings?.secondaryCurrency
+        ? (Number(exchangeRate) || 0)
+        : (Number(exchangeRate) || undefined),
       taxType: taxType || undefined,
       discountType,
       discountValue: Number(discountValue) || 0,
@@ -1008,7 +1029,7 @@ function QuotationFormDialog({
                   value={exchangeRate}
                   onChange={setExchangeRate}
                   decimals={4}
-                  placeholder={String(currencySettings?.secondaryRate ?? 4100)}
+                  placeholder={companyRateText || undefined}
                 />
               </div>
             )}
@@ -1077,7 +1098,7 @@ function QuotationFormDialog({
                                   stockItemId: si.id,
                                   name: si.name,
                                   unit: si.unit ?? l.unit ?? '',
-                                  unitPrice: String(si.unitPrice ?? 0),
+                                  unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
                                 })}
                               />
                             )}
@@ -1224,8 +1245,8 @@ function QuotationFormDialog({
                               className="flex-1"
                               value={l.totalEditing !== undefined
                                 ? l.totalEditing
-                                : lineTotal.toFixed(2)}
-                              decimals={2}
+                                : lineTotal.toFixed(isWholeUnitCurrency(currency) ? 0 : 2)}
+                              decimals={isWholeUnitCurrency(currency) ? 0 : 2}
                               onChange={raw => {
                                 const total = Number(raw);
                                 const qty = Number(l.quantity) || 0;
@@ -1286,7 +1307,7 @@ function QuotationFormDialog({
                     )}
                   </Label>
                   <div className="shrink-0 inline-flex invisible" aria-hidden="true">
-                    <span className="px-3 py-1.5 text-sm">$</span>
+                    <span className="px-3 py-1.5 text-sm">{currencyApi.currencySymbol(currency)}</span>
                     <span className="px-3 py-1.5 text-sm border-l">%</span>
                   </div>
                 </div>
@@ -1307,7 +1328,7 @@ function QuotationFormDialog({
                       className={`px-3 py-1.5 text-sm ${discountType === 'amount'
                         ? 'bg-blue-50 text-blue-700' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
                       title="Flat money-off"
-                    >$</button>
+                    >{currencyApi.currencySymbol(currency)}</button>
                     <button
                       type="button"
                       onClick={() => setDiscountType('percent')}
@@ -1489,7 +1510,13 @@ function QuotationDetailDialog({
   const { canCreate } = useAuth();
   const confirm = useConfirm();
   const [companyInfo, setCompanyInfo] = useState<settingsApi.CompanyInfo | null>(null);
-  const [currencySettings, setCurrencySettings] = useState<currencyApi.CurrencySettings | null>(null);
+  // The company's currencies, read through usePrimaryCurrency (any
+  // signed-in user), so a one-currency company never prints a second
+  // total or the made-up rate.
+  const detailCcy = usePrimaryCurrency();
+  const currencySettings = useMemo(() => (detailCcy.known
+    ? { primaryCurrency: detailCcy.primary, secondaryCurrency: detailCcy.secondary }
+    : null), [detailCcy.known, detailCcy.primary, detailCcy.secondary]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
@@ -1539,7 +1566,6 @@ function QuotationDetailDialog({
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [quotationId]);
   useEffect(() => {
     settingsApi.getCompanyInfo().then(setCompanyInfo).catch(() => setCompanyInfo(null));
-    currencyApi.get().then(setCurrencySettings).catch(() => setCurrencySettings(null));
   }, []);
 
   /** Manual "Send via Telegram" trigger. Captures the print template
@@ -2163,14 +2189,25 @@ function PrintQuotation({
   quotation: quotationsApi.Quotation;
   customer?: customersApi.Customer;
   company: settingsApi.CompanyInfo | null;
-  currencySettings?: currencyApi.CurrencySettings | null;
+  currencySettings?: { primaryCurrency: string; secondaryCurrency: string | null } | null;
 }) {
   const primaryCode = quotation.currency || 'USD';
-  const secondaryCode = currencySettings?.secondaryCurrency ?? null;
-  const showSecondary = !!secondaryCode && secondaryCode !== primaryCode;
-  const grandSecondary = showSecondary
-    ? Math.round(quotation.total * (quotation.exchangeRate || 0))
-    : 0;
+  // v-primary-currency — the second Grand Total is the company's OTHER
+  // currency seen from this document: the secondary for a primary-
+  // currency document, the primary for a secondary one (the line the
+  // invoice window shows). A document in neither keeps the secondary.
+  const secondaryCode = otherCompanyCurrency(primaryCode, currencySettings)
+    ?? (currencySettings?.secondaryCurrency && currencySettings.secondaryCurrency !== primaryCode
+      ? currencySettings.secondaryCurrency : null);
+  // Converted the right way round at the document's rate: riel → dollars
+  // divides. It used to multiply whatever the direction (and round to a
+  // whole unit), so a riel document printed a dollar total 4,100 times
+  // too big. No usable rate → no second line.
+  const grandSecondaryRaw = secondaryCode
+    ? convertAmount(quotation.total, primaryCode, secondaryCode, quotation.exchangeRate)
+    : null;
+  const showSecondary = grandSecondaryRaw != null;
+  const grandSecondary = grandSecondaryRaw ?? 0;
   const primarySym = currencyApi.currencySymbol(primaryCode);
   const secondarySym = secondaryCode ? currencyApi.currencySymbol(secondaryCode) : '';
   const fmtPrimary = (n: number) =>
@@ -2411,7 +2448,9 @@ function PrintQuotation({
             </div>
           </>
         )}
-        {(quotation.exchangeRate || 0) > 0 && (
+        {/* Only with a second currency: a one-currency company's
+            quotation carries the server's default 4100. */}
+        {showSecondary && (quotation.exchangeRate || 0) > 0 && (
           <div style={{ marginTop: '6px' }}>អត្រាប្តូរប្រាក់ / Exchange rate : {quotation.exchangeRate}</div>
         )}
       </div>

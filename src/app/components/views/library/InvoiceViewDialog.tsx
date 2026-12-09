@@ -26,7 +26,9 @@ import * as invoicesApi from '../../../api/invoices';
 import * as settingsApi from '../../../api/settings';
 import { useDateFormat } from '../../../context/DateFormatContext';
 import { statusBadgeClass } from '../../../utils/statusTones';
-import { formatMoneyForCurrency } from '../../../utils/format';
+import { formatCurrencyAmount, formatMoneyForCurrency } from '../../../utils/format';
+import { convertAmount, otherCompanyCurrency } from '../../../utils/currencyMath';
+import { usePrimaryCurrency } from '../../../hooks/usePrimaryCurrency';
 import { TableRowsSkeleton } from '../../common/LoadingSkeletons';
 import { ListError } from '../../common/ListStates';
 
@@ -91,23 +93,13 @@ export function InvoiceViewDialog({ open, onOpenChange, invoiceId, memberName, m
     <Badge variant="outline" className={`capitalize ${statusBadgeClass(s)}`}>{s}</Badge>
   );
 
-  // V-library-money-symbol-prefix — render amounts as
-  // "$ 560.00" / "៛ 5,600" instead of the trailing "560.00 USD"
-  // form. USD/KHR handled explicitly; anything else falls back to
-  // the trailing-code form so a future currency isn't silently
-  // formatted with a mismatched glyph.
-  const currencySymbol = (c: string | null | undefined): string | null => {
-    if (!c) return null;
-    if (c === 'USD') return '$';
-    if (c === 'KHR') return '៛';
-    return null;
-  };
-  const fmtMoney = (n: number | null | undefined, currency?: string | null) => {
-    // Currency-aware decimals: KHR has none, USD two.
-    const amt = formatMoneyForCurrency(Number(n) || 0, currency || 'USD');
-    const sym = currencySymbol(currency);
-    return sym ? `${sym} ${amt}` : (currency ? `${amt} ${currency}` : amt);
-  };
+  // V-library-money-symbol-prefix — render amounts with the symbol in
+  // front: "$560.00" / "៛ 5,600" / "₩ 1,300" (the shared formatter;
+  // won used to read "1,300 KRW"). Riel and won have no decimals.
+  const fmtMoney = (n: number | null | undefined, currency?: string | null) =>
+    currency
+      ? formatCurrencyAmount(Number(n) || 0, currency)
+      : formatMoneyForCurrency(Number(n) || 0, 'USD');
 
   /** V-library-invoice-print-inline — same concept the sale-side
    *  Invoice dialog uses: mark a body class before firing
@@ -423,8 +415,16 @@ function ProInvoicePrint({
   const isPaid = invoice.status === 'paid';
   const primary = invoice.currency || 'USD';
   const rate = Number(invoice.exchangeRate) || 0;
-  const showKhr = primary === 'USD' && rate > 0;
-  const khrTotal = showKhr ? Math.round(Number(invoice.total) * rate) : 0;
+  // v-primary-currency: the second Grand Total is the company's OTHER
+  // currency seen from this document (secondary for a primary-currency
+  // invoice, primary for a secondary one), converted at the invoice's own
+  // rate. It used to be a USD-only riel line, so a riel invoice never
+  // showed its dollar total.
+  const ccy = usePrimaryCurrency();
+  const otherCode = otherCompanyCurrency(primary, { primaryCurrency: ccy.primary, secondaryCurrency: ccy.secondary });
+  const otherTotal = otherCode && rate > 0
+    ? convertAmount(Number(invoice.total) || 0, primary, otherCode, rate)
+    : null;
 
   // Portal to document.body — Radix DialogContent uses `transform:
   // translate(-50%, -50%)` for centering, which anchors any
@@ -577,10 +577,10 @@ function ProInvoicePrint({
             <td colSpan={5} style={{ textAlign: 'right' }}>សរុប ({primary}) / Grand Total ({primary})</td>
             <td>{fmtMoney(invoice.total, primary)}</td>
           </tr>
-          {showKhr && (
+          {otherCode && otherTotal != null && (
             <tr className="totals-row">
-              <td colSpan={5} style={{ textAlign: 'right' }}>សរុប (KHR) / Grand Total (KHR)</td>
-              <td>៛ {khrTotal.toLocaleString()}</td>
+              <td colSpan={5} style={{ textAlign: 'right' }}>សរុប ({otherCode}) / Grand Total ({otherCode})</td>
+              <td>{fmtMoney(otherTotal, otherCode)}</td>
             </tr>
           )}
         </tbody>
