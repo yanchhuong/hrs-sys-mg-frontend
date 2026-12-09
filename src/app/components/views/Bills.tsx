@@ -1371,7 +1371,7 @@ function BillFormDialog({
         unit: si.unit ?? '',
         // v-bill-cost — a bill buys at cost, not the selling price.
         // v-item-price-in-doc — in the bill's currency, at its rate.
-        unitPrice: String(itemPriceInDoc(si.unitCost, si.currency, currency, exchangeRate)),
+        unitPrice: String(itemPriceInDoc(si.unitCost, si.currency, currency, exchangeRate, companyCcy)),
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `No item found for barcode ${code}`);
@@ -1733,6 +1733,7 @@ function BillFormDialog({
                         text Item input always works. */}
                     {pickerEnabled && (
                       <StockItemPicker
+                        priceIn={{ currency, rate: exchangeRate, company: companyCcy }}
                         catalog={stockCatalog}
                         loaded={catalogLoaded}
                         onOpen={ensureCatalog}
@@ -1750,7 +1751,7 @@ function BillFormDialog({
                           unit: si.unit ?? it.unit ?? '',
                           // v-bill-cost — a bill buys at cost, not the
                           // selling price.
-                          unitPrice: String(itemPriceInDoc(si.unitCost, si.currency, currency, exchangeRate)),
+                          unitPrice: String(itemPriceInDoc(si.unitCost, si.currency, currency, exchangeRate, companyCcy)),
                         })}
                       />
                     )}

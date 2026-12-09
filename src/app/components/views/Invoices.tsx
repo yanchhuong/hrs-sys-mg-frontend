@@ -1954,7 +1954,7 @@ function InvoiceFormDialog({
         name: si.name,
         unit: si.unit ?? '',
         // v-item-price-in-doc — in the invoice's currency, at its rate.
-        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
+        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate, companyCcy)),
         totalEditing: undefined,
       });
     } catch (e) {
@@ -2548,6 +2548,7 @@ function InvoiceFormDialog({
                         Invoice. Free-text Item column always works. */}
                     {pickerEnabled && (
                       <StockItemPicker
+                        priceIn={{ currency, rate: exchangeRate, company: companyCcy }}
                         catalog={stockCatalog}
                         loaded={catalogLoaded}
                         onOpen={ensureCatalog}
@@ -2556,7 +2557,7 @@ function InvoiceFormDialog({
                           stockItemId: si.id,
                           name: si.name,
                           unit: si.unit ?? it.unit ?? '',
-                          unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
+                          unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate, companyCcy)),
                           totalEditing: undefined,
                         })}
                       />

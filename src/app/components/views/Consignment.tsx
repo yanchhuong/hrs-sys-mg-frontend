@@ -1666,6 +1666,7 @@ function ConsignmentDialog({
                             on-hand inventory (matches Bills/Quotations). */}
                         <div className="flex items-center gap-1.5">
                           <StockItemPicker
+                            priceIn={{ currency, company: ccy }}
                             catalog={items}
                             loaded={itemsLoaded}
                             onOpen={() => { /* eagerly loaded by parent */ }}

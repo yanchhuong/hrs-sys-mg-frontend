@@ -56,20 +56,48 @@ export function convertAmount(
  * at the document's rate: at 4,100, a $2.00 item on a riel invoice is
  * ៛ 8,200, not ៛ 2. Riel and won round to the nearest 100 (v-round-100),
  * the rest to cents. Without a usable rate, the item's own number is kept.
+ * Pass the company (v-picker-doc-currency) so a document without a rate
+ * of its own still converts — see {@link itemPriceForDoc}.
  */
 export function itemPriceInDoc(
   price: number | null | undefined,
   itemCurrency: string | null | undefined,
   docCurrency: string | null | undefined,
   docRate: number | string | null | undefined,
+  company?: CompanyCurrencyPair | null,
 ): number {
+  return itemPriceForDoc(price, itemCurrency, docCurrency, docRate, company) ?? (Number(price) || 0);
+}
+
+/**
+ * v-picker-doc-currency — an item's price in a document's currency, as
+ * the line will get it; null when there is no rate to convert at. The
+ * document's own rate counts only between the company's two currencies
+ * (that is the pair its rate field holds); any other pair, or a document
+ * with no rate — a riel-only company has none — converts at the company
+ * rate (the saved pair, else riel per dollar), as the Items list does.
+ * So a $19 item on a riel-only company's invoice is ៛77,900, not ៛19.
+ */
+export function itemPriceForDoc(
+  price: number | null | undefined,
+  itemCurrency: string | null | undefined,
+  docCurrency: string | null | undefined,
+  docRate: number | string | null | undefined,
+  company?: CompanyCurrencyPair | null,
+): number | null {
   const n = Number(price) || 0;
   const from = itemCurrency || 'USD';
   const to = docCurrency || 'USD';
   if (from === to) return n;
-  const v = convertAmount(n, from, to, Number(docRate) || 0);
-  if (v == null) return n;
-  return roundConvertedPrice(v, to);
+  const own = Number(docRate) || 0;
+  const companyPair = !!company?.secondary
+    && ((from === company.primary && to === company.secondary)
+      || (from === company.secondary && to === company.primary));
+  const rate = own > 0 && (!company || companyPair)
+    ? own
+    : (company ? companyRateBetween(from, to, company) : null);
+  const v = convertAmount(n, from, to, rate);
+  return v == null ? null : roundConvertedPrice(v, to);
 }
 
 /**

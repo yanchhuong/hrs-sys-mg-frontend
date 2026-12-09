@@ -7,6 +7,7 @@ import * as itemsApi from '../../api/items';
 import { resolveAssetUrl } from '../../api/client';
 import * as warehousesApi from '../../api/warehouses';
 import { formatCurrencyAmount } from '../../utils/format';
+import { itemPriceForDoc, type CompanyCurrencyPair } from '../../utils/currencyMath';
 
 /**
  * Warehouse lookup cached at module scope so every StockItemPicker
@@ -64,6 +65,20 @@ interface Props {
   /** v-bill-cost — rows show the item's cost instead of its price: a
    *  bill buys at cost, an invoice sells at price. */
   showCost?: boolean;
+  /** v-picker-doc-currency — the form's currency: rows show each item's
+   *  price (or cost) in it, converted as the line will get it (the form's
+   *  rate between the company's pair, else the company rate). An item the
+   *  rate cannot reach keeps its own currency. Omit to show items as priced. */
+  priceIn?: { currency: string; rate?: number | string | null; company?: CompanyCurrencyPair | null };
+}
+
+/** The row's money text: in the form's currency when it converts. */
+function rowMoney(amount: number, itemCurrency: string, priceIn: Props['priceIn']): string {
+  if (priceIn) {
+    const v = itemPriceForDoc(amount, itemCurrency, priceIn.currency, priceIn.rate, priceIn.company);
+    if (v != null) return formatCurrencyAmount(v, priceIn.currency);
+  }
+  return formatCurrencyAmount(amount, itemCurrency);
 }
 
 /**
@@ -79,7 +94,7 @@ interface Props {
  */
 export function StockItemPicker({
   catalog, loaded, onOpen, selectedId, onPick, requireStock = true, positiveStockOnly = false,
-  showCost = false,
+  showCost = false, priceIn,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -248,8 +263,8 @@ export function StockItemPicker({
                         </span>
                         <span className="text-[11px] text-gray-500 tabular-nums shrink-0">
                           {showCost
-                            ? (c.unitCost != null ? formatCurrencyAmount(Number(c.unitCost), c.currency ?? 'USD') : '—')
-                            : formatCurrencyAmount(Number(c.unitPrice ?? 0), c.currency ?? 'USD')}
+                            ? (c.unitCost != null ? rowMoney(Number(c.unitCost), c.currency ?? 'USD', priceIn) : '—')
+                            : rowMoney(Number(c.unitPrice ?? 0), c.currency ?? 'USD', priceIn)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">

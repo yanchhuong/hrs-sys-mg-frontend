@@ -819,7 +819,7 @@ function QuotationFormDialog({
         name: si.name,
         unit: si.unit ?? '',
         // v-item-price-in-doc — in the quotation's currency, at its rate.
-        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
+        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate, companyCcy)),
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `No item found for barcode ${code}`);
@@ -1085,6 +1085,7 @@ function QuotationFormDialog({
                                 opted in for Quotation. */}
                             {pickerEnabled && (
                               <StockItemPicker
+                                priceIn={{ currency, rate: exchangeRate, company: companyCcy }}
                                 catalog={stockCatalog}
                                 loaded={catalogLoaded}
                                 onOpen={ensureCatalog}
@@ -1098,7 +1099,7 @@ function QuotationFormDialog({
                                   stockItemId: si.id,
                                   name: si.name,
                                   unit: si.unit ?? l.unit ?? '',
-                                  unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
+                                  unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate, companyCcy)),
                                 })}
                               />
                             )}

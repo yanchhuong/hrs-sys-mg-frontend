@@ -733,7 +733,7 @@ function VoucherFormDialog({
         name: si.name,
         unit: si.unit ?? '',
         // v-item-price-in-doc — in the voucher's currency, at its rate.
-        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
+        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate, companyCcy)),
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `No item found for barcode ${code}`);
@@ -1002,6 +1002,7 @@ function VoucherFormDialog({
                         hasn't opted in for Voucher. */}
                     {pickerEnabled && (
                     <StockItemPicker
+                      priceIn={{ currency, rate: exchangeRate, company: companyCcy }}
                       catalog={stockCatalog}
                       loaded={catalogLoaded}
                       onOpen={ensureCatalog}
@@ -1015,7 +1016,7 @@ function VoucherFormDialog({
                         stockItemId: si.id,
                         name: si.name,
                         unit: si.unit ?? l.unit ?? '',
-                        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate)),
+                        unitPrice: String(itemPriceInDoc(si.unitPrice, si.currency, currency, exchangeRate, companyCcy)),
                       })}
                     />
                     )}
