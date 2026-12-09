@@ -63,11 +63,17 @@ import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { convertAmount, itemPriceInDoc, moneyEpsilon, otherCompanyCurrency } from '../../utils/currencyMath';
 import { DOC_KIND_CLASS, TONE_CLASS, statusBadgeClass } from '../../utils/statusTones';
 import {
+  FREQUENCY_LABEL_KEY, REPEAT_FREQUENCIES, SUFFIX_OPTIONS, composeName, defaultRecurring, endsBeforeFirstRepeat,
+  firstRepeatDate, hasToken, isOpenSchedule, isRepeating, recurringLineFields, recurringOf, resolveTitle,
+  schedulesFor, splitSavedTitle, suffixAfterFrequencyChange, summarizeSchedules, toFrequency,
+  type RecurringInvoice, type RepeatFrequency,
+} from '../../utils/recurringInvoice';
+import {
   Plus, Trash2, RefreshCw, FileText, Receipt, CornerDownRight, CornerUpRight, Settings,
   Send, Ban, Eye, ChevronDown, Printer, Pencil, Search, Info, Mail, MessageCircle, Loader2, Landmark, Share2,
   Upload, FileSpreadsheet, Copy, ScanBarcode, X as XIcon,
   Wallet, Banknote, QrCode, CreditCard, ScrollText, MoreHorizontal, CheckCircle2,
-  Repeat, Braces, Pause, Play, CircleStop,
+  Repeat, Pause, Play, CircleStop,
 } from 'lucide-react';
 import { CameraBarcodeScanner } from '../common/CameraBarcodeScanner';
 import { BulkUploadInvoicesDialog } from '../common/BulkUploadInvoicesDialog';
@@ -1354,84 +1360,28 @@ const canRepeatKind = (kind: invoicesApi.InvoiceKind): boolean => kind === 'comm
 const freqLabel = (t: (key: string, fallback?: string) => string, f: invoicesApi.InvoiceItemFrequency): string =>
   t(`invoice.recurring.freq.${f}`, invoicesApi.INVOICE_ITEM_FREQUENCY_LABELS[f]);
 
-/** Line-item grid spans. The plain set is the long-standing 12-column
- *  layout. When the Frequency column shows, a 1/12 column is too narrow
- *  for "One-time" plus the chevron, so the row switches to 24 tracks with
- *  the same proportions (Item 6/24 = 3/12 …) and Frequency takes half a
- *  column from Specification and one from Total. Header and rows read the
- *  same map, so they cannot drift apart.
+/** Line-item grid spans. Header and rows read the same map, so they
+ *  cannot drift apart. The plain set is the long-standing 12-column
+ *  layout; the STOCK set adds a one-track "Stock" column right before Qty
+ *  (what is left of a stock-capped line's item — v-invoice-stock-column)
+ *  on 24 tracks with the same proportions, taking one track from Total.
  *
- *  v-invoice-stock-column — the *_STOCK sets add a one-track "Stock"
- *  column right before Qty (what is left of a stock-capped line's item).
- *  Plain gives it one track of Specification's; recurring one of Item's. */
+ *  v-recurring-invoice — there is no Frequency column: an invoice repeats
+ *  as a whole (the Recurring switch above the lines), never per line. */
 const LINE_COLS_PLAIN = {
-  grid: 'grid-cols-12', name: 'col-span-3', freq: '', spec: 'col-span-2', stock: '',
-  qty: 'col-span-1', uom: 'col-span-1', price: 'col-span-2', total: 'col-span-3', under: 'col-span-9',
+  grid: 'grid-cols-12', name: 'col-span-3', spec: 'col-span-2', stock: '',
+  qty: 'col-span-1', uom: 'col-span-1', price: 'col-span-2', total: 'col-span-3',
 } as const;
-const LINE_COLS_PLAIN_STOCK = {
-  grid: 'grid-cols-24', name: 'col-span-6', freq: '', spec: 'col-span-3', stock: 'col-span-1',
-  qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-6', under: 'col-span-18',
-} as const;
-const LINE_COLS_RECURRING = {
-  grid: 'grid-cols-24', name: 'col-span-6', freq: 'col-span-3', spec: 'col-span-3', stock: '',
-  qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-4', under: 'col-span-18',
-} as const;
-const LINE_COLS_RECURRING_STOCK = {
-  grid: 'grid-cols-24', name: 'col-span-5', freq: 'col-span-3', spec: 'col-span-3', stock: 'col-span-1',
-  qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-4', under: 'col-span-19',
+const LINE_COLS_STOCK = {
+  grid: 'grid-cols-24', name: 'col-span-6', spec: 'col-span-4', stock: 'col-span-1',
+  qty: 'col-span-2', uom: 'col-span-2', price: 'col-span-4', total: 'col-span-5',
 } as const;
 
-const isoOfUtc = (d: Date): string => d.toISOString().slice(0, 10);
-const parseIso = (iso: string): [number, number, number] | null => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return m ? [Number(m[1]), Number(m[2]) - 1, Number(m[3])] : null;
-};
-const localTodayIso = (): string => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+/** The After-name list's "None" — a Select item cannot carry ''. */
+const SUFFIX_NONE = '__none__';
 
-/** `iso` plus n periods, the server's way (java.time plusWeeks / plusMonths
- *  / plusYears from the anchor): a month or year step that lands past the
- *  end of a shorter month clamps to its last day (Jan 31 → Feb 28). */
-function addRecurringPeriods(iso: string, freq: invoicesApi.RecurringFrequency, n: number): string {
-  const p = parseIso(iso);
-  if (!p) return iso;
-  const [y, mo, d] = p;
-  if (freq === 'WEEKLY') return isoOfUtc(new Date(Date.UTC(y, mo, d + 7 * n)));
-  const target = new Date(Date.UTC(y, mo + (freq === 'MONTHLY' ? n : 12 * n), 1));
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(d, lastDay));
-  return isoOfUtc(target);
-}
-const addDaysIso = (iso: string, days: number): string => {
-  const p = parseIso(iso);
-  return p ? isoOfUtc(new Date(Date.UTC(p[0], p[1], p[2] + days))) : iso;
-};
-
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
-  'August', 'September', 'October', 'November', 'December'];
-
-/** Each placeholder with the value it takes on THIS invoice (the period
- *  that starts on its issue date) — the same values the server writes
- *  (English month name, ISO dates). */
-function placeholderExamples(freq: invoicesApi.RecurringFrequency, issueIso: string): Array<{ token: string; example: string }> {
-  const start = parseIso(issueIso) ? issueIso.slice(0, 10) : localTodayIso();
-  const end = addDaysIso(addRecurringPeriods(start, freq, 1), -1);
-  const [y, mo, d] = start.split('-');
-  const values: Record<invoicesApi.RecurringTitlePlaceholder, string> = {
-    MONTH_NAME: MONTH_NAMES[Number(mo) - 1] ?? '',
-    MONTH:      mo,
-    YEAR:       y,
-    PERIOD:     `${y}-${mo}`,
-    DATE:       d,
-    WEEK_START: start,
-    WEEK_END:   end,
-  };
-  return invoicesApi.RECURRING_TITLE_PLACEHOLDERS.map(p => ({ token: `{{${p}}}`, example: values[p] }));
-}
-
-/** Mirrors the server's title check for a repeating line: names are
+/** Mirrors the server's title check for a recurring line (a loaded custom
+ *  template, or a name typed with a placeholder): names are
  *  case-insensitive and may carry inner spaces; anything else between
  *  double braces, or an unclosed pair, is refused. */
 const TITLE_TOKEN = /\{\{\s*([A-Za-z_]*)\s*\}\}/g;
@@ -1462,17 +1412,6 @@ const DELIVERY_STATUS_LABEL: Record<invoicesApi.RecurringDeliveryStatus, string>
   SENT: 'Sent', PENDING: 'Pending', FAILED: 'Failed',
 };
 
-/** Small "↻ Monthly" chip beside a repeating line. */
-function FrequencyBadge({ frequency, className = '' }: { frequency: invoicesApi.InvoiceItemFrequency; className?: string }) {
-  const { t } = useI18n();
-  return (
-    <Badge variant="outline" className={`gap-1 font-normal ${TONE_CLASS.neutral} ${className}`}>
-      <Repeat className="h-3 w-3" />
-      {freqLabel(t, frequency)}
-    </Badge>
-  );
-}
-
 /* -------------------------------------------------------------------------- */
 /* Create-invoice dialog                                                      */
 /* -------------------------------------------------------------------------- */
@@ -1494,18 +1433,24 @@ interface FormItem {
    *  state is still {@link #unitPrice}; we back-compute it on every
    *  total keystroke). Cleared on blur. */
   totalEditing?: string;
-  /** v-recurring-items — how often this line bills again. */
-  frequency: invoicesApi.InvoiceItemFrequency;
-  /** Last day a repeating line may bill (inclusive); null = no end. */
-  recurringEndDate: string | null;
+  /** v-recurring-invoice — the title suffix this line carries ('' for
+   *  none); `name` is the name before it. The invoice's suffix
+   *  (RecurringInvoice.suffix) is set on every line; it is kept per line
+   *  only so a loaded custom template ("Rent {{PERIOD}}", suffix '')
+   *  saves back exactly as typed. */
+  suffix: string;
   /** The schedule the loaded line belongs to — sent back unchanged;
    *  null for new and copied lines. */
   recurringItemId: string | null;
+  /** The recurrence this line was loaded with (null = one-time); absent
+   *  on a line added here, which follows the invoice's. What a live
+   *  invoice keeping its schedules as they are sends (sendPlan 'loaded'). */
+  asLoaded?: RecurringInvoice | null;
 }
 
 const blankItem: FormItem = {
   name: '', description: '', unit: '', quantity: '1', unitPrice: '0', stockItemId: null,
-  frequency: 'ONE_TIME', recurringEndDate: null, recurringItemId: null,
+  suffix: '', recurringItemId: null,
 };
 
 // StockItemPicker moved to ../common/StockItemPicker so Quotations
@@ -1553,34 +1498,103 @@ function InvoiceFormDialog({
   const isEdit = !!editing;
   const { t } = useI18n();
   const { formatDate } = useDateFormat();
-  /** v-recurring-items — the Frequency column shows on commercial / tax
-   *  invoices only, and never on an invoice a repeating line billed (the
-   *  server refuses repeating lines there). */
-  const showFrequency = canRepeatKind(kind) && !editing?.recurringOrigin;
+  /** v-recurring-invoice — whether this invoice may repeat: commercial /
+   *  tax only, and never one the server itself billed from a recurring
+   *  invoice. Without it there is no Recurring switch and every line goes
+   *  out ONE_TIME. Recurring belongs to the WHOLE invoice — one frequency,
+   *  end date and title suffix that every item follows, as on mobile
+   *  (utils/recurringInvoice mirrors the app's recurringItems). */
+  const canRepeat = canRepeatKind(kind) && !editing?.recurringOrigin;
   /** An issued invoice being edited: its schedules change only on the
    *  operator's explicit "Apply" (see askApplyRecurring). */
   const isLive = isEdit && editing?.status !== 'draft';
 
   const [customerId, setCustomerId] = useState('');
-  /** Whether the picked customer has linked Telegram, which repeating
-   *  lines need. null = not known (no customer, still loading, or the
-   *  check failed) — unknown never blocks; the server decides on save. */
-  const [telegramLinked, setTelegramLinked] = useState<boolean | null>(null);
+  /** The picked customer's Telegram link: true / false once known, null
+   *  while unknown (still asking, or the check failed). The Recurring
+   *  switch exists only while it is true. Kept with the customer it is
+   *  about, so the render that switches customers never shows the
+   *  previous one's. */
+  const [tg, setTg] = useState<{ customerId: string; linked: boolean | null } | null>(null);
+  /** Bumped to ask again after a failed check. */
+  const [tgAttempt, setTgAttempt] = useState(0);
   useEffect(() => {
-    setTelegramLinked(null);
-    if (!open || !showFrequency || !customerId) return;
+    const id = customerId;
+    if (!open || !canRepeat || !id) return;
     let live = true;
-    invoicesApi.recurringEligibility(customerId)
-      .then(r => { if (live) setTelegramLinked(r.telegramLinked); })
-      .catch(() => { /* soft-fail — stays unknown */ });
+    invoicesApi.recurringEligibility(id)
+      .then(r => { if (live) setTg({ customerId: id, linked: !!r.telegramLinked }); })
+      // Failed: unknown, so Recurring stays hidden.
+      .catch(() => { if (live) setTg({ customerId: id, linked: null }); });
     return () => { live = false; };
-  }, [open, showFrequency, customerId]);
-  /** Why WEEKLY / MONTHLY / YEARLY are off for this invoice, or null. */
-  const repeatBlockedReason = !customerId
-    ? t('invoice.recurring.state.no_customer', 'Needs a customer')
-    : telegramLinked === false
-      ? t('invoice.recurring.state.not_linked', 'Telegram not linked')
-      : null;
+  }, [open, canRepeat, customerId, tgAttempt]);
+  const tgAnswer = tg && tg.customerId === customerId ? tg : null;
+  const tgLinked: boolean | null = tgAnswer ? tgAnswer.linked : null;
+  const tgFailed = !!tgAnswer && tgAnswer.linked === null;
+
+  /** v-recurring-invoice — the invoice's recurrence; null = one-time, the
+   *  default. Kept while the switch is hidden (customer not linked), so it
+   *  comes back when a linked customer is picked again. */
+  const [rec, setRec] = useState<RecurringInvoice | null>(null);
+  /** What Recurring held when it was last turned off — turning it back
+   *  on restores it. */
+  const lastRec = useRef<RecurringInvoice | null>(null);
+  /** Recurring is off only because the invoice's schedules have all
+   *  stopped (see linkedOpen), not because anyone turned it off: a save
+   *  then leaves the lines as loaded. Cleared by the switch. */
+  const recAutoOff = useRef(false);
+  /** Lines that point at a schedule — the invoice has been live with a
+   *  recurrence. */
+  const hadSchedule = !!editing?.items.some(it => it.recurringItemId != null);
+  /** For a live invoice whose lines point at schedules: whether any of
+   *  those is still open (ACTIVE / PAUSED). A cancelled one's lines still
+   *  say MONTHLY; shown on here, the "Apply" of the next typo fix would
+   *  start billing the customer again. So a recurrence that has stopped
+   *  loads OFF, and turning it on is a choice. Null while unknown; a
+   *  failed read counts as open (asked, as before). Kept with its invoice. */
+  const [overview, setOverview] = useState<{ of: invoicesApi.Invoice; open: boolean } | null>(null);
+  useEffect(() => {
+    const inv = editing;
+    if (!open || !inv || inv.status === 'draft') return;
+    const ids = new Set(inv.items.map(i => i.recurringItemId).filter((x): x is string => !!x));
+    if (ids.size === 0) return;
+    let live = true;
+    invoicesApi.recurringOverview(inv.id)
+      .then(o => {
+        if (!live) return;
+        const stillOpen = (o.schedules ?? []).some(s => ids.has(s.id) && isOpenSchedule(s));
+        if (!stillOpen) {
+          lastRec.current = recurringOf(inv.items);
+          recAutoOff.current = true;
+          setRec(null);
+        }
+        setOverview({ of: inv, open: stillOpen });
+      })
+      .catch(() => { if (live) setOverview({ of: inv, open: true }); });
+    return () => { live = false; };
+    // `invoices` too: the reset effect below re-runs on it and turns
+    // Recurring back on from the lines, so this has to land after it again.
+  }, [open, editing, invoices]);
+  const linkedOpen: boolean | null = overview && overview.of === editing ? overview.open : null;
+  /** Nothing about this invoice's schedules is still to be read. */
+  const recOverviewReady = !(isLive && hadSchedule) || linkedOpen !== null;
+  /** The Recurring switch (and its fields) exist only for a customer
+   *  known to be linked to the bot. No customer, not linked, still asking
+   *  or the check failed: hidden — and, on a live invoice, until its
+   *  schedules are read. */
+  const recVisible = canRepeat && tgLinked === true && recOverviewReady;
+  /** The switch is on: the invoice is recurring and its fields show. */
+  const recOn = recVisible && rec !== null;
+  /** The recurrence the invoice was loaded with (null for one-time). */
+  const loadedRec = useMemo(() => recurringOf(editing?.items ?? []), [editing]);
+  /** The invoice's recurrence as this save stands. While the switch
+   *  shows, what it says; hidden, a new or draft invoice is one-time and a
+   *  live one keeps what it was loaded with (its schedules are managed
+   *  from the detail dialog, out of sight here). */
+  const effective: RecurringInvoice | null = !canRepeat ? null
+    : recVisible ? rec
+    : isLive ? loadedRec
+    : null;
   /** The explicit decision when saving a live invoice with repeating
    *  items: true = Apply, false = Keep as is, null = dismissed (no save). */
   const applyAskRef = useRef<((choice: boolean | null) => void) | null>(null);
@@ -1711,6 +1725,11 @@ function InvoiceFormDialog({
   // the auto-generated default without waiting for the user to type.
   useEffect(() => {
     if (!open) return;
+    // v-recurring-invoice — every open starts from what it loads: no
+    // Recurring carried over from the last invoice this dialog showed.
+    setRec(null);
+    lastRec.current = null;
+    recAutoOff.current = false;
     if (editing) {
       setCustomerId(editing.customerId);
       setParentInvoiceId(editing.parentInvoiceId ?? '');
@@ -1719,21 +1738,32 @@ function InvoiceFormDialog({
       setDueDate(editing.dueDate ?? '');
       setCurrency(editing.currency);
       setExchangeRate(String(editing.exchangeRate));
+      // v-recurring-invoice — recurring if any line repeats, with the first
+      // repeating line's frequency, end date and suffix. (A live one whose
+      // schedules have all stopped is turned off once they are read.)
+      setRec(recurringOf(editing.items));
       setItems(editing.items.length === 0
         ? [{ ...blankItem }]
-        : editing.items.map(it => ({
-            // The title as typed (placeholders and all), not this
-            // period's resolved one — or a save would bake it in.
-            name: it.nameTemplate ?? it.name,
-            description: it.description ?? '',
-            unit: it.unit ?? '',
-            quantity: String(it.quantity),
-            unitPrice: String(it.unitPrice),
-            stockItemId: it.stockItemId ?? null,
-            frequency: it.frequencyType ?? 'ONE_TIME',
-            recurringEndDate: it.recurringEndDate ?? null,
-            recurringItemId: it.recurringItemId ?? null,
-          })));
+        : editing.items.map(it => {
+            // A repeating line edits its title AS TYPED ("Fee for
+            // {{MONTH_NAME}}"), not this period's resolved one — saving that
+            // would bake "January" into every future invoice. A known suffix
+            // at its end goes to the Recurring fields; anything else (a
+            // custom template) stays in the name and saves as typed.
+            const { base, suffix } = splitSavedTitle(it.nameTemplate ?? it.name, it.frequencyType);
+            const f = toFrequency(it.frequencyType);
+            return {
+              name: base,
+              suffix,
+              description: it.description ?? '',
+              unit: it.unit ?? '',
+              quantity: String(it.quantity),
+              unitPrice: String(it.unitPrice),
+              stockItemId: it.stockItemId ?? null,
+              recurringItemId: it.recurringItemId ?? null,
+              asLoaded: isRepeating(f) ? { frequency: f, endDate: it.recurringEndDate ?? '', suffix } : null,
+            };
+          }));
       setTaxType((editing.taxType ?? '') as invoicesApi.InvoiceTaxType | '');
       setTaxAmount(String(editing.taxAmount));
       setDiscountType(editing.discountType ?? 'amount');
@@ -1764,10 +1794,9 @@ function InvoiceFormDialog({
             unitPrice: String(it.unitPrice),
             stockItemId: it.stockItemId ?? null,
             // A copy never starts a second schedule for the same work:
-            // resolved title, one-time. The operator can set a
-            // frequency again on purpose.
-            frequency: 'ONE_TIME' as const,
-            recurringEndDate: null,
+            // resolved title, one-time, linked to no schedule — until
+            // someone turns Recurring on again on purpose.
+            suffix: '',
             recurringItemId: null,
           })));
       setTaxType((copyFrom.taxType ?? '') as invoicesApi.InvoiceTaxType | '');
@@ -1890,52 +1919,44 @@ function InvoiceFormDialog({
   const updateItem = (idx: number, patch: Partial<FormItem>) => {
     setItems(prev => prev.map((it, i) => i === idx ? { ...it, ...patch } : it));
   };
-  const addItem = () => setItems(prev => [...prev, { ...blankItem }]);
+  // A new line follows the invoice: it takes the recurring suffix too.
+  const addItem = () => setItems(prev => [...prev, { ...blankItem, suffix: rec?.suffix ?? '' }]);
   const removeItem = (idx: number) => setItems(prev => prev.length === 1 ? prev : prev.filter((_, i) => i !== idx));
 
-  /** v-recurring-items — the {} button on a repeating line drops a
-   *  placeholder into its item name at the caret the name field had when
-   *  it last lost focus (or at the end), then puts the caret back after
-   *  the inserted token. */
-  const linesRef = useRef<HTMLDivElement>(null);
-  const nameCaretRef = useRef<Record<number, { start: number; end: number; name: string }>>({});
-  const pendingNameFocusRef = useRef<{ idx: number; caret: number } | null>(null);
-  const rememberNameCaret = (idx: number, el: HTMLInputElement) => {
-    nameCaretRef.current[idx] = {
-      start: el.selectionStart ?? el.value.length,
-      end: el.selectionEnd ?? el.value.length,
-      name: el.value,
-    };
+  /* v-recurring-invoice — the Recurring switch and its fields. The suffix
+   * is the invoice's, set on every line whenever it changes (a line keeps
+   * its own only so a loaded custom template saves back untouched). */
+  const suffixEverywhere = (suffix: string) =>
+    setItems(prev => prev.map(it => (it.suffix === suffix ? it : { ...it, suffix })));
+  /** On: the last values of this session, else monthly / no end /
+   *  monthly's suffix. Off: one-time again — nothing saved is deleted
+   *  here; a live invoice still gets Apply / Keep as is on save. */
+  const toggleRecurring = () => {
+    recAutoOff.current = false;
+    if (rec) { lastRec.current = rec; setRec(null); return; }
+    const next = lastRec.current ?? defaultRecurring();
+    setRec(next);
+    suffixEverywhere(next.suffix);
   };
-  const insertPlaceholder = (idx: number, token: string) => {
-    const cur = items[idx]?.name ?? '';
-    const saved = nameCaretRef.current[idx];
-    const at = saved && saved.name === cur ? saved : { start: cur.length, end: cur.length };
-    const before = cur.slice(0, at.start);
-    const after = cur.slice(at.end);
-    const pad = before && !/\s$/.test(before) && !after ? ' ' : '';
-    const next = `${before}${pad}${token}${after}`;
-    if (next.length > LEN.name) {
-      toast.error(t('invoice.recurring.err.too_long', 'The item name would be too long.'));
-      return;
-    }
-    const caret = before.length + pad.length + token.length;
-    // Same rule as typing: a hand-edited name unlinks the catalog item.
-    updateItem(idx, { name: next, stockItemId: null });
-    nameCaretRef.current[idx] = { start: caret, end: caret, name: next };
-    pendingNameFocusRef.current = { idx, caret };
+  /** A frequency's own suffix list: an option of the old one becomes the
+   *  new one's default; None stays None. */
+  const pickFrequency = (f: RepeatFrequency) => {
+    if (!rec || rec.frequency === f) return;
+    const suffix = suffixAfterFrequencyChange(rec.suffix, rec.frequency, f);
+    setRec({ ...rec, frequency: f, suffix });
+    if (suffix !== rec.suffix) suffixEverywhere(suffix);
   };
-  const focusPendingName = () => {
-    const p = pendingNameFocusRef.current;
-    pendingNameFocusRef.current = null;
-    if (!p) return;
-    setTimeout(() => {
-      const el = linesRef.current?.querySelector<HTMLInputElement>(`input[data-line-name="${p.idx}"]`);
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(p.caret, p.caret);
-    }, 0);
+  const pickSuffix = (suffix: string) => {
+    setRec(r => (r ? { ...r, suffix } : r));
+    suffixEverywhere(suffix);
   };
+  const setRecEnd = (endDate: string) => setRec(r => (r ? { ...r, endDate } : r));
+  /** The After-name choices: the frequency's own, plus a loaded suffix
+   *  that belongs to another frequency's list (so it still shows). */
+  const suffixChoices: readonly string[] = !rec ? []
+    : !rec.suffix || SUFFIX_OPTIONS[rec.frequency].includes(rec.suffix)
+      ? SUFFIX_OPTIONS[rec.frequency]
+      : [rec.suffix, ...SUFFIX_OPTIONS[rec.frequency]];
 
   /** Row index whose scan icon opened the camera. On decode we look
    *  the code up and fill THIS row, not a fresh one — mirrors the
@@ -1962,79 +1983,117 @@ function InvoiceFormDialog({
     }
   };
 
+  /** v-recurring-invoice — the date the invoice first bills again, and
+   *  the one refusal the fields can still hit: an end date before that.
+   *  Before the invoice is live only — after that the server measures the
+   *  end from each schedule, which the form cannot see. (No customer / no
+   *  Telegram cannot happen: the fields only exist for a linked customer.) */
+  const recFirstRepeat = recOn && rec && !isLive ? firstRepeatDate(issueDate, rec.frequency) : null;
+  const recEndsTooSoon = recOn && !!rec && !isLive && endsBeforeFirstRepeat(rec.endDate, issueDate, rec.frequency);
+
+  /** Whether a live invoice has a recurrence at stake in this save:
+   *  schedules still billing, or lines that will repeat. (Schedules that
+   *  have all stopped leave nothing for "Apply" to change.) */
+  const hasOpenSchedule = hadSchedule && linkedOpen !== false;
+  const recurringAtStake = isLive && (hasOpenSchedule || (!!effective && items.some(it => it.name.trim())));
+  /** Saving a LIVE invoice that has (or had) a recurrence asks whether
+   *  future invoices follow the edit. A draft never asks — it has no
+   *  schedules yet — nor does one whose Recurring is hidden here: it
+   *  keeps its schedules as they are. */
+  const needsRecurringDecision = (): boolean => recurringAtStake && recVisible;
+  /** How the lines' recurrence goes out on a save:
+   *  'rec'    — the Recurring fields, on every line (switch shown and on);
+   *  'loaded' — every line as it was loaded, a line added since following
+   *             the loaded recurrence: a live invoice whose Recurring is
+   *             hidden here, one turned off but kept as is (sent one-time,
+   *             its lines would drop the links to schedules that go on
+   *             billing), or one that loaded off because they stopped;
+   *  null     — one-time.
+   *  `applyRecurring` is the Apply / Keep as is answer, if asked. */
+  const sendPlan = (applyRecurring?: boolean): 'rec' | 'loaded' | null => {
+    if (!canRepeat) return null;
+    if (!recVisible) return isLive ? 'loaded' : null;
+    if (rec) return 'rec';
+    return isLive && applyRecurring !== true && (applyRecurring === false || recAutoOff.current) ? 'loaded' : null;
+  };
+  /** The plan validate() can check before the question is answered:
+   *  undefined while the answer would change it (checked once given). */
+  const planToCheck = (applyRecurring?: boolean): 'rec' | 'loaded' | null | undefined => {
+    if (applyRecurring !== undefined || !needsRecurringDecision()) return sendPlan(applyRecurring);
+    const applied = sendPlan(true);
+    return applied === sendPlan(false) ? applied : undefined;
+  };
+  /** The recurrence fields line `it` is saved with under `plan`. */
+  const lineFields = (it: FormItem, plan: 'rec' | 'loaded' | null) => {
+    const line = { itemName: it.name, suffix: it.suffix, recurringItemId: it.recurringItemId };
+    if (plan === 'rec') return recurringLineFields(line, rec);
+    if (plan === 'loaded') {
+      const own = it.asLoaded === undefined ? loadedRec : it.asLoaded;
+      return recurringLineFields({ ...line, suffix: own?.suffix ?? '' }, own);
+    }
+    return recurringLineFields(line, null);
+  };
+  /** A save waits while Recurring cannot be decided: the customer's
+   *  Telegram link is unknown on an invoice with a recurrence (hidden, a
+   *  draft would go out one-time and a live one would skip the question),
+   *  or a live invoice's schedules are still being read. Says so — and
+   *  after a failed check, asks again. */
+  const recNotReady = (): boolean => {
+    const tgPending = canRepeat && !!customerId && tgLinked === null && (!!loadedRec || !!rec);
+    const overviewPending = canRepeat && tgLinked === true && !recOverviewReady;
+    if (!tgPending && !overviewPending) return false;
+    toast.info(t('invoice.recurring.checking', 'Checking Telegram link — try again'));
+    if (tgPending && tgFailed) setTgAttempt(n => n + 1);
+    return true;
+  };
+
   /** Build the request payload from the current form state. Used by
    *  every save flow (create / update / save & add new).
    *  `applyRecurringChanges` is the Apply / Keep-as-is decision on a live
    *  invoice; every other save leaves it out. */
-  const buildPayload = (applyRecurringChanges?: boolean): invoicesApi.InvoiceRequest => ({
-    ...(applyRecurringChanges !== undefined ? { applyRecurringChanges } : {}),
-    kind,
-    parentInvoiceId: isAdjustment ? parentInvoiceId : undefined,
-    invoiceNo: invoiceNo.trim() || undefined,
-    customerId,
-    issueDate,
-    dueDate: dueDate || undefined,
-    currency,
-    // A one-currency company has no rate: send none rather than a
-    // made-up 4100 / 1 (the server keeps what it has).
-    exchangeRate: currencySettings?.secondaryCurrency
-      ? (Number(exchangeRate) || 1)
-      : (Number(exchangeRate) || undefined),
-    taxType: (taxType || null) as invoicesApi.InvoiceTaxType | null,
-    // computedTax mirrors what the server will write — sending it
-    // keeps the printed amount in sync if someone reads the request
-    // body before the server's recompute lands.
-    taxAmount: computedTax,
-    discountType,
-    discountValue: Number(discountValue) || 0,
-    discountAmount: computedDiscount,
-    notes: notes || undefined,
-    terms: terms || undefined,
-    // V-invoice-purpose — blank-to-undefined keeps the backend's
-    // `blank → null` normalisation from having to run on the wire.
-    purpose: purpose.trim() || undefined,
-    items: items.map(it => {
-      // v-recurring-items — always sent, so the server never mistakes this
-      // form for a client that predates repeating lines. Kinds without the
-      // Frequency column are one-time throughout.
-      const frequencyType: invoicesApi.InvoiceItemFrequency = showFrequency ? it.frequency : 'ONE_TIME';
-      return {
-        name: it.name.trim(),
+  const buildPayload = (applyRecurringChanges?: boolean): invoicesApi.InvoiceRequest => {
+    const plan = sendPlan(applyRecurringChanges);
+    return {
+      ...(applyRecurringChanges !== undefined ? { applyRecurringChanges } : {}),
+      kind,
+      parentInvoiceId: isAdjustment ? parentInvoiceId : undefined,
+      invoiceNo: invoiceNo.trim() || undefined,
+      customerId,
+      issueDate,
+      dueDate: dueDate || undefined,
+      currency,
+      // A one-currency company has no rate: send none rather than a
+      // made-up 4100 / 1 (the server keeps what it has).
+      exchangeRate: currencySettings?.secondaryCurrency
+        ? (Number(exchangeRate) || 1)
+        : (Number(exchangeRate) || undefined),
+      taxType: (taxType || null) as invoicesApi.InvoiceTaxType | null,
+      // computedTax mirrors what the server will write — sending it
+      // keeps the printed amount in sync if someone reads the request
+      // body before the server's recompute lands.
+      taxAmount: computedTax,
+      discountType,
+      discountValue: Number(discountValue) || 0,
+      discountAmount: computedDiscount,
+      notes: notes || undefined,
+      terms: terms || undefined,
+      // V-invoice-purpose — blank-to-undefined keeps the backend's
+      // `blank → null` normalisation from having to run on the wire.
+      purpose: purpose.trim() || undefined,
+      items: items.map(it => ({
         description: it.description?.trim() || undefined,
         unit: it.unit?.trim() || undefined,
         quantity: Number(it.quantity) || 0,
         unitPrice: Number(it.unitPrice) || 0,
         stockItemId: it.stockItemId || undefined,
-        frequencyType,
-        recurringEndDate: frequencyType === 'ONE_TIME' ? null : it.recurringEndDate,
-        recurringItemId: it.recurringItemId,
-      };
-    }),
-  });
-
-  /** Repeating lines as the server will see them on save. */
-  const repeatingLines = (): Array<{ it: FormItem; idx: number; freq: invoicesApi.RecurringFrequency }> =>
-    showFrequency
-      ? items.flatMap((it, idx) => it.frequency === 'ONE_TIME' ? [] : [{ it, idx, freq: it.frequency }])
-      : [];
-
-  /** A repeating line bills a customer whose Telegram is linked. The
-   *  server holds a new or draft invoice to this on every save, but a
-   *  live one only when the edit is applied to its schedules — "Keep as
-   *  is" leaves them as they are. Unknown eligibility (null) never
-   *  blocks. Says why and returns false when the rule is not met. */
-  const repeatCustomerOk = (): boolean => {
-    if (repeatingLines().length === 0) return true;
-    if (!customerId) {
-      toast.error(t('invoice.recurring.err.no_customer', 'A repeating item needs a customer to bill.'));
-      return false;
-    }
-    if (telegramLinked === false) {
-      toast.error(t('invoice.recurring.err.not_linked',
-        'This customer has not linked Telegram, so items can only be billed once.'));
-      return false;
-    }
-    return true;
+        // v-recurring-invoice — every line carries the invoice's
+        // recurrence: frequencyType always sent (absent reads to the
+        // server as an old client), the name with the suffix on a
+        // recurring invoice, the schedule id exactly as loaded. See
+        // sendPlan.
+        ...lineFields(it, plan),
+      })),
+    };
   };
 
   /** v-invoice-stock-cap — how many units line idx may still take: the
@@ -2060,11 +2119,12 @@ function InvoiceFormDialog({
    *  doesn't reflow the row; also if a line is already capped (barcode). */
   const showStockCol = capsStock
     && (pickerEnabled || items.some((_, i) => Number.isFinite(stockLimit(i).remaining)));
-  const LINE = showFrequency
-    ? (showStockCol ? LINE_COLS_RECURRING_STOCK : LINE_COLS_RECURRING)
-    : (showStockCol ? LINE_COLS_PLAIN_STOCK : LINE_COLS_PLAIN);
+  const LINE = showStockCol ? LINE_COLS_STOCK : LINE_COLS_PLAIN;
 
-  const validate = (): boolean => {
+  /** `applyRecurring` is the Apply / Keep as is answer on a live
+   *  invoice, once given (see submit). */
+  const validate = (applyRecurring?: boolean): boolean => {
+    if (recNotReady()) return false;
     if (!invoiceNo) { toast.error('Invoice No. is required'); return false; }
     if (!issueDate) { toast.error('Issue date is required'); return false; }
     if (!dueNotBeforeIssue(issueDate, dueDate)) { toast.error("Due date can't be before the issue date"); return false; }
@@ -2083,15 +2143,28 @@ function InvoiceFormDialog({
       toast.error(`Line ${over + 1}: only ${stockLimit(over).remaining} left of "${items[over].name || 'this item'}"`);
       return false;
     }
-    // v-recurring-items — the server's refusals, caught before the round
-    // trip. An eligibility check that failed (null) does not block.
-    const repeating = repeatingLines();
-    if (repeating.length > 0) {
-      // A live invoice is checked in submit, once "Apply" is chosen.
-      if (!isLive && !repeatCustomerOk()) return false;
-      for (const { it, idx, freq } of repeating) {
+    // v-recurring-invoice — what the save will send for each line, checked
+    // before the round trip (the server's refusals).
+    const plan = planToCheck(applyRecurring);
+    if (plan !== undefined) {
+      for (let idx = 0; idx < items.length; idx++) {
         const line = String(idx + 1);
-        const problem = titleProblem(it.name);
+        const sent = lineFields(items[idx], plan);
+        // The name and its suffix are saved as one title, capped at LEN.name.
+        if (sent.name.length > LEN.name) {
+          toast.error(t('invoice.recurring.err.name_too_long', 'Line {n}: the item name is too long').replace('{n}', line));
+          return false;
+        }
+        if (sent.frequencyType === 'ONE_TIME') {
+          // A one-time name is saved exactly as typed: a placeholder in it
+          // would print as braces.
+          if (hasToken(sent.name)) {
+            toast.error(t('invoice.recurring.err.token', 'Line {n}: {{…}} only works on a recurring invoice').replace('{n}', line));
+            return false;
+          }
+          continue;
+        }
+        const problem = titleProblem(sent.name);
         if (problem && 'unknown' in problem) {
           toast.error(t('invoice.recurring.err.unknown_placeholder', 'Line {n}: unknown placeholder {token}.')
             .replace('{n}', line).replace('{token}', problem.unknown));
@@ -2102,21 +2175,12 @@ function InvoiceFormDialog({
             .replace('{n}', line));
           return false;
         }
-        // A live invoice's schedules start from their own dates — the
-        // server checks those; a new or draft one first repeats one
-        // period after its issue date.
-        if (!isLive && it.recurringEndDate && issueDate) {
-          const first = addRecurringPeriods(issueDate, freq, 1);
-          if (it.recurringEndDate < first) {
-            toast.error(t('invoice.recurring.err.ends_too_soon',
-              'Line {n}: ends on {end}, before it would first repeat on {first}.')
-              .replace('{n}', line)
-              .replace('{end}', formatDate(it.recurringEndDate))
-              .replace('{first}', formatDate(first)));
-            return false;
-          }
-        }
       }
+    }
+    if (recEndsTooSoon && recFirstRepeat) {
+      toast.error(`${t('invoice.recurring.err.ends', 'Ends before it repeats')} · ${
+        t('invoice.recurring.next', 'Next {date}').replace('{date}', formatDate(recFirstRepeat))}`);
+      return false;
     }
     if (discountType === 'percent' && discountValue.trim() !== '' && !isValidPercent(discountValue)) {
       toast.error('Discount % must be between 0 and 100');
@@ -2127,18 +2191,19 @@ function InvoiceFormDialog({
 
   const submit = async () => {
     if (!validate()) return;
-    // v-recurring-items — editing a live invoice never touches its
-    // schedules unless the operator says so. Asked when it already has
-    // schedules or now has a repeating line; a draft has none yet.
+    // v-recurring-invoice — editing a live invoice never touches its
+    // schedules unless the operator says so: asked when it has (or had) a
+    // recurrence and Recurring shows here. Hidden here, it goes out as
+    // "Keep as is". A draft has no schedules yet, so it is never asked.
     let applyRecurringChanges: boolean | undefined;
-    if (isLive && editing
-        && (editing.items.some(i => i.recurringItemId != null) || repeatingLines().length > 0)) {
+    if (needsRecurringDecision()) {
       const choice = await askApplyRecurring();
       if (choice === null) return;
-      // Only an applied edit moves the schedules, so only then must the
-      // customer qualify — the server's rule.
-      if (choice && !repeatCustomerOk()) return;
       applyRecurringChanges = choice;
+      // The answer can change what a line sends — check that too.
+      if (!validate(choice)) return;
+    } else if (recurringAtStake && !recVisible) {
+      applyRecurringChanges = false;
     }
     setSaving(true);
     try {
@@ -2154,7 +2219,7 @@ function InvoiceFormDialog({
       // cache so the typeahead surfaces them on the next form open.
       // A repeating line's title template ("… {{MONTH_NAME}}") is not a
       // name to suggest on other documents, so it stays out.
-      addRecentLineItems(items.filter(it => !(showFrequency && it.frequency !== 'ONE_TIME' && it.name.includes('{{'))).map(it => ({
+      addRecentLineItems(items.filter(it => !it.name.includes('{{')).map(it => ({
         name: it.name,
         unit: it.unit,
         unitPrice: Number(it.unitPrice) || undefined,
@@ -2240,7 +2305,7 @@ function InvoiceFormDialog({
     setSaving(true);
     try {
       await createAndIssue();
-      setItems([{ ...blankItem }]);
+      setItems([{ ...blankItem, suffix: rec?.suffix ?? '' }]);
       setTaxAmount('0');
       setDiscountValue('0');
       setNotes(templateNote);
@@ -2494,12 +2559,98 @@ function InvoiceFormDialog({
             )}
           </div>
 
+          {/* v-recurring-invoice — the invoice repeats as a whole or not at
+              all, as on mobile: one switch, there only once the customer is
+              known to be linked to the Telegram bot. On, it asks for the one
+              frequency, end date and title suffix every item follows;
+              nothing is set per line. */}
+          {recVisible && (
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                role="switch"
+                aria-checked={recOn}
+                onClick={toggleRecurring}
+                className={`h-9 gap-1.5 ${recOn
+                  ? 'border-blue-500 bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-700'
+                  : 'text-gray-600'}`}
+              >
+                {recOn ? <Repeat className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                {t('invoice.recurring.switch', 'Recurring')}
+              </Button>
+              {recOn && rec && (
+                <>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">
+                      {t('invoice.recurring.frequency', 'Frequency')} <span className="text-red-600">*</span>
+                    </Label>
+                    <div role="radiogroup" className="flex h-9 items-center gap-0.5 rounded-md border bg-white p-0.5">
+                      {REPEAT_FREQUENCIES.map(f => {
+                        const active = rec.frequency === f;
+                        return (
+                          <button
+                            key={f}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => pickFrequency(f)}
+                            className={`h-full rounded px-3 text-sm transition-colors ${active
+                              ? 'bg-blue-600 text-white'
+                              : 'text-gray-600 hover:bg-gray-100'}`}
+                          >
+                            {t(FREQUENCY_LABEL_KEY[f], invoicesApi.INVOICE_ITEM_FREQUENCY_LABELS[f])}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 w-44">
+                    <Label className="text-xs">{t('invoice.recurring.ends', 'Ends')}</Label>
+                    <DateInput
+                      value={rec.endDate || null}
+                      onChange={v => setRecEnd(v ?? '')}
+                      min={recFirstRepeat ?? undefined}
+                      placeholder={t('invoice.recurring.never', 'Never')}
+                      clearable
+                      className={recEndsTooSoon ? 'border-red-400' : undefined}
+                    />
+                  </div>
+                  <div className="space-y-1.5 w-60">
+                    <Label className="text-xs">{t('invoice.recurring.suffix', 'After name')}</Label>
+                    <Select
+                      value={rec.suffix || SUFFIX_NONE}
+                      onValueChange={v => pickSuffix(v === SUFFIX_NONE ? '' : v)}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={SUFFIX_NONE}>{t('invoice.recurring.suffix_none', 'None')}</SelectItem>
+                        {suffixChoices.map(s => (
+                          <SelectItem key={s} value={s}>{resolveTitle(s, rec.frequency, issueDate)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {/* One line: when it first bills again — red when the end
+                      comes before that. */}
+                  {recFirstRepeat && (
+                    <p className={`pb-2.5 text-[11px] ${recEndsTooSoon ? 'text-red-600' : 'text-muted-foreground'}`}>
+                      {recEndsTooSoon ? `${t('invoice.recurring.err.ends', 'Ends before it repeats')} · ` : ''}
+                      {t('invoice.recurring.next', 'Next {date}').replace('{date}', formatDate(recFirstRepeat))}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {/* Line items editor — Item / Specification / Qty / UOM /
               Unit price / Line total. Specification is a free-form
               detail ("Coke 330ml can" / "WD-40 1L spray", etc.); UOM
               is the unit it's sold in. Both feed the printed invoice
               line and stay snapshotted on the row at issue time. */}
-          <div ref={linesRef} className="space-y-2 border rounded-md p-3">
+          <div className="space-y-2 border rounded-md p-3">
             <div className="flex items-center justify-between gap-3">
               <Label className="text-xs font-semibold shrink-0">Line items</Label>
               <Button size="sm" variant="outline" onClick={addItem} className="shrink-0 text-blue-600 hover:text-blue-700">
@@ -2511,10 +2662,9 @@ function InvoiceFormDialog({
                 which clipped 4-digit thousands). Specification gives
                 up one slot to Total. Spans come from LINE so the
                 header and the rows always agree — with or without the
-                Frequency column. */}
+                Stock column. */}
             <div className={`grid ${LINE.grid} gap-2 text-[11px] font-medium text-gray-500 px-1`}>
               <div className={LINE.name}>Item Name</div>
-              {showFrequency && <div className={LINE.freq}>{t('invoice.recurring.frequency', 'Frequency')}</div>}
               <div className={LINE.spec}>Specification</div>
               {showStockCol && <div className={`${LINE.stock} text-right`}>Stock</div>}
               <div className={`${LINE.qty} text-right`}>Qty</div>
@@ -2537,7 +2687,11 @@ function InvoiceFormDialog({
               const { cap: stockCap, remaining: stockRemaining } = stockLimit(idx);
               const overStock = Number.isFinite(stockRemaining)
                 && (Number(it.quantity) || 0) > stockRemaining;
-              const repeats = showFrequency && it.frequency !== 'ONE_TIME';
+              // v-recurring-invoice — what the customer reads for this line
+              // on THIS invoice ("Fee for November 2026").
+              const recTitle = recOn && rec && it.name.trim()
+                ? resolveTitle(composeName(it.name, it.suffix), rec.frequency, issueDate)
+                : null;
               return (
                 <React.Fragment key={idx}>
                 <div className={`grid ${LINE.grid} gap-2 items-center`}>
@@ -2579,12 +2733,9 @@ function InvoiceFormDialog({
                         // dropdown. mousedown handler also calls
                         // preventDefault, but the timeout is the safety
                         // net for keyboard / touch focus transitions.
-                        // The caret is kept for the {} placeholder button.
-                        onBlur={e => {
-                          rememberNameCaret(idx, e.currentTarget);
+                        onBlur={() => {
                           setTimeout(() => setFocusedItemIdx(p => p === idx ? null : p), 120);
                         }}
-                        data-line-name={idx}
                         placeholder="Item or service name"
                         maxLength={LEN.name}
                       />
@@ -2647,44 +2798,6 @@ function InvoiceFormDialog({
                       </Button>
                     )}
                   </div>
-                  {/* v-recurring-items — Frequency, right after the item
-                      name. Repeating choices switch off (with one line
-                      saying why) when there is no customer or the
-                      customer's Telegram is not linked; a line already
-                      repeating then shows red until it is fixed. */}
-                  {showFrequency && (
-                    <div className={LINE.freq}>
-                      <Select
-                        value={it.frequency}
-                        onValueChange={v => updateItem(idx, { frequency: v as invoicesApi.InvoiceItemFrequency })}
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="h-8 text-sm px-2.5 gap-1"
-                          aria-invalid={repeats && repeatBlockedReason ? true : undefined}
-                          title={repeats && repeatBlockedReason ? repeatBlockedReason : undefined}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {invoicesApi.INVOICE_ITEM_FREQUENCIES.map(f => (
-                            <SelectItem
-                              key={f}
-                              value={f}
-                              disabled={f !== 'ONE_TIME' && !!repeatBlockedReason}
-                            >
-                              {freqLabel(t, f)}
-                            </SelectItem>
-                          ))}
-                          {repeatBlockedReason && (
-                            <div className="px-2 pt-1.5 pb-1 mt-1 border-t text-[11px] text-muted-foreground">
-                              {repeatBlockedReason}
-                            </div>
-                          )}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
                   <Input
                     className={`${LINE.spec} h-8 text-sm`}
                     value={it.description ?? ''}
@@ -2799,60 +2912,14 @@ function InvoiceFormDialog({
                     </Button>
                   </div>
                 </div>
-                {/* v-recurring-items — a repeating line's own second row:
-                    the {} placeholder button under the end of its name,
-                    and "Until" (blank = no end) under Frequency. */}
-                {repeats && (
-                  <div className={`grid ${LINE.grid} gap-2 items-center -mt-1`}>
-                    <div className={`${LINE.name} flex justify-end`}>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-gray-500 hover:text-gray-700"
-                            title={t('invoice.recurring.insert_placeholder', 'Insert placeholder')}
-                            aria-label={t('invoice.recurring.insert_placeholder', 'Insert placeholder')}
-                          >
-                            <Braces className="h-3.5 w-3.5" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          className="w-64"
-                          onCloseAutoFocus={e => {
-                            if (!pendingNameFocusRef.current) return;
-                            e.preventDefault();
-                            focusPendingName();
-                          }}
-                        >
-                          {placeholderExamples(it.frequency as invoicesApi.RecurringFrequency, issueDate).map(p => (
-                            <DropdownMenuItem
-                              key={p.token}
-                              className="justify-between gap-4"
-                              onSelect={() => insertPlaceholder(idx, p.token)}
-                            >
-                              <span className="font-mono text-xs">{p.token}</span>
-                              <span className="text-xs text-muted-foreground tabular-nums">{p.example}</span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                    <div className={`${LINE.under} flex items-center gap-2`}>
-                      <span className="text-[11px] text-gray-500">{t('invoice.recurring.until', 'Until')}</span>
-                      <DateInput
-                        value={it.recurringEndDate}
-                        onChange={v => updateItem(idx, { recurringEndDate: v })}
-                        min={!isLive && issueDate
-                          ? addRecurringPeriods(issueDate, it.frequency as invoicesApi.RecurringFrequency, 1)
-                          : undefined}
-                        placeholder={t('invoice.recurring.no_end', 'No end')}
-                        clearable
-                        className="h-8 w-36"
-                      />
-                    </div>
+                {/* v-recurring-invoice — nothing to set per line: it repeats
+                    with the invoice. Just what the customer reads on THIS
+                    invoice ("Fee for November 2026"), on its own row so the
+                    inputs above stay aligned. */}
+                {recTitle && (
+                  <div className="flex items-center gap-1 pl-1 -mt-1 text-[11px] text-gray-500 min-w-0">
+                    <Repeat className="h-3 w-3 shrink-0" />
+                    <span className="truncate" title={recTitle}>{recTitle}</span>
                   </div>
                 )}
                 </React.Fragment>
@@ -3636,22 +3703,38 @@ function InvoiceDetailDialog({
     }
   };
 
-  /* v-recurring-items — Pause / Resume / Cancel one schedule. Cancel
-   * confirms first (it cannot be undone); the server's 4xx message is
-   * shown as is by doAction. */
-  const pauseSchedule = (s: invoicesApi.RecurringSchedule) =>
-    doAction(t('invoice.recurring.status.PAUSED', 'Paused'), () => invoicesApi.pauseRecurring(s.id));
-  const resumeSchedule = (s: invoicesApi.RecurringSchedule) =>
-    doAction(t('invoice.recurring.resumed', 'Resumed'), () => invoicesApi.resumeRecurring(s.id));
-  const cancelSchedule = async (s: invoicesApi.RecurringSchedule) => {
-    if (!(await confirm({
-      title: t('invoice.recurring.cancel_title', 'Cancel this schedule?'),
-      message: t('invoice.recurring.cancel_msg', 'Invoices already billed stay as they are.'),
-      confirmLabel: t('invoice.recurring.cancel_confirm', 'Cancel schedule'),
+  /* v-recurring-invoice — Pause / Resume / Cancel the recurring invoice:
+   * the server keeps a schedule per line, so the action goes to each one
+   * it applies to, one after another. The first refusal stops the rest
+   * and is shown as is (doAction); the dialog reloads either way, so the
+   * card shows where every schedule really stands. Cancel confirms first
+   * — it cannot be undone. */
+  const doSchedules = async (action: 'pause' | 'resume' | 'cancel') => {
+    const targets = schedulesFor(action, recurring?.schedules ?? []);
+    if (targets.length === 0) return;
+    if (action === 'cancel' && !(await confirm({
+      title: t('invoice.recurring.cancel_all_title', 'Cancel recurring?'),
+      message: t('invoice.recurring.cancel_all_msg', 'No more invoices from it. Billed ones stay.'),
+      confirmLabel: t('invoice.recurring.cancel_all_confirm', 'Cancel recurring'),
       cancelLabel: t('invoice.recurring.keep', 'Keep'),
       variant: 'destructive',
     }))) return;
-    void doAction(t('invoice.recurring.status.CANCELLED', 'Cancelled'), () => invoicesApi.cancelRecurring(s.id));
+    const label = action === 'pause' ? t('invoice.recurring.status.PAUSED', 'Paused')
+      : action === 'resume' ? t('invoice.recurring.resumed', 'Resumed')
+      : t('invoice.recurring.status.CANCELLED', 'Cancelled');
+    await doAction(label, async () => {
+      try {
+        for (const s of targets) {
+          if (action === 'pause') await invoicesApi.pauseRecurring(s.id);
+          else if (action === 'resume') await invoicesApi.resumeRecurring(s.id);
+          else await invoicesApi.cancelRecurring(s.id);
+        }
+      } catch (e) {
+        // Some may have moved before the refusal — show where they stand.
+        await load().catch(() => { /* the error below says enough */ });
+        throw e;
+      }
+    });
   };
 
   /** Send a generated invoice to the customer's Telegram again. The call
@@ -4042,9 +4125,6 @@ function InvoiceDetailDialog({
                     <TableRow key={it.id}>
                       <TableCell className="text-sm">
                         {it.name}
-                        {it.frequencyType && it.frequencyType !== 'ONE_TIME' && (
-                          <FrequencyBadge frequency={it.frequencyType} className="ml-2 align-middle" />
-                        )}
                       </TableCell>
                       <TableCell className="text-sm text-gray-600">{it.description || '—'}</TableCell>
                       <TableCell className="text-right text-sm whitespace-nowrap">
@@ -4068,88 +4148,106 @@ function InvoiceDetailDialog({
               )}
             </div>
 
-            {/* v-recurring-items — this invoice's schedules, one row each:
-                frequency, the NEXT invoice's title, one line of state,
-                status, and the Pause / Resume / Cancel icons in the same
-                place on every row (only for those who may update). */}
-            {recurring && recurring.schedules.length > 0 && (
-              <div className="border rounded-md print:hidden">
-                <div className="px-3 py-2 text-xs font-medium text-gray-500 flex items-center gap-1.5">
-                  <Repeat className="h-3.5 w-3.5" />
-                  {t('invoice.recurring.repeating', 'Repeating')}
-                </div>
-                {recurring.schedules.map(s => {
-                  const isOpen = s.status === 'ACTIVE' || s.status === 'PAUSED';
-                  const state = [
-                    isOpen && s.nextRunDate
-                      ? t('invoice.recurring.next', 'Next {date}').replace('{date}', formatDate(s.nextRunDate))
-                      : null,
-                    s.endDate
-                      ? t('invoice.recurring.until_date', 'Until {date}').replace('{date}', formatDate(s.endDate))
-                      : null,
-                    t('invoice.recurring.billed', 'Billed {n}').replace('{n}', String(s.billedCount)),
-                  ].filter((v): v is string => !!v).join(' · ');
-                  return (
-                    <div key={s.id} className="flex items-center gap-3 px-3 py-2 border-t text-sm">
-                      <FrequencyBadge frequency={s.frequencyType} className="shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="truncate" title={s.itemNameTemplate}>{s.nextTitle ?? s.itemNameTemplate}</div>
-                        <div className="text-[11px] text-gray-500 truncate" title={s.lastError ?? undefined}>
-                          {state}
-                          {s.lastError && <span className="text-red-600"> · {s.lastError}</span>}
-                        </div>
+            {/* v-recurring-invoice — the invoice repeats as a whole: ONE card,
+                as on mobile. How often, where it stands, the next run, the
+                end, how many billed, and what the next invoice's items will
+                read — the server's, never worked out here. Before it has
+                schedules (a draft: they start when it is issued) its own
+                lines say how it will repeat. Pause / Resume / Cancel act on
+                the whole invoice, for those who may update. */}
+            {(() => {
+              const schedules = recurring?.schedules ?? [];
+              const recSummary = summarizeSchedules(schedules);
+              const lineRec = canRepeatKind(invoice.kind) && !invoice.recurringOrigin
+                ? recurringOf(invoice.items) : null;
+              const recFrequency = recSummary?.frequency ?? lineRec?.frequency ?? null;
+              if (!recFrequency) return null;
+              const recEnds = recSummary ? recSummary.endDate : (lineRec?.endDate || null);
+              const recMeta = [
+                // Only while it bills: a paused schedule's next date is not
+                // going to happen (resume picks up from today).
+                recSummary?.status === 'ACTIVE' && recSummary.nextRunDate
+                  ? t('invoice.recurring.next', 'Next {date}').replace('{date}', formatDate(recSummary.nextRunDate))
+                  : '',
+                recEnds ? t('invoice.recurring.until_date', 'Until {date}').replace('{date}', formatDate(recEnds)) : '',
+                recSummary && recSummary.billedCount > 0
+                  ? t('invoice.recurring.billed', 'Billed {n}').replace('{n}', String(recSummary.billedCount))
+                  : '',
+              ].filter(Boolean).join(' · ');
+              const nextTitles = schedules.map(s => s.nextTitle).filter((x): x is string => !!x);
+              const can = (a: 'pause' | 'resume' | 'cancel') => schedulesFor(a, schedules).length > 0;
+              return (
+                <div className="border rounded-md print:hidden">
+                  <div className="flex items-center gap-3 px-3 py-2 text-sm">
+                    <Repeat className="h-4 w-4 shrink-0 text-gray-500" />
+                    <div className="flex-1 min-w-0">
+                      <div className="font-medium">
+                        {t('invoice.recurring.switch', 'Recurring')}
+                        <span className="text-gray-500 font-normal"> · {freqLabel(t, recFrequency)}</span>
                       </div>
-                      <div className="tabular-nums whitespace-nowrap text-right">
-                        {fmtMoney(s.quantity * s.unitPrice, s.currency)}
-                      </div>
-                      <Badge variant="outline" className={`shrink-0 ${SCHEDULE_STATUS_CLASS[s.status]}`}>
-                        {t(`invoice.recurring.status.${s.status}`, SCHEDULE_STATUS_LABEL[s.status])}
-                      </Badge>
-                      {canEdit && (
-                        <div className="flex items-center justify-end gap-0.5 w-[60px] shrink-0">
-                          {s.status === 'ACTIVE' && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-7 w-7 text-amber-600 hover:text-amber-700"
-                              disabled={busy}
-                              onClick={() => void pauseSchedule(s)}
-                              title={t('invoice.recurring.pause', 'Pause')}
-                              aria-label={t('invoice.recurring.pause', 'Pause')}
-                            >
-                              <Pause className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          {s.status === 'PAUSED' && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
-                              disabled={busy}
-                              onClick={() => void resumeSchedule(s)}
-                              title={t('invoice.recurring.resume', 'Resume')}
-                              aria-label={t('invoice.recurring.resume', 'Resume')}
-                            >
-                              <Play className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          {isOpen && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-7 w-7 text-red-600 hover:text-red-700"
-                              disabled={busy}
-                              onClick={() => void cancelSchedule(s)}
-                              title={t('invoice.recurring.cancel', 'Cancel')}
-                              aria-label={t('invoice.recurring.cancel', 'Cancel')}
-                            >
-                              <CircleStop className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      )}
+                      {recMeta && <div className="text-[11px] text-gray-500 truncate">{recMeta}</div>}
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    {recSummary && (
+                      <Badge variant="outline" className={`shrink-0 ${SCHEDULE_STATUS_CLASS[recSummary.status]}`}>
+                        {t(`invoice.recurring.status.${recSummary.status}`, SCHEDULE_STATUS_LABEL[recSummary.status])}
+                      </Badge>
+                    )}
+                    {canEdit && recSummary && (
+                      <div className="flex items-center justify-end gap-0.5 shrink-0">
+                        {can('pause') && (
+                          <Button
+                            size="icon" variant="ghost"
+                            className="h-7 w-7 text-amber-600 hover:text-amber-700"
+                            disabled={busy}
+                            onClick={() => void doSchedules('pause')}
+                            title={t('invoice.recurring.pause', 'Pause')}
+                            aria-label={t('invoice.recurring.pause', 'Pause')}
+                          >
+                            <Pause className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {can('resume') && (
+                          <Button
+                            size="icon" variant="ghost"
+                            className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
+                            disabled={busy}
+                            onClick={() => void doSchedules('resume')}
+                            title={t('invoice.recurring.resume', 'Resume')}
+                            aria-label={t('invoice.recurring.resume', 'Resume')}
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {can('cancel') && (
+                          <Button
+                            size="icon" variant="ghost"
+                            className="h-7 w-7 text-red-600 hover:text-red-700"
+                            disabled={busy}
+                            onClick={() => void doSchedules('cancel')}
+                            title={t('invoice.recurring.cancel_all_confirm', 'Cancel recurring')}
+                            aria-label={t('invoice.recurring.cancel_all_confirm', 'Cancel recurring')}
+                          >
+                            <CircleStop className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {recSummary?.lastError && (
+                    <div className="px-3 pb-2 -mt-1 text-[11px] text-red-600 truncate" title={recSummary.lastError}>
+                      {recSummary.lastError}
+                    </div>
+                  )}
+                  {nextTitles.length > 0 && (
+                    <div className="border-t px-3 py-2 space-y-0.5">
+                      {nextTitles.map((title, i) => (
+                        <div key={i} className="text-sm text-gray-700 truncate" title={title}>{title}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Notes stays fixed-left; the right column carries the
                 Terms & Conditions card (when on) + the summary. So:
