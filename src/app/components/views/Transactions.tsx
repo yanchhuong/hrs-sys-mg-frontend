@@ -31,13 +31,14 @@ import { DropdownSelect } from '../common/DropdownSelect';
  *  applied entirely client-side against the referenceType +
  *  referenceNo prefix so the tenant's custom prefix override is
  *  irrelevant — we still catch the default CN / DN / BCN / BDN. */
-type SourceFilter = '' | 'invoice' | 'bill' | 'credit_note' | 'debit_note';
+type SourceFilter = '' | 'invoice' | 'bill' | 'credit_note' | 'debit_note' | 'consignment';
 const REF_TYPE_OPTIONS: { value: SourceFilter; label: string }[] = [
   { value: '',            label: 'All sources' },
   { value: 'invoice',     label: 'Invoice' },
   { value: 'bill',        label: 'Bill' },
   { value: 'credit_note', label: 'Credit Notes' },
   { value: 'debit_note',  label: 'Debit Notes' },
+  { value: 'consignment', label: 'Consignment' },
 ];
 
 /** Match a Transaction row against the source-kind filter. Credit /
@@ -54,6 +55,7 @@ function matchesSourceFilter(row: txApi.Transaction, f: SourceFilter): boolean {
   if (f === 'debit_note')  return isDN;
   if (f === 'invoice')     return row.referenceType === 'invoice' && !isCN && !isDN;
   if (f === 'bill')        return row.referenceType === 'bill'    && !isCN && !isDN;
+  if (f === 'consignment') return row.referenceType === 'consignment';
   return true;
 }
 
@@ -75,6 +77,7 @@ function categoryLabel(c: string): string {
     case 'cash_advance_disbursement':    return 'Disbursement';
     case 'cash_advance_refund':          return 'Refund (employee returns)';
     case 'cash_advance_reimbursement':   return 'Reimbursement (company pays)';
+    case 'consignment_settlement':       return 'Consignment settlement';
     default:                             return c.replace(/_/g, ' ').replace(/\b\w/g, m => m.toUpperCase());
   }
 }
@@ -264,6 +267,7 @@ export function Transactions() {
     if (refType === 'receipt')           return <Badge className="bg-amber-100 text-amber-700 border-amber-200">Expense</Badge>;
     if (refType === 'cash_advance')      return <Badge className="bg-indigo-100 text-indigo-700 border-indigo-200">Advance</Badge>;
     if (refType === 'internal_transfer') return <Badge className="bg-slate-100 text-slate-700 border-slate-200">Transfer</Badge>;
+    if (refType === 'consignment')       return <Badge className="bg-teal-100 text-teal-700 border-teal-200">Consignment</Badge>;
     return <Badge variant="outline">—</Badge>;
   };
 

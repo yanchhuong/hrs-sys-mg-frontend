@@ -1,34 +1,59 @@
 /**
- * V309 — Consignment Settlement payouts. Sibling of
- * {@link ./consignments}. Records the period-end reconciliation
- * with the supplier: gross sales, our commission, deductions, net
- * owed. Optional {@code paymentId} links into the Cashflow module
- * once the actual payout lands.
+ * Consignment settlements — the holder's sales report for a period and
+ * the money it brings in. Sales − the holder's commission − deductions =
+ * the net the holder pays the company, in one or more payments (each one
+ * lands in Cash Flow as money in).
  */
 import { apiJson, apiVoid, type Page } from './client';
 
-export type SettlementStatus = 'draft' | 'pending' | 'paid' | 'cancelled';
+/** draft (nothing applied) → pending (reported, unpaid) → partial →
+ *  paid. 'partial' / 'paid' follow from the payments. */
+export type SettlementStatus = 'draft' | 'pending' | 'partial' | 'paid' | 'cancelled';
 
 export const SETTLEMENT_STATUS_LABELS: Record<SettlementStatus, string> = {
   draft:     'Draft',
-  pending:   'Pending',
+  pending:   'Unpaid',
+  partial:   'Partly paid',
   paid:      'Paid',
   cancelled: 'Cancelled',
 };
+
+export interface SettlementPayment {
+  id: string;
+  paymentDate: string;
+  amount: number;
+  method: string | null;
+  reference: string | null;
+  notes: string | null;
+  createdAt: string;
+  /** Set when voided — it no longer counts. */
+  voidedAt: string | null;
+}
+
+export interface SettlementPaymentRequest {
+  amount: number;
+  paymentDate?: string | null;
+  method?: string | null;
+  reference?: string | null;
+  notes?: string | null;
+}
 
 export interface ConsignmentSettlement {
   id: string;
   settlementNo: string;
   consignmentId: string;
   consignmentNo: string | null;
-  consigneeId: string;
+  consigneeId: string | null;
+  /** The holder's name, customer or employee. */
   consigneeName: string | null;
   settlementDate: string;
   periodFrom: string;
   periodTo: string;
   grossSales: number;
+  /** The holder's commission — theirs to keep. */
   commissionAmount: number;
   deductionAmount: number;
+  /** What the holder pays the company. */
   netAmount: number;
   status: SettlementStatus;
   paymentId: string | null;
@@ -38,12 +63,20 @@ export interface ConsignmentSettlement {
    *  uses this to re-hydrate the Sold column and disable it (post-hoc
    *  editing of Sold on a paid settlement would drift from the
    *  cumulative sold_qty accumulator on the parent items). */
-  lineBreakdown?: { consignmentItemId: string; sold: number }[];
+  lineBreakdown?: { consignmentItemId: string; sold: number; price?: number | null; commission?: number | null }[];
   createdAt: string;
   updatedAt: string;
   /** v-single-currency-tenants — copied from the consignment; every
    *  amount above is in it. Absent on an older server = USD. */
   currency?: 'USD' | 'KHR' | 'KRW' | null;
+  /** v-consignment-out — received so far and still due. Absent on an
+   *  older server. */
+  paidAmount?: number;
+  balance?: number;
+  payments?: SettlementPayment[];
+  /** v-consignment-flows — its batch's flow: out (the holder pays us) or
+   *  in (we pay the vendor). */
+  flow?: 'out' | 'in' | 'transfer' | null;
 }
 
 export interface ConsignmentSettlementRequest {
@@ -56,26 +89,17 @@ export interface ConsignmentSettlementRequest {
   grossSales?: number;
   commissionAmount?: number;
   deductionAmount?: number;
+  /** Ignored — the server sets net = gross − commission − deductions. */
   netAmount?: number;
-  status?: SettlementStatus;
+  /** draft | pending (report) | cancelled. */
+  status?: Exclude<SettlementStatus, 'partial'>;
   paymentId?: string | null;
   notes?: string | null;
-  /** v-consignment-partial-settlement — per-line sold quantities.
-   *  Sent when the operator has typed values in the Sold column.
-   *  When present AND status='paid', BE bumps each parent
-   *  {@code consignment_items.sold_qty} by the matching {@code sold}
-   *  so subsequent settlements see the true remainder. Optional so
-   *  legacy callers that only send aggregate amounts still work. */
+  /** Units sold per line. On report each line's sold qty goes up by
+   *  these — never past what the holder has. */
   lines?: { consignmentItemId: string; sold: number }[];
-  /** v-consignment-disposition — what to do with units still unsold
-   *  after this settlement:
-   *   • 'partial' — keep the consignment open (status →
-   *                 partially_settled).
-   *   • 'return'  — push remainder back into stock (IN movement +
-   *                 stock_qty increment) and close the consignment
-   *                 (status → settled).
-   *  Only meaningful when status='paid' AND remainder > 0. */
-  disposition?: 'partial' | 'return';
+  /** Money received with the report, if any. */
+  payment?: SettlementPaymentRequest | null;
 }
 
 export interface ListParams {
@@ -112,4 +136,12 @@ export async function update(id: string, req: ConsignmentSettlementRequest): Pro
 
 export async function remove(id: string): Promise<void> {
   return apiVoid(`/api/v1/consignment-settlements/${id}`, { method: 'DELETE' });
+}
+
+export async function addPayment(id: string, req: SettlementPaymentRequest): Promise<ConsignmentSettlement> {
+  return apiJson(`/api/v1/consignment-settlements/${id}/payments`, { method: 'POST', json: req });
+}
+
+export async function voidPayment(id: string, paymentId: string): Promise<ConsignmentSettlement> {
+  return apiJson(`/api/v1/consignment-settlements/${id}/payments/${paymentId}/void`, { method: 'POST' });
 }

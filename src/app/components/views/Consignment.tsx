@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import {
   Handshake, Wallet, ReceiptText, Package, DollarSign,
   Plus, Loader2, RefreshCw, Trash2, Edit3, Eye, Copy, Printer, Info, Search,
+  Truck, Undo2, Lock, Ban, ArrowLeftRight, PackageCheck, ArrowRight,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '../ui/card';
 import { Button } from '../ui/button';
@@ -40,6 +41,9 @@ import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import * as consignmentsApi from '../../api/consignments';
 import * as settlementsApi from '../../api/consignmentSettlements';
 import * as customersApi from '../../api/customers';
+import * as employeesApi from '../../api/employees';
+import * as vendorsApi from '../../api/vendors';
+import { PAYMENT_METHODS, paymentMethodLabel } from '../../api/bookings';
 import * as warehousesApi from '../../api/warehouses';
 import * as itemsApi from '../../api/items';
 import { resolveAssetUrl } from '../../api/client';
@@ -131,8 +135,10 @@ function useMoneyTile() {
  * bare {@code Tabs} at the root, StatCard strip per tab, and a
  * {@code CardHeader} filter-strip with Refresh + primary Add.
  *
- *   • Consignment — supplier agreements + line items.
- *   • Settlement  — period payouts to suppliers.
+ *   • Consignment — the company's goods placed with a holder (customer
+ *                   or employee) to sell; they stay ours until sold.
+ *   • Settlement  — the holder's sales reports, and the money they pay
+ *                   us (sales − their commission − deductions).
  *
  * Moved under Sale (nav.ts) next to Commission 2026-08-07 — same
  * mental model ("money owed to a party because of what we sold").
@@ -171,20 +177,123 @@ export function Consignment() {
 
 // App-wide palette (utils/statusTones) — used on outline Badges.
 const CONSIGN_TONE: Record<consignmentsApi.ConsignmentStatus, string> = {
-  draft:              statusBadgeClass('draft'),
-  active:             statusBadgeClass('active'),
-  partially_settled:  statusBadgeClass('partially_settled'),
-  settled:            statusBadgeClass('settled'),
-  closed:             statusBadgeClass('closed'),
-  cancelled:          statusBadgeClass('cancelled'),
+  draft:     statusBadgeClass('draft'),
+  active:    statusBadgeClass('active'),
+  closed:    statusBadgeClass('closed'),
+  cancelled: statusBadgeClass('cancelled'),
 };
 
 const SETTLE_TONE: Record<settlementsApi.SettlementStatus, string> = {
   draft:     statusBadgeClass('draft'),
   pending:   statusBadgeClass('pending'),
+  partial:   statusBadgeClass('partial'),
   paid:      statusBadgeClass('paid'),
   cancelled: statusBadgeClass('cancelled'),
 };
+
+/** Units a batch's holder still has — the server's count, else (older
+ *  server) what its lines leave on an active batch. */
+function heldOf(c: consignmentsApi.Consignment): number {
+  if (c.summary) return c.summary.heldQty ?? 0;
+  if (c.status !== 'active') return 0;
+  return c.items.reduce((n, it) => n + Math.max(0, it.remainingQty ?? 0), 0);
+}
+
+/** v-consignment-flows — the type tag on a row / dialog. */
+const FLOW_TONE: Record<consignmentsApi.ConsignmentFlow, string> = {
+  out:      TONE_CLASS.info,
+  in:       'border-violet-300 text-violet-700 bg-violet-50',
+  transfer: TONE_CLASS.neutral,
+};
+
+function FlowBadge({ flow }: { flow: consignmentsApi.ConsignmentFlow }) {
+  return (
+    <Badge variant="outline" className={`${FLOW_TONE[flow]} text-[10px] px-1.5 py-0`}>
+      {consignmentsApi.FLOW_LABELS[flow]}
+    </Badge>
+  );
+}
+
+/** The icon of a flow's go button: dispatch, receive, transfer. */
+function FlowGoIcon({ flow, className }: { flow: consignmentsApi.ConsignmentFlow; className?: string }) {
+  const Icon = flow === 'in' ? PackageCheck : flow === 'transfer' ? ArrowLeftRight : Truck;
+  return <Icon className={className} />;
+}
+
+/** A small segmented choice — the look of PaymentMethodToggle (grey
+ *  track, the chosen one a white chip). Disabled keeps the chosen one
+ *  readable and the others visible, out of the tab order. */
+function Segmented<K extends string>({ label, value, options, onChange, disabled }: {
+  label: string;
+  value: K;
+  options: { key: K; label: string }[];
+  onChange: (k: K) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="inline-flex rounded-md border p-0.5 bg-gray-50" role="radiogroup" aria-label={label}
+      aria-readonly={disabled || undefined}>
+      {options.map(o => {
+        const on = value === o.key;
+        return (
+          <button key={o.key} type="button" role="radio" aria-checked={on} disabled={disabled}
+            tabIndex={disabled && !on ? -1 : undefined}
+            onClick={() => onChange(o.key)}
+            className={`h-8 px-3 rounded text-sm transition-colors disabled:cursor-default ${on
+              ? 'bg-white shadow-sm text-blue-700 font-medium'
+              : disabled ? 'text-gray-400' : 'text-gray-600 hover:text-gray-900'}`}>
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** "Dispatched" / "Received" / "Transferred" — for toasts. */
+function goneLabel(flow: consignmentsApi.ConsignmentFlow): string {
+  return flow === 'in' ? 'Received' : flow === 'transfer' ? 'Transferred' : 'Dispatched';
+}
+
+/** What the go button does to stock — the confirm's message. */
+function goMessage(flow: consignmentsApi.ConsignmentFlow, from?: string | null, to?: string | null): string {
+  if (flow === 'transfer') {
+    return `The units move from ${from || 'the source'} to ${to || 'the destination'} now. To undo it, transfer them back.`;
+  }
+  if (flow === 'in') return `The vendor's units go into ${from || 'the warehouse'} now.`;
+  return 'The units leave the warehouse now and stay with the holder until sold or returned.';
+}
+
+/** Vendors an In batch can come from. */
+async function loadVendors(): Promise<vendorsApi.Vendor[]> {
+  try { return (await vendorsApi.list({ size: 500 })).content ?? []; } catch { return []; }
+}
+
+/** Employees a batch can be held by or answered for. A login that can't
+ *  list employees still gets itself. */
+async function loadEmployees(): Promise<employeesApi.Employee[]> {
+  try {
+    const r = await employeesApi.list({ size: 500, status: 'active' });
+    return r.content ?? [];
+  } catch {
+    try { return [await employeesApi.me()]; } catch { return []; }
+  }
+}
+
+/** Picker options for employees, plus any saved one no longer listed. */
+function employeeOptions(
+  employees: employeesApi.Employee[],
+  extra: { id?: string | null; name?: string | null }[] = [],
+): PickerOption[] {
+  const out: PickerOption[] = employees.map(e => ({
+    value: e.id, label: e.name, secondary: e.empNo || undefined,
+    searchKey: `${e.name} ${e.empNo ?? ''} ${e.khmerName ?? ''}`,
+  }));
+  for (const x of extra) {
+    if (x.id && !out.some(o => o.value === x.id)) out.push({ value: x.id, label: x.name ?? 'Employee' });
+  }
+  return out;
+}
 
 /* ------------------------------------------------------------------ */
 /* Consignment tab                                                    */
@@ -194,6 +303,8 @@ function ConsignmentReport() {
   const [rows, setRows] = useState<consignmentsApi.Consignment[]>([]);
   const [consignees, setConsignees] = useState<customersApi.Customer[]>([]);
   const [warehouses, setWarehouses] = useState<warehousesApi.Warehouse[]>([]);
+  const [employees, setEmployees] = useState<employeesApi.Employee[]>([]);
+  const [vendors, setVendors] = useState<vendorsApi.Vendor[]>([]);
   const [items, setItems] = useState<itemsApi.Item[]>([]);
   const [itemsLoaded, setItemsLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -222,22 +333,28 @@ function ConsignmentReport() {
   // 200-row page fetch, so no need to round-trip to the BE for
   // typeahead / date-range filtering.
   const [search, setSearch] = useState('');
+  /** v-consignment-flows — All, Internal, Out or In. */
+  const [typeFilter, setTypeFilter] = useState<'' | consignmentsApi.ConsignmentFlow>('');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [r, v, w, i, s] = await Promise.all([
+      const [r, v, w, i, s, e, vd] = await Promise.all([
         consignmentsApi.list({ size: 200 }),
         customersApi.list({ size: 500, kind: 'customer', type: 'business' }).catch(() => ({ content: [] as customersApi.Customer[] } as any)),
         warehousesApi.list().catch(() => [] as warehousesApi.Warehouse[]),
         itemsApi.list({ size: 1000, images: 'ref' }).catch(() => ({ content: [] as itemsApi.Item[] } as any)),
         settlementsApi.list({ size: 500 }).catch(() => ({ content: [] as settlementsApi.ConsignmentSettlement[] } as any)),
+        loadEmployees(),
+        loadVendors(),
       ]);
       setRows(r.content ?? []);
       setConsignees(v.content ?? []);
       setWarehouses(w ?? []);
+      setEmployees(e);
+      setVendors(vd);
       setItems(i.content ?? []);
       setItemsLoaded(true);
       // Group settlement numbers by their parent consignment so the
@@ -265,8 +382,9 @@ function ConsignmentReport() {
   const filteredRows = useMemo(() => {
     const term = search.trim().toLowerCase();
     return rows.filter(c => {
+      if (typeFilter && consignmentsApi.flowOf(c) !== typeFilter) return false;
       if (term) {
-        const hay = `${c.consignmentNo} ${c.consigneeName ?? ''} ${c.warehouseName ?? ''} ${c.notes ?? ''}`.toLowerCase();
+        const hay = `${c.consignmentNo} ${c.consigneeName ?? ''} ${c.responsibleName ?? ''} ${c.receiverName ?? ''} ${c.warehouseName ?? ''} ${c.toWarehouseName ?? ''} ${c.notes ?? ''}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       // startDate is 'YYYY-MM-DD' — lex-compare works.
@@ -274,62 +392,56 @@ function ConsignmentReport() {
       if (dateTo   && c.startDate > dateTo)   return false;
       return true;
     });
-  }, [rows, search, dateFrom, dateTo]);
+  }, [rows, search, typeFilter, dateFrom, dateTo]);
 
   const totals = useMemo(() => filteredRows.reduce((a, c) => {
-    let qty = 0, sold = 0, gross = 0, soldGross = 0, comm = 0, paidComm = 0;
+    const f = consignmentsApi.flowOf(c);
+    if (f === 'transfer') return { ...a, count: a.count + 1 };
+    let qty = 0, sold = 0, gross = 0, soldGross = 0;
     // v-single-currency-tenants — money is summed per consignment currency.
     const cur = consCurrencyOf(c.currency);
     for (const it of c.items) {
       const q     = it.receivedQty ?? 0;
       const s     = Math.min(q, it.soldQty ?? 0);
       const price = it.sellingPrice ?? 0;
-      const g     = q * price;
-      const sg    = s * price;
       qty       += q;
       sold      += s;
-      gross     += g;
-      soldGross += sg;
-      // Commission is what we keep — line gross × pct% for percent
-      // lines, flat × qty for amount lines. Matches the row math
-      // shown in the dialog's Line total column.
-      //   Total Comm. = commission over all received (max forecast)
-      //   Paid Comm.  = commission over sold only (what we've actually kept)
-      if (it.commissionType === 'percent') {
-        const pct = (it.commissionValue ?? 0) / 100;
-        comm     += g  * pct;
-        paidComm += sg * pct;
-      } else if (it.commissionType === 'amount') {
-        const cpu = it.commissionValue ?? 0;
-        comm     += q * cpu;
-        paidComm += s * cpu;
-      }
+      gross     += q * price;
+      soldGross += s * price;
     }
     const add = (m: MoneyMap, n: number): MoneyMap => ({ ...m, [cur]: m[cur] + n });
     return {
-      count:     a.count + 1,
-      active:    a.active + (c.status === 'active' || c.status === 'partially_settled' ? 1 : 0),
-      qty:       a.qty + qty,
-      sold:      a.sold + sold,
-      gross:     add(a.gross, gross),
-      soldGross: add(a.soldGross, soldGross),
-      comm:      add(a.comm, comm),
-      paidComm:  add(a.paidComm, paidComm),
+      count:       a.count + 1,
+      active:      a.active + (c.status === 'active' ? 1 : 0),
+      overdue:     a.overdue + (c.summary?.overdue ? 1 : 0),
+      qty:         a.qty + qty,
+      sold:        a.sold + sold,
+      held:        a.held + heldOf(c),
+      gross:       add(a.gross, gross),
+      soldGross:   add(a.soldGross, soldGross),
+      // What the holders still owe us on reported settlements (Out), and
+      // what we owe vendors on theirs (In).
+      outstanding: f === 'in' ? a.outstanding : add(a.outstanding, c.summary?.outstanding ?? 0),
+      dueVendors:  f === 'in' ? add(a.dueVendors, c.summary?.outstanding ?? 0) : a.dueVendors,
+      inCount:     a.inCount + (f === 'in' ? 1 : 0),
     };
   }, {
-    count: 0, active: 0, qty: 0, sold: 0,
-    gross: zeroMoney(), soldGross: zeroMoney(), comm: zeroMoney(), paidComm: zeroMoney(),
+    count: 0, active: 0, overdue: 0, qty: 0, sold: 0, held: 0, inCount: 0,
+    gross: zeroMoney(), soldGross: zeroMoney(), outstanding: zeroMoney(), dueVendors: zeroMoney(),
   }), [filteredRows]);
 
   const pagination = usePagination(filteredRows, 20);
   const moneyTile = useMoneyTile();
   const grossTile = moneyTile.pair(totals.soldGross, totals.gross);
-  const commTile = moneyTile.pair(totals.paidComm, totals.comm);
+  const owedTile = moneyTile.one(totals.outstanding);
+  const dueVendorsTile = moneyTile.one(totals.dueVendors);
 
   const doDelete = async (c: consignmentsApi.Consignment) => {
     if (!(await confirm({
       title: `Delete ${c.consignmentNo}?`,
-      message: 'Line items go with it. Settlement records referencing this consignment stay behind (they carry their own copy of the amounts) — remove those separately if needed.',
+      message: c.dispatchedAt
+        ? 'Line items go with it, and its units come back to the warehouse.'
+        : 'Line items go with it. No stock has moved yet.',
       confirmLabel: 'Delete',
       variant: 'destructive',
     }))) return;
@@ -344,19 +456,27 @@ function ConsignmentReport() {
 
   return (
     <div className="space-y-4">
-      <div className="stat-strip stat-cols-5">
+      <div className={`stat-strip ${totals.inCount > 0 ? 'stat-cols-6' : 'stat-cols-5'}`}>
         <StatCard label="Consignments"   value={formatNumber(totals.count)}    icon={Handshake}   tone="purple" />
-        <StatCard label="Active"         value={formatNumber(totals.active)}   icon={ReceiptText} tone="blue" />
-        <StatCard label="Sold / Total Qty" value={`${formatNumber(totals.sold)} / ${formatNumber(totals.qty)}`} icon={Package} tone="green"
-          hint="Units sold so far vs total units consigned across all lines" />
+        <StatCard label="Active"         value={formatNumber(totals.active)}   icon={ReceiptText} tone="blue"
+          sub={totals.overdue > 0 ? `${formatNumber(totals.overdue)} overdue` : undefined}
+          hint="Live batches: Out with holders, In on our shelves for vendors. Overdue = past the settle-by date with stock or money still open" />
+        <StatCard label="Held / Sold" value={`${formatNumber(totals.held)} / ${formatNumber(totals.sold)}`} icon={Package} tone="green"
+          hint="Units still held (Out: with holders · In: vendors' units with us) vs units reported sold" />
         <StatCard label="Gross / Total Retail"
           value={grossTile.value} sub={grossTile.sub}
           icon={DollarSign} tone="amber"
           hint="Gross sales realized so far (Σ Sold × Retail) vs total shelf value (Σ Qty × Retail)" />
-        <StatCard label="Paid / Total Comm."
-          value={commTile.value} sub={commTile.sub}
+        <StatCard label="Outstanding"
+          value={owedTile.value} sub={owedTile.sub}
           icon={Wallet} tone="orange"
-          hint="Commission we've already earned on sold units vs the max at full sell-through" />
+          hint="What holders still owe us on reported sales (sales − their commission − deductions − paid)" />
+        {totals.inCount > 0 && (
+          <StatCard label="Due to vendors"
+            value={dueVendorsTile.value} sub={dueVendorsTile.sub}
+            icon={Handshake} tone="purple"
+            hint="What we still owe vendors for their units we sold (sales − our commission − deductions − paid)" />
+        )}
       </div>
 
       <Card>
@@ -370,10 +490,21 @@ function ConsignmentReport() {
               <Input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search by No, consignee, warehouse, or notes…"
+                placeholder="Search by No, holder, warehouse, or notes…"
                 className="h-9 w-64 pl-7 text-sm"
               />
             </div>
+            <DropdownSelect
+              value={typeFilter}
+              onChange={e => setTypeFilter(e.target.value as typeof typeFilter)}
+              className="h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring shrink-0"
+              aria-label="Filter by type"
+            >
+              <option value="">All types</option>
+              <option value="transfer">Internal</option>
+              <option value="out">External · Out</option>
+              <option value="in">External · In</option>
+            </DropdownSelect>
             <Label className="text-xs text-gray-500">From</Label>
             <DateInput
               value={dateFrom || null}
@@ -387,10 +518,10 @@ function ConsignmentReport() {
               className="h-9 w-36 text-sm"
               min={dateFrom || undefined}
             />
-            {(search || dateFrom || dateTo) && (
+            {(search || typeFilter || dateFrom || dateTo) && (
               <Button
                 variant="ghost" size="sm"
-                onClick={() => { setSearch(''); setDateFrom(''); setDateTo(''); }}
+                onClick={() => { setSearch(''); setTypeFilter(''); setDateFrom(''); setDateTo(''); }}
                 className="h-9 text-xs text-gray-500 hover:text-gray-700"
                 title="Clear filters"
               >
@@ -415,19 +546,19 @@ function ConsignmentReport() {
           ) : loadError && rows.length === 0 ? (
             <ListError message={loadError} onRetry={() => void load()} />
           ) : filteredRows.length === 0 ? (
-            <ListEmpty noun="consignments" filtered={!!(search || dateFrom || dateTo)} />
+            <ListEmpty noun="consignments" filtered={!!(search || typeFilter || dateFrom || dateTo)} />
           ) : (
             <>
             <ListTable>
               <TableHeader>
                 <TableRow>
                   <TableHead>Consignment No</TableHead>
-                  <TableHead>Consignee</TableHead>
+                  <TableHead>Holder</TableHead>
                   <TableHead>Warehouse</TableHead>
                   <TableHead>Date</TableHead>
-                  <TableHead className="text-right">Order Qty</TableHead>
+                  <TableHead className="text-right">Held / Qty</TableHead>
                   <TableHead className="text-right">Total Retail</TableHead>
-                  <TableHead className="text-right">Total Comm.</TableHead>
+                  <TableHead className="text-right">Outstanding</TableHead>
                   <TableHead>Ref No.</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="w-32">Actions</TableHead>
@@ -435,45 +566,64 @@ function ConsignmentReport() {
               </TableHeader>
               <TableBody>
                 {pagination.paginatedItems.map(c => {
-                  let qty = 0, sold = 0, gross = 0, soldGross = 0, comm = 0, paidComm = 0;
+                  let qty = 0, gross = 0;
                   for (const it of c.items) {
-                    const q     = it.receivedQty ?? 0;
-                    const s     = Math.min(q, it.soldQty ?? 0);
-                    const price = it.sellingPrice ?? 0;
-                    const g     = q * price;
-                    const sg    = s * price;
-                    qty       += q;
-                    sold      += s;
-                    gross     += g;
-                    soldGross += sg;
-                    if (it.commissionType === 'percent') {
-                      const pct = (it.commissionValue ?? 0) / 100;
-                      comm     += g  * pct;
-                      paidComm += sg * pct;
-                    } else if (it.commissionType === 'amount') {
-                      const cpu = it.commissionValue ?? 0;
-                      comm     += q * cpu;
-                      paidComm += s * cpu;
-                    }
+                    qty   += it.receivedQty ?? 0;
+                    gross += (it.receivedQty ?? 0) * (it.sellingPrice ?? 0);
                   }
-                  // Row actions gate: only draft consignments are
-                  // mutable. Once a consignment goes active (which
-                  // also means it's been through at least one save
-                  // that posted the OUT stock movement), editing or
-                  // deleting would leave the sold_qty accumulator
-                  // and stock movement audit trail inconsistent.
+                  const owed = c.summary?.outstanding ?? 0;
+                  // Only a draft is edited or deleted here. Past draft the
+                  // stock is out and settlements hang off it — dispatch,
+                  // returns, close and cancel live in the View dialog.
                   const canMutate = c.status === 'draft';
                   const refs = refsByConsignment.get(c.id) ?? [];
+                  const flow = consignmentsApi.flowOf(c);
                   return (
                     <TableRow key={c.id} className="hover:bg-gray-50">
-                      <TableCell className="font-medium tabular-nums">{c.consignmentNo}</TableCell>
-                      <TableCell>{c.consigneeName ?? '—'}</TableCell>
-                      <TableCell>{c.warehouseName ?? '—'}</TableCell>
+                      <TableCell className="font-medium tabular-nums">
+                        <div className="flex items-center gap-1.5">
+                          <span>{c.consignmentNo}</span>
+                          <FlowBadge flow={flow} />
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {flow === 'transfer' ? (
+                          /* A transfer's holder is our receiver in charge. */
+                          c.responsibleName
+                            ? <><div>{c.responsibleName}</div><div className="text-[11px] text-gray-500">Receiver in charge</div></>
+                            : <span className="text-gray-300">—</span>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <span>{c.consigneeName ?? '—'}</span>
+                              {c.holderType === 'employee' && (
+                                <Badge variant="outline" className={`${TONE_CLASS.info} text-[10px] px-1.5 py-0`}>Employee</Badge>
+                              )}
+                            </div>
+                            {flow === 'out' && c.receiverName && (
+                              <div className="text-[11px] text-gray-500">Receiver: {c.receiverName}{c.receiverPhone ? ` · ${c.receiverPhone}` : ''}</div>
+                            )}
+                            {c.responsibleName && c.responsibleEmployeeId !== c.holderEmployeeId && (
+                              <div className="text-[11px] text-gray-500">{flow === 'in' ? 'Receiver' : 'Responsible'}: {c.responsibleName}</div>
+                            )}
+                          </>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {flow === 'transfer' ? (
+                          <span className="inline-flex items-center gap-1">
+                            {c.warehouseName ?? '—'} <ArrowRight className="h-3 w-3 text-gray-400" /> {c.toWarehouseName ?? '—'}
+                          </span>
+                        ) : (c.warehouseName ?? '—')}
+                      </TableCell>
                       <TableCell className="text-xs text-gray-600">{c.startDate ? formatDate(c.startDate) : '—'}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(qty)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatCurrencyAmount(gross, consCurrencyOf(c.currency))}</TableCell>
-                      <TableCell className="text-right tabular-nums font-medium text-emerald-700">
-                        {comm > 0 ? formatCurrencyAmount(comm, consCurrencyOf(c.currency)) : <span className="text-gray-300 font-normal">—</span>}
+                      <TableCell className="text-right tabular-nums">{formatNumber(heldOf(c))} / {formatNumber(qty)}</TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {flow === 'transfer' ? <span className="text-gray-300">—</span> : formatCurrencyAmount(gross, consCurrencyOf(c.currency))}
+                      </TableCell>
+                      <TableCell className={`text-right tabular-nums font-medium ${c.summary?.overdue ? 'text-red-600' : flow === 'in' ? 'text-violet-700' : 'text-amber-700'}`}
+                        title={flow === 'in' && owed > 0 ? 'We owe the vendor' : undefined}>
+                        {owed > 0 ? formatCurrencyAmount(owed, consCurrencyOf(c.currency)) : <span className="text-gray-300 font-normal">—</span>}
                       </TableCell>
                       <TableCell className="text-xs">
                         {refs.length === 0
@@ -491,9 +641,14 @@ function ConsignmentReport() {
                           )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={CONSIGN_TONE[c.status]}>
-                          {consignmentsApi.CONSIGNMENT_STATUS_LABELS[c.status]}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge variant="outline" className={CONSIGN_TONE[c.status]}>
+                            {consignmentsApi.statusLabel(c)}
+                          </Badge>
+                          {c.summary?.overdue && (
+                            <Badge variant="outline" className={TONE_CLASS.danger}>Overdue</Badge>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <div className="flex gap-1">
@@ -569,6 +724,8 @@ function ConsignmentReport() {
           editing={editing}
           consignees={consignees}
           warehouses={warehouses}
+          employees={employees}
+          vendors={vendors}
           items={items}
           itemsLoaded={itemsLoaded}
           // Quick-add vendors from inside the picker land here so the
@@ -592,6 +749,8 @@ function ConsignmentReport() {
           copyFrom={copyFrom}
           consignees={consignees}
           warehouses={warehouses}
+          employees={employees}
+          vendors={vendors}
           items={items}
           itemsLoaded={itemsLoaded}
           onConsigneeAdded={v => setConsignees(prev => [...prev, v])}
@@ -614,6 +773,9 @@ function ConsignmentReport() {
           itemsLoaded={itemsLoaded}
           onConsigneeAdded={v => setConsignees(prev => [...prev, v])}
           onSaved={async () => { setViewing(null); }}
+          onChanged={async () => { setViewing(null); await load(); }}
+          employees={employees}
+          vendors={vendors}
           readOnly
         />
       )}
@@ -644,6 +806,13 @@ function printConsignmentNote(
   // v-single-currency-tenants — every amount in the consignment's currency.
   const cur = consCurrencyOf(c.currency);
   const fmt = (n: number) => escapeHtml(formatCurrencyAmount(n, cur));
+  // v-consignment-flows — a transfer prints as a Stock Transfer Note (no
+  // money); an In batch names the vendor and what we keep.
+  const flow = consignmentsApi.flowOf(c);
+  const priced = flow !== 'transfer';
+  const esc = (v: string | null | undefined) => escapeHtml(v ?? '—');
+  const cellHtml = (label: string, value: string, mono = false) =>
+    `<div><div class="label">${label}</div><div class="value${mono ? ' mono' : ''}">${value}</div></div>`;
   let totalQty = 0, totalRetail = 0, totalComm = 0;
   const rowMath = c.items.map(it => {
     const qty      = it.receivedQty ?? 0;
@@ -678,9 +847,9 @@ function printConsignmentNote(
       <td style="font-family:'JetBrains Mono',monospace">${escapeHtml(sku)}</td>
       <td>${escapeHtml(name)}</td>
       <td style="text-align:right;font-family:'JetBrains Mono',monospace">${r.qty}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.price)}</td>
+      ${priced ? `<td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.price)}</td>
       <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.supplier)}</td>
-      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.total)}</td>
+      <td style="text-align:right;font-family:'JetBrains Mono',monospace">${fmt(r.total)}</td>` : ''}
     </tr>`;
   }).join('');
   const html = `<!doctype html><html><head>
@@ -739,40 +908,32 @@ function printConsignmentNote(
       .sig-date-line { border-bottom: 1px solid #c6c6cd; width: 128px; height: 16px; }
     </style>
   </head><body>
-    <h1>Consignment Note</h1>
+    <h1>${flow === 'transfer' ? 'Stock Transfer Note' : flow === 'in' ? 'Consignment In Note' : 'Consignment Note'}</h1>
 
     <section class="agreement">
-      <h3>Agreement &amp; Document Details</h3>
+      <h3>${flow === 'transfer' ? 'Transfer Details' : 'Agreement &amp; Document Details'}</h3>
       <div class="agreement-grid">
-        <div>
-          <div class="label">Document ID</div>
-          <div class="value mono">${escapeHtml(c.consignmentNo)}</div>
-        </div>
-        <div>
-          <div class="label">Date</div>
-          <div class="value mono">${escapeHtml(c.startDate)}</div>
-        </div>
+        ${cellHtml('Document ID', escapeHtml(c.consignmentNo), true)}
+        ${cellHtml('Date', escapeHtml(c.startDate), true)}
         <div>
           <div class="label">Status</div>
-          <div style="margin-top:4px"><span class="badge">${escapeHtml(consignmentsApi.CONSIGNMENT_STATUS_LABELS[c.status])}</span></div>
+          <div style="margin-top:4px"><span class="badge">${escapeHtml(consignmentsApi.statusLabel(c))}</span></div>
         </div>
-        <div>
-          <div class="label">To Consignee</div>
-          <div class="value">${escapeHtml(c.consigneeName ?? '—')}</div>
-        </div>
-        <div>
-          <div class="label">Warehouse</div>
-          <div class="value">${escapeHtml(c.warehouseName ?? '—')}</div>
-        </div>
-        <div>
-          <div class="label">Commission Rate</div>
-          <div class="value">${effectiveRatePct.toFixed(2)}%</div>
-        </div>
+        ${flow === 'transfer'
+          ? cellHtml('From warehouse', esc(c.warehouseName)) + cellHtml('To warehouse', esc(c.toWarehouseName))
+            + cellHtml('Receiver in charge', esc(c.responsibleName))
+          : flow === 'in'
+            ? cellHtml('Vendor', esc(c.consigneeName)) + cellHtml('To warehouse', esc(c.warehouseName))
+              + cellHtml('Commission Rate (ours)', `${effectiveRatePct.toFixed(2)}%`)
+              + (c.responsibleName ? cellHtml('Receiver in charge', esc(c.responsibleName)) : '')
+            : cellHtml('Holder', esc(c.consigneeName)) + cellHtml('Warehouse', esc(c.warehouseName))
+              + cellHtml('Commission Rate', `${effectiveRatePct.toFixed(2)}%`)
+              + (c.receiverName ? cellHtml('Receiver in charge', escapeHtml(c.receiverName + (c.receiverPhone ? ` · ${c.receiverPhone}` : ''))) : '')}
       </div>
     </section>
 
     <section>
-      <h3>Consigned Inventory</h3>
+      <h3>${flow === 'transfer' ? 'Transferred Items' : flow === 'in' ? 'Received Inventory' : 'Consigned Inventory'}</h3>
       <table>
         <thead><tr>
           <th style="width:32px">#</th>
@@ -780,16 +941,16 @@ function printConsignmentNote(
           <th style="width:80px">Code</th>
           <th>Description</th>
           <th class="right" style="width:56px">Qty</th>
-          <th class="right" style="width:100px">Retail Price</th>
-          <th class="right" style="width:112px">${currencySymbol(cur)} Consignment</th>
-          <th class="right" style="width:90px">Total</th>
+          ${priced ? `<th class="right" style="width:100px">Retail Price</th>
+          <th class="right" style="width:112px">${currencySymbol(cur)} ${flow === 'in' ? "Vendor's" : 'Consignment'}</th>
+          <th class="right" style="width:90px">Total</th>` : ''}
         </tr></thead>
         <tbody>${rowsHtml}</tbody>
         <tfoot><tr>
           <td colspan="4" class="right">Totals:</td>
           <td class="right mono">${totalQty}</td>
-          <td colspan="2"></td>
-          <td class="right mono">${fmt(totalRetail)}</td>
+          ${priced ? `<td colspan="2"></td>
+          <td class="right mono">${fmt(totalRetail)}</td>` : ''}
         </tr></tfoot>
       </table>
     </section>
@@ -799,12 +960,12 @@ function printConsignmentNote(
     <section class="signatures">
       <div>
         <div class="sig-line"></div>
-        <div class="label">Seller's Signature</div>
+        <div class="label">${flow === 'in' ? 'Delivered by (Vendor)' : 'Issued by'}</div>
         <div class="sig-date"><span>Date:</span><div class="sig-date-line"></div></div>
       </div>
       <div>
         <div class="sig-line"></div>
-        <div class="label">Receiver's Signature</div>
+        <div class="label">${flow === 'out' ? 'Received by (Holder)' : 'Received by'}</div>
         <div class="sig-date"><span>Date:</span><div class="sig-date-line"></div></div>
       </div>
     </section>
@@ -837,12 +998,18 @@ function printSettlementNote(
   // v-single-currency-tenants — the settlement's currency (its consignment's).
   const cur = consCurrencyOf(s.currency ?? parent?.currency);
   const fmt = (n: number) => escapeHtml(formatCurrencyAmount(n, cur));
+  // v-consignment-flows — In: we sold the vendor's units and pay them.
+  const isIn = (s.flow ?? consignmentsApi.flowOf(parent)) === 'in';
   // Sold quantities the operator entered on this settlement — pulled
   // from the persisted line breakdown (V313). Empty on legacy rows
   // written before the column existed; the render falls back to "—".
   const soldById = new Map<string, number>();
+  // The unit price and commission as they were when the sale was
+  // reported (absent on older rows — the batch's current ones then).
+  const priceById = new Map<string, { price?: number | null; commission?: number | null }>();
   for (const l of s.lineBreakdown ?? []) {
     soldById.set(l.consignmentItemId, Number(l.sold) || 0);
+    priceById.set(l.consignmentItemId, { price: l.price, commission: l.commission });
   }
   const rowsHtml = (parent?.items ?? []).map((it, i) => {
     const item = itemsById.get(it.stockItemId);
@@ -853,9 +1020,11 @@ function printSettlementNote(
       ? `<img src="${escapeHtml(img)}" alt="" style="width:36px;height:36px;object-fit:cover;border:1px solid #ddd;border-radius:2px" />`
       : '<div style="width:36px;height:36px;background:#f3f4f6;border:1px solid #ddd;border-radius:2px"></div>';
     const qty   = it.receivedQty ?? 0;
-    const price = it.sellingPrice ?? 0;
+    const snap  = priceById.get(it.id);
+    const price = snap?.price ?? it.sellingPrice ?? 0;
     let commPerUnit = 0;
-    if (it.commissionType === 'amount')       commPerUnit = it.commissionValue ?? 0;
+    if (snap?.commission != null)             commPerUnit = snap.commission;
+    else if (it.commissionType === 'amount')  commPerUnit = it.commissionValue ?? 0;
     else if (it.commissionType === 'percent') commPerUnit = price * (it.commissionValue ?? 0) / 100;
     const sold = soldById.get(it.id);
     const soldCell = sold != null ? String(sold) : '—';
@@ -931,7 +1100,7 @@ function printSettlementNote(
     <h1>Settlement Statement</h1>
 
     <section class="agreement">
-      <h3>Payout Details</h3>
+      <h3>Settlement Details</h3>
       <div class="agreement-grid">
         <div>
           <div class="label">Settlement ID</div>
@@ -946,7 +1115,7 @@ function printSettlementNote(
           <div style="margin-top:4px"><span class="badge">${escapeHtml(settlementsApi.SETTLEMENT_STATUS_LABELS[s.status])}</span></div>
         </div>
         <div>
-          <div class="label">Consignee</div>
+          <div class="label">${isIn ? 'Vendor' : 'Holder'}</div>
           <div class="value">${escapeHtml(s.consigneeName ?? '—')}</div>
         </div>
         <div>
@@ -983,9 +1152,11 @@ function printSettlementNote(
       <h3>Amounts</h3>
       <div class="totals-grid">
         <div class="total-row"><span>Gross sales</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.grossSales ?? 0)}</span></div>
-        <div class="total-row"><span>Commission (kept by us)</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.commissionAmount ?? 0)}</span></div>
+        <div class="total-row"><span>${isIn ? 'Commission (ours)' : 'Commission (kept by holder)'}</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.commissionAmount ?? 0)}</span></div>
         <div class="total-row"><span>Deductions</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.deductionAmount ?? 0)}</span></div>
-        <div class="total-row net" style="grid-column:1 / -1"><span>Net owed to consignee</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.netAmount ?? 0)}</span></div>
+        <div class="total-row net" style="grid-column:1 / -1"><span>${isIn ? 'Net due to the vendor' : 'Net due to the company'}</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.netAmount ?? 0)}</span></div>
+        ${s.paidAmount != null ? `<div class="total-row"><span>Paid</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.paidAmount)}</span></div>
+        <div class="total-row"><span>Balance</span><span style="font-family:'JetBrains Mono',monospace">${fmt(s.balance ?? 0)}</span></div>` : ''}
       </div>
     </section>
 
@@ -994,12 +1165,12 @@ function printSettlementNote(
     <section class="signatures">
       <div>
         <div class="sig-line"></div>
-        <div class="label">Paid by</div>
+        <div class="label">${isIn ? 'Paid by' : 'Paid by (Holder)'}</div>
         <div class="sig-date"><span>Date:</span><div class="sig-date-line"></div></div>
       </div>
       <div>
         <div class="sig-line"></div>
-        <div class="label">Received by (Consignee)</div>
+        <div class="label">${isIn ? 'Received by (Vendor)' : 'Received by'}</div>
         <div class="sig-date"><span>Date:</span><div class="sig-date-line"></div></div>
       </div>
     </section>
@@ -1061,8 +1232,8 @@ function blankLine(currency: string): FormItem {
 }
 
 function ConsignmentDialog({
-  open, onOpenChange, editing, copyFrom, consignees, warehouses, items, itemsLoaded, onConsigneeAdded, onSaved,
-  readOnly = false,
+  open, onOpenChange, editing, copyFrom, consignees, warehouses, employees, vendors, items, itemsLoaded, onConsigneeAdded, onSaved,
+  onChanged, readOnly = false,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -1076,10 +1247,17 @@ function ConsignmentDialog({
   copyFrom?: consignmentsApi.Consignment | null;
   consignees: customersApi.Customer[];
   warehouses: warehousesApi.Warehouse[];
+  /** Who can hold a batch or answer for it. */
+  employees: employeesApi.Employee[];
+  /** Where an In batch comes from. */
+  vendors: vendorsApi.Vendor[];
   items: itemsApi.Item[];
   itemsLoaded: boolean;
   onConsigneeAdded: (v: customersApi.Customer) => void;
   onSaved: () => Promise<void> | void;
+  /** View mode: after dispatch / close / cancel / a held-stock change —
+   *  the list reloads. Without it the viewer shows no actions. */
+  onChanged?: () => Promise<void> | void;
   /** View mode — the whole form body is wrapped in a disabled
    *  {@code <fieldset>} so every input/select/button natively
    *  ignores clicks. The header swaps its action row to a Print +
@@ -1096,8 +1274,61 @@ function ConsignmentDialog({
     return m;
   }, [items]);
   const [consigneeId, setConsigneeId] = useState('');
+  /** v-consignment-out — a customer or one of our employees holds it. */
+  const [holderType, setHolderType] = useState<consignmentsApi.HolderType>('customer');
+  const [holderEmployeeId, setHolderEmployeeId] = useState('');
+  const [responsibleEmployeeId, setResponsibleEmployeeId] = useState('');
+  /** v-consignment-flows — Internal (warehouse → warehouse), External Out
+   *  (our stock with a partner) or External In (a vendor's stock with us). */
+  const [flow, setFlow] = useState<consignmentsApi.ConsignmentFlow>('out');
+  const [vendorId, setVendorId] = useState('');
+  const [toWarehouseId, setToWarehouseId] = useState('');
+  /** Out: the partner's person who signs for the goods. */
+  const [receiverName, setReceiverName] = useState('');
+  const [receiverPhone, setReceiverPhone] = useState('');
+  /** The type is fixed once the batch moved stock. */
+  const flowLocked = readOnly || !!editing?.dispatchedAt;
+  /** A transfer carries no money: no prices, commission or settle-by. */
+  const pricedFlow = flow !== 'transfer';
+  const vendorOptions = useMemo<PickerOption[]>(() => {
+    const out: PickerOption[] = vendors.map(v => ({
+      value: v.id, label: v.name, secondary: v.phone || undefined, searchKey: `${v.name} ${v.phone ?? ''}`,
+    }));
+    if (editing?.vendorId && !out.some(o => o.value === editing.vendorId)) {
+      out.push({ value: editing.vendorId, label: editing.consigneeName ?? 'Vendor' });
+    }
+    return out;
+  }, [vendors, editing]);
+  const empOptions = useMemo(() => employeeOptions(employees, editing ? [
+    { id: editing.holderEmployeeId, name: editing.holderName },
+    { id: editing.responsibleEmployeeId, name: editing.responsibleName },
+  ] : []), [employees, editing]);
+  /** Units of each item this batch already took from stock (a batch that
+   *  moved stock — dispatched, or an older draft): they count toward what
+   *  its lines may hold again. */
+  const tookByItem = useMemo(() => {
+    const m = new Map<string, number>();
+    if (editing?.dispatchedAt) {
+      for (const it of editing.items) m.set(it.stockItemId, (m.get(it.stockItemId) ?? 0) + (it.receivedQty ?? 0));
+    }
+    return m;
+  }, [editing]);
+  /** View mode: the batch's history, and the held-stock dialog. */
+  const [history, setHistory] = useState<consignmentsApi.ConsignmentMovement[] | null>(null);
+  const [stockOpen, setStockOpen] = useState(false);
+  const [acting, setActing] = useState(false);
+  const confirm = useConfirm();
+  const { canUpdate } = useAuth();
   const [warehouseId, setWarehouseId] = useState('');
   const [status, setStatus] = useState<consignmentsApi.ConsignmentStatus>('draft');
+  /** What a line may pick. Out: items we have. In: any stock item — the
+   *  vendor's units land on it (or its namesake in the warehouse).
+   *  Internal: items in the From warehouse. */
+  const pickCatalog = useMemo(() => {
+    if (flow === 'in') return items.filter(i => i.deductionEnabled !== false);
+    if (flow === 'transfer' && warehouseId) return items.filter(i => i.warehouseId === warehouseId);
+    return items;
+  }, [items, flow, warehouseId]);
   const [startDate, setStartDate] = useState<string>(() => formatLocalDate(new Date(), 'yyyy-MM-dd'));
   const [endDate, setEndDate] = useState<string>('');
   /** Bulk-apply commission % — types a rate here, hits Apply, and
@@ -1147,7 +1378,18 @@ function ConsignmentDialog({
     if (!open) return;
     if (editing) {
       setCurrencyChoice(consCurrencyOf(editing.currency));
-      setConsigneeId(editing.consigneeId);
+      setConsigneeId(editing.consigneeId ?? '');
+      setHolderType(editing.holderType ?? 'customer');
+      setHolderEmployeeId(editing.holderEmployeeId ?? '');
+      // An employee holder answers for their own batch — show that as
+      // "the holder" rather than naming them twice.
+      setResponsibleEmployeeId(editing.responsibleEmployeeId && editing.responsibleEmployeeId !== editing.holderEmployeeId
+        ? editing.responsibleEmployeeId : '');
+      setFlow(consignmentsApi.flowOf(editing));
+      setVendorId(editing.vendorId ?? '');
+      setToWarehouseId(editing.toWarehouseId ?? '');
+      setReceiverName(editing.receiverName ?? '');
+      setReceiverPhone(editing.receiverPhone ?? '');
       setWarehouseId(editing.warehouseId ?? '');
       setStatus(editing.status);
       setStartDate(editing.startDate);
@@ -1209,6 +1451,15 @@ function ConsignmentDialog({
       const cur = consCurrencyOf(copyFrom.currency);
       setCurrencyChoice(cur);
       setConsigneeId('');
+      setHolderType(copyFrom.holderType === 'employee' ? 'employee' : 'customer');
+      setHolderEmployeeId('');
+      setResponsibleEmployeeId('');
+      // Same type and warehouses; the partner / vendor is picked fresh.
+      setFlow(consignmentsApi.flowOf(copyFrom));
+      setVendorId('');
+      setToWarehouseId(copyFrom.toWarehouseId ?? '');
+      setReceiverName('');
+      setReceiverPhone('');
       setWarehouseId(copyFrom.warehouseId ?? '');
       // Same 'active' default as blank-create so the primary Create
       // button commits a live agreement (matches operator intent when
@@ -1258,6 +1509,14 @@ function ConsignmentDialog({
       // A new consignment follows the company's primary (see currency).
       setCurrencyChoice(null);
       setConsigneeId('');
+      setHolderType('customer');
+      setHolderEmployeeId('');
+      setResponsibleEmployeeId('');
+      setFlow('out');
+      setVendorId('');
+      setToWarehouseId('');
+      setReceiverName('');
+      setReceiverPhone('');
       setWarehouseId('');
       // Create-mode default is 'active' — Draft is now an explicit
       // footer button, so if the operator hits the primary Create
@@ -1274,6 +1533,47 @@ function ConsignmentDialog({
       void consignmentsApi.nextNumber().then(r => setNextNumber(r.consignmentNo)).catch(() => setNextNumber(''));
     }
   }, [open, editing, copyFrom]);
+
+  // View mode reads the batch's history.
+  useEffect(() => {
+    if (!open || !readOnly || !editing) { setHistory(null); return; }
+    let alive = true;
+    consignmentsApi.history(editing.id)
+      .then(h => { if (alive) setHistory(h); })
+      .catch(() => { if (alive) setHistory([]); });
+    return () => { alive = false; };
+  }, [open, readOnly, editing?.id]);
+
+  /** Dispatch / close / cancel from the viewer — each moves stock, so
+   *  each is confirmed first. */
+  const act = async (next: 'active' | 'closed' | 'cancelled') => {
+    if (!editing) return;
+    const f = consignmentsApi.flowOf(editing);
+    const go = consignmentsApi.goLabel(f);
+    const ask = {
+      active:    { title: `${go} ${editing.consignmentNo}?`, confirmLabel: go,
+                   message: goMessage(f, editing.warehouseName, editing.toWarehouseName) },
+      closed:    { title: `Close ${editing.consignmentNo}?`, confirmLabel: 'Close batch',
+                   message: f === 'in'
+                     ? 'Whatever is still on the shelf goes back to the vendor. Payments can still be recorded.'
+                     : 'Whatever the holder still has comes back to the warehouse. Payments can still be recorded.' },
+      cancelled: { title: `Cancel ${editing.consignmentNo}?`, confirmLabel: 'Cancel batch', variant: 'destructive' as const,
+                   message: f === 'in'
+                     ? 'Nothing was sold, so every unit goes back to the vendor.'
+                     : 'Nothing was sold, so every unit comes back to the warehouse.' },
+    }[next];
+    if (!(await confirm(ask))) return;
+    setActing(true);
+    try {
+      const r = await consignmentsApi.setStatus(editing.id, next);
+      toast.success(`${r.consignmentNo}: ${consignmentsApi.statusLabel(r)}`);
+      await onChanged?.();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setActing(false);
+    }
+  };
 
   const setLine = (idx: number, patch: Partial<FormItem>) =>
     setLines(prev => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
@@ -1328,7 +1628,13 @@ function ConsignmentDialog({
   };
 
   const save = async (statusOverride?: consignmentsApi.ConsignmentStatus) => {
-    if (!consigneeId) { toast.error('Consignee is required'); return; }
+    if (flow === 'out' && holderType === 'customer' && !consigneeId) { toast.error('Choose the partner who holds the goods'); return; }
+    if (flow === 'out' && holderType === 'employee' && !holderEmployeeId) { toast.error('Choose the employee who holds the goods'); return; }
+    if (flow === 'in' && !vendorId) { toast.error('Choose the vendor whose stock you receive'); return; }
+    if (flow === 'transfer') {
+      if (!warehouseId || !toWarehouseId) { toast.error('Choose both warehouses'); return; }
+      if (warehouseId === toWarehouseId) { toast.error('Pick two different warehouses'); return; }
+    }
     if (!startDate) { toast.error('Start date is required'); return; }
     const cleanLines = lines.filter(l => l.stockItemId);
     if (cleanLines.length === 0) { toast.error('At least one line item is required'); return; }
@@ -1341,41 +1647,52 @@ function ConsignmentDialog({
       toast.error(`Order QTY must be greater than 0${it ? ` — "${it.name}"` : ''}`);
       return;
     }
+    const nextStatus = statusOverride ?? status;
+    // A transfer is done in one step — ask before the stock moves.
+    if (flow === 'transfer' && nextStatus === 'active' && !(await confirm({
+      title: 'Transfer the stock?',
+      message: goMessage('transfer', warehouses.find(w => w.id === warehouseId)?.name, warehouses.find(w => w.id === toWarehouseId)?.name),
+      confirmLabel: 'Transfer',
+    }))) return;
+    const out = flow === 'out';
     setSaving(true);
     try {
       const req: consignmentsApi.ConsignmentRequest = {
-        consigneeId,
+        flow,
+        holderType: flow === 'in' ? 'vendor' : flow === 'transfer' ? 'warehouse' : holderType,
+        consigneeId: out && holderType === 'customer' ? consigneeId : null,
+        holderEmployeeId: out && holderType === 'employee' ? holderEmployeeId : null,
+        vendorId: flow === 'in' ? vendorId : null,
+        toWarehouseId: flow === 'transfer' ? toWarehouseId : null,
+        receiverName: out ? receiverName.trim() || null : null,
+        receiverPhone: out ? receiverPhone.trim() || null : null,
+        responsibleEmployeeId: responsibleEmployeeId || null,
         warehouseId: warehouseId || null,
         // statusOverride wins so the Draft button can commit as
         // 'draft' without racing setState.
-        status: statusOverride ?? status,
+        status: nextStatus,
         startDate,
         endDate: endDate || null,
         // settlement_period no longer surfaced in the form; keeping
         // the wire field null preserves BE compat.
         settlementPeriod: null,
         notes: notes.trim() || null,
-        // Single-shot semantic: Order QTY hits both receivedQty and
-        // soldQty on the wire so the consignment posts as an OUT (−)
-        // movement on save (per the operator's model). Phase 3 will
-        // decouple these when POS-driven accrual lands.
+        // Order QTY is what goes out to the holder; it leaves stock when
+        // the batch is dispatched (active), not on a draft save. Sold /
+        // returned move only through settlements and the held-stock
+        // actions — the server keeps its own counts.
         //
         // Per-unit dollar model: supplierPrice and commissionValue
         // (with commissionType='amount') are both dollars PER UNIT
         // — matching the schema's original intent and the operator's
         // mental model ("Cola: $65 retail, $45.50 to supplier, $19.50
         // commission — all per bottle; times qty gives the totals").
-        // v-consignment-partial-settlement — soldQty starts at 0 (was
-        // = receivedQty in the earlier single-shot model). Settlements
-        // bump it as units get sold, so "Available on this consignment"
-        // = receivedQty - soldQty stays honest across multiple partial
-        // settlements. The OUT stock movement at consignment save still
-        // deducts receivedQty (goods physically transferred to the
-        // supplier's shelf); soldQty tracks resale progress separately.
         items: cleanLines.map((l, idx) => {
           const qty = Number(l.orderQty) || 0;
-          const commissionPerUnit = Number(l.commissionAmount) || 0;
-          const supplierPerUnit   = Number(l.supplierAmount) || 0;
+          // A transfer carries no money — the lines are item + qty.
+          const priced = flow !== 'transfer';
+          const commissionPerUnit = priced ? Number(l.commissionAmount) || 0 : 0;
+          const supplierPerUnit   = priced ? Number(l.supplierAmount) || 0 : 0;
           return {
             id: l.id,
             stockItemId: l.stockItemId,
@@ -1384,7 +1701,7 @@ function ConsignmentDialog({
             returnedQty:  0,
             adjustedQty:  0,
             supplierPrice: supplierPerUnit,
-            sellingPrice:  Number(l.retailPrice) || 0,
+            sellingPrice:  priced ? Number(l.retailPrice) || 0 : 0,
             commissionType: 'amount' as const,
             commissionValue: commissionPerUnit,
             sortOrder: idx,
@@ -1394,11 +1711,11 @@ function ConsignmentDialog({
         currency,
       };
       if (editing) {
-        await consignmentsApi.update(editing.id, req);
-        toast.success(`Updated ${editing.consignmentNo}`);
+        const saved = await consignmentsApi.update(editing.id, req);
+        toast.success(saved.status !== 'draft' ? `${goneLabel(flow)} ${saved.consignmentNo}` : `Saved ${saved.consignmentNo}`);
       } else {
         const created = await consignmentsApi.create(req);
-        toast.success(`Created ${created.consignmentNo}`);
+        toast.success(created.status !== 'draft' ? `${goneLabel(flow)} ${created.consignmentNo}` : `Saved draft ${created.consignmentNo}`);
       }
       await onSaved();
     } catch (e) {
@@ -1472,80 +1789,181 @@ function ConsignmentDialog({
         <fieldset disabled={readOnly} className="contents">
         <div className="space-y-4">
 
+        {/* v-consignment-flows — Internal moves stock between our
+            warehouses; External sends ours Out to a partner or takes a
+            vendor's stock In. Fixed once stock has moved. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Label className="text-xs mr-1">Type</Label>
+          <Segmented
+            label="Type"
+            value={flow === 'transfer' ? 'internal' : 'external'}
+            options={[{ key: 'internal', label: 'Internal' }, { key: 'external', label: 'External' }]}
+            disabled={flowLocked}
+            onChange={k => setFlow(k === 'internal' ? 'transfer' : 'out')}
+          />
+          {flow !== 'transfer' && (
+            <Segmented
+              label="Direction"
+              value={flow}
+              options={[{ key: 'out', label: 'Out' }, { key: 'in', label: 'In' }]}
+              disabled={flowLocked}
+              onChange={k => setFlow(k)}
+            />
+          )}
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
+          {flow === 'transfer' && (
+            <>
+              <div className="space-y-1">
+                <Label className="text-xs">From warehouse <span className="text-red-500">*</span></Label>
+                <DropdownSelect value={warehouseId} onChange={e => setWarehouseId(e.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
+                  <option value="">Select…</option>
+                  {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </DropdownSelect>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">To warehouse <span className="text-red-500">*</span></Label>
+                <DropdownSelect value={toWarehouseId} onChange={e => setToWarehouseId(e.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
+                  <option value="">Select…</option>
+                  {warehouses.filter(w => w.id !== warehouseId || w.id === toWarehouseId)
+                    .map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </DropdownSelect>
+              </div>
+            </>
+          )}
+          {flow === 'in' && (
+            <>
+              <div className="space-y-1">
+                <Label className="text-xs">Vendor <span className="text-red-500">*</span></Label>
+                <SearchablePicker
+                  className="h-9"
+                  placeholder="Select vendor…"
+                  searchPlaceholder="Search name / phone…"
+                  emptyResultsLabel="No vendor matches."
+                  allowClear={false}
+                  value={vendorId}
+                  onChange={setVendorId}
+                  options={vendorOptions}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">To warehouse</Label>
+                <DropdownSelect value={warehouseId} onChange={e => setWarehouseId(e.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
+                  <option value="">— None —</option>
+                  {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </DropdownSelect>
+              </div>
+            </>
+          )}
+          {flow === 'out' && (
+            <>
+              <div className="space-y-1">
+                <Label className="text-xs">{holderType === 'employee' ? 'Holder' : 'Partner'} <span className="text-red-500">*</span></Label>
+                {holderType === 'employee' ? (
+                  /* Older batches held by one of our employees. */
+                  <SearchablePicker
+                    className="h-9"
+                    placeholder="Select employee…"
+                    searchPlaceholder="Search name / ID…"
+                    emptyResultsLabel="No employee matches."
+                    allowClear={false}
+                    value={holderEmployeeId}
+                    onChange={setHolderEmployeeId}
+                    options={empOptions}
+                  />
+                ) : (
+                  /* Search-as-you-type picker with inline "+ Create" — same
+                     UX as the POS page's Customer picker so operators build
+                     the partner list without leaving the consignment flow. */
+                  <SearchablePicker
+                    className="h-9"
+                    placeholder="Select partner…"
+                    searchPlaceholder="Search name / phone…"
+                    emptyResultsLabel="No customer matches — type a name to create."
+                    allowClear={false}
+                    value={consigneeId}
+                    onChange={setConsigneeId}
+                    onCreate={async (name) => new Promise<PickerOption>((resolve, reject) => {
+                      // Bridge the picker's onCreate to the quick-add
+                      // sub-dialog: stash the promise handlers so Save can
+                      // resolve them and Cancel can reject them cleanly.
+                      pendingConsigneeCreateRef.current = { resolve, reject };
+                      setNewConsigneeName(name);
+                      setNewConsigneePhone('');
+                      setNewConsigneeOpen(true);
+                    })}
+                    createLabel={q => `Add "${q}" as a new customer`}
+                    options={[...consignees, ...(editing?.consigneeId && !consignees.some(v => v.id === editing.consigneeId)
+                      ? [{ id: editing.consigneeId, name: editing.consigneeName ?? 'Customer' } as customersApi.Customer] : [])].map(v => {
+                      const phone = (v.phone ?? '').trim();
+                      // Last-4 phone tail as secondary — two same-name
+                      // partners still distinguishable. Full phone stays in
+                      // the search haystack so typing "01234" still matches.
+                      const phoneTail = phone.length >= 4 ? '••' + phone.slice(-4) : phone || undefined;
+                      return {
+                        value: v.id,
+                        label: v.name,
+                        secondary: phoneTail,
+                        searchKey: `${v.name} ${phone}`,
+                      };
+                    })}
+                  />
+                )}
+              </div>
+              <div className="space-y-1">
+                {/* The partner's person who signs for the goods. */}
+                <Label className="text-xs">Receiver in charge</Label>
+                <div className="flex gap-2">
+                  <Input value={receiverName} onChange={e => setReceiverName(e.target.value)}
+                    placeholder="Name" maxLength={120} className="h-9 flex-1 min-w-0" />
+                  <Input value={receiverPhone} onChange={e => setReceiverPhone(e.target.value)}
+                    placeholder="Phone" inputMode="tel" maxLength={40} className="h-9 w-36" />
+                </div>
+              </div>
+            </>
+          )}
           <div className="space-y-1">
-            <Label className="text-xs">Consignee <span className="text-red-500">*</span></Label>
-            {/* Search-as-you-type picker with inline "+ Create" — same
-                UX as the POS page's Customer picker so operators build
-                the consignee list without leaving the consignment flow. */}
+            {/* Out: our employee who answers for the batch. In / Internal:
+                our employee who takes the stock in at the warehouse. */}
+            <Label className="text-xs">{flow === 'out' ? 'Responsible' : 'Receiver in charge'}</Label>
             <SearchablePicker
               className="h-9"
-              placeholder="Select consignee…"
-              searchPlaceholder="Search name / phone…"
-              emptyResultsLabel="No consignee matches — type a name to create."
-              allowClear={false}
-              value={consigneeId}
-              onChange={setConsigneeId}
-              onCreate={async (name) => new Promise<PickerOption>((resolve, reject) => {
-                // Bridge the picker's onCreate to the quick-add
-                // sub-dialog: stash the promise handlers so Save can
-                // resolve them and Cancel can reject them cleanly.
-                pendingConsigneeCreateRef.current = { resolve, reject };
-                setNewConsigneeName(name);
-                setNewConsigneePhone('');
-                setNewConsigneeOpen(true);
-              })}
-              createLabel={q => `Add "${q}" as a new consignee`}
-              options={consignees.map(v => {
-                const phone = (v.phone ?? '').trim();
-                // Last-4 phone tail as secondary — two same-name
-                // consignees still distinguishable. Full phone stays in
-                // the search haystack so typing "01234" still matches.
-                const phoneTail = phone.length >= 4 ? '••' + phone.slice(-4) : phone || undefined;
-                return {
-                  value: v.id,
-                  label: v.name,
-                  secondary: phoneTail,
-                  searchKey: `${v.name} ${phone}`,
-                };
-              })}
+              placeholder={flow === 'out' && holderType === 'employee' ? 'The holder' : 'Optional'}
+              emptyLabel="None"
+              triggerEmptyLabel={flow === 'out' && holderType === 'employee' ? 'The holder' : 'None'}
+              searchPlaceholder="Search name / ID…"
+              emptyResultsLabel="No employee matches."
+              value={responsibleEmployeeId}
+              onChange={setResponsibleEmployeeId}
+              options={empOptions}
             />
           </div>
-          <div className="space-y-1">
-            <Label className="text-xs">Warehouse</Label>
-            <DropdownSelect
-              value={warehouseId}
-              onChange={e => setWarehouseId(e.target.value)}
-              className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm"
-            >
-              <option value="">— None —</option>
-              {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </DropdownSelect>
-          </div>
+          {flow === 'out' && (
+            <div className="space-y-1">
+              <Label className="text-xs">Warehouse</Label>
+              <DropdownSelect
+                value={warehouseId}
+                onChange={e => setWarehouseId(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm"
+              >
+                <option value="">— None —</option>
+                {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </DropdownSelect>
+            </div>
+          )}
           <div className="space-y-1">
             <Label className="text-xs">Start date <span className="text-red-500">*</span></Label>
             <DateInput value={startDate} onChange={v => setStartDate(v ?? '')} className="h-9 w-full" />
           </div>
+          {pricedFlow && (<>
           <div className="space-y-1">
-            <Label className="text-xs">End date</Label>
+            <Label className="text-xs">Settle by</Label>
             <DateInput value={endDate || null} onChange={v => setEndDate(v ?? '')} className="h-9 w-full" min={startDate || undefined} />
           </div>
-          {/* Status dropdown lives on the Edit dialog only. Create
-              uses the primary Create button (→ active) or the Draft
-              button in the footer (→ draft) — no manual status pick. */}
-          {editing && (
-            <div className="space-y-1">
-              <Label className="text-xs">Status</Label>
-              <DropdownSelect
-                value={status}
-                onChange={e => setStatus(e.target.value as consignmentsApi.ConsignmentStatus)}
-                className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm"
-              >
-                {(Object.keys(consignmentsApi.CONSIGNMENT_STATUS_LABELS) as consignmentsApi.ConsignmentStatus[]).map(k =>
-                  <option key={k} value={k}>{consignmentsApi.CONSIGNMENT_STATUS_LABELS[k]}</option>)}
-              </DropdownSelect>
-            </div>
-          )}
           <div className="space-y-1">
             {/* Just the field's name — the Apply button beside it already
                 says what it does. */}
@@ -1589,6 +2007,7 @@ function ConsignmentDialog({
               </DropdownSelect>
             </div>
           )}
+          </>)}
         </div>
 
         <div className="space-y-2 mt-4">
@@ -1596,7 +2015,11 @@ function ConsignmentDialog({
             <div>
               <Label className="text-xs font-semibold">Line items <span className="text-red-500">*</span></Label>
               <p className="text-[11px] text-gray-500 mt-0.5">
-                Each line posts an <span className="font-medium text-red-600">OUT (−) stock movement</span> of Order QTY on save.
+                {flow === 'transfer'
+                  ? <>Each line moves to the other warehouse on <span className="font-medium">Transfer</span>.</>
+                  : flow === 'in'
+                    ? <>Each line goes <span className="font-medium text-emerald-700">into stock</span> when the batch is received.</>
+                    : <>Each line goes <span className="font-medium text-red-600">out of stock</span> when the batch is dispatched.</>}
               </p>
             </div>
             <Button type="button" variant="outline" size="sm" onClick={addLine} className="h-7">
@@ -1609,11 +2032,14 @@ function ConsignmentDialog({
                 <TableRow>
                   <TableHead>Item <span className="text-red-500">*</span></TableHead>
                   <TableHead className="text-right w-24">Order QTY</TableHead>
+                  {pricedFlow && (<>
                   <TableHead className="text-right w-24">Retail Price</TableHead>
-                  <TableHead className="text-right w-28">{sym} Consignment</TableHead>
+                  <TableHead className="text-right w-28" title={flow === 'in' ? "What the vendor gets per unit sold" : 'What the company gets per unit sold'}>
+                    {flow === 'in' ? `${sym} Vendor's` : `${sym} Consignment`}
+                  </TableHead>
                   <TableHead className="text-right w-32">
                     <div className="inline-flex items-center gap-1.5 justify-end">
-                      <span>Comm.</span>
+                      <span title={flow === 'in' ? 'What we keep per unit sold' : 'What the holder keeps per unit sold'}>{flow === 'in' ? 'Ours' : 'Comm.'}</span>
                       {/* Unit toggle — flips every Commission input in
                           the table between money and % without changing
                           storage. Percent mode derives the amount from
@@ -1631,7 +2057,8 @@ function ConsignmentDialog({
                     </div>
                   </TableHead>
                   <TableHead className="text-right w-28">Total</TableHead>
-                  <TableHead className="text-right w-28">Total Comm.</TableHead>
+                  <TableHead className="text-right w-28">{flow === 'in' ? 'Total ours' : 'Total Comm.'}</TableHead>
+                  </>)}
                   <TableHead className="w-10"></TableHead>
                 </TableRow>
               </TableHeader>
@@ -1667,7 +2094,7 @@ function ConsignmentDialog({
                         <div className="flex items-center gap-1.5">
                           <StockItemPicker
                             priceIn={{ currency, company: ccy }}
-                            catalog={items}
+                            catalog={pickCatalog}
                             loaded={itemsLoaded}
                             onOpen={() => { /* eagerly loaded by parent */ }}
                             selectedId={l.stockItemId}
@@ -1676,13 +2103,15 @@ function ConsignmentDialog({
                             // and posting as an OUT movement — so the
                             // picker must show only items with actual
                             // inventory (Order Qty then caps at that).
-                            requireStock={true}
+                            requireStock={flow !== 'in'}
                             // Strict layer: non-inventory items
                             // (services / digital) still get filtered
                             // even though they'd pass isItemSellable —
                             // physical goods only for consignment.
-                            positiveStockOnly={true}
+                            positiveStockOnly={flow !== 'in'}
                             onPick={si => {
+                              // A transfer line is the item and a qty.
+                              if (flow === 'transfer') { setLine(idx, { stockItemId: si.id }); return; }
                               // Item pick unconditionally overwrites
                               // Retail Price with the catalog's sell
                               // price, in the consignment's currency.
@@ -1732,31 +2161,33 @@ function ConsignmentDialog({
                             posts an OUT movement, so we can't
                             transfer more units than we hold. */}
                         {(() => {
+                          const capped = flow !== 'in';
                           const stockCap = l.stockItemId
-                            ? Number(itemById.get(l.stockItemId)?.stockQty ?? 0)
+                            ? Number(itemById.get(l.stockItemId)?.stockQty ?? 0) + (tookByItem.get(l.stockItemId) ?? 0)
                             : 0;
                           const qtyN = Number(l.orderQty) || 0;
-                          const qtyOver = qtyN > stockCap;
+                          // View: the units are already out — no cap to show.
+                          const qtyOver = capped && !readOnly && qtyN > stockCap;
                           // Red border also fires on qty=0 for an
                           // already-picked item — Save will block
                           // that state, so surface it visually first.
                           const qtyZero = !!l.stockItemId && qtyN <= 0;
-                          const badBorder = qtyOver || qtyZero;
+                          const badBorder = !readOnly && (qtyOver || qtyZero);
                           return (
                             <>
                               <Input
                                 type="number"
                                 min={1}
-                                max={l.stockItemId ? stockCap : undefined}
+                                max={capped && l.stockItemId ? stockCap : undefined}
                                 value={l.orderQty}
                                 onChange={e => {
                                   const v = Number(e.target.value) || 0;
-                                  const clamped = l.stockItemId ? Math.min(v, stockCap) : v;
+                                  const clamped = capped && l.stockItemId ? Math.min(v, stockCap) : v;
                                   setLine(idx, { orderQty: String(clamped) });
                                 }}
                                 className={`h-8 text-xs text-right tabular-nums ${badBorder ? 'border-red-400' : ''}`}
                               />
-                              {l.stockItemId && (
+                              {capped && l.stockItemId && !readOnly && (
                                 <div className="text-[10px] text-gray-500 mt-0.5 tabular-nums text-right">
                                   In stock: {stockCap.toLocaleString('en-US')}
                                 </div>
@@ -1765,6 +2196,7 @@ function ConsignmentDialog({
                           );
                         })()}
                       </TableCell>
+                      {pricedFlow && (<>
                       <TableCell>
                         {/* Retail Price (per unit). Cascade priority:
                              1. Bulk "Commission %" set → force split
@@ -1887,6 +2319,7 @@ function ConsignmentDialog({
                           ? <span className="font-medium text-emerald-700">{fmtMoney(totalComm)}</span>
                           : <span className="text-gray-300">—</span>}
                       </TableCell>
+                      </>)}
                       <TableCell>
                         <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
                           onClick={() => removeLine(idx)}
@@ -1910,11 +2343,18 @@ function ConsignmentDialog({
 
         </div>{/* end space-y-4 inside fieldset */}
         </fieldset>
+        {readOnly && editing && (
+          <ConsignmentStanding c={editing} history={history} itemById={itemById} />
+        )}
         </div>{/* end scrolling body */}
 
         {/* Actions in a DialogFooter under the scrolling body.
-            readOnly: [Print, Close] · Edit: [Print, Cancel, Save]
-            Create: [Cancel, Save as Draft, Create]. */}
+            readOnly: [Print, (Dispatch | Cancel, Return / adjust, Close batch), Close]
+            Edit (draft): [Print, Cancel, Save, Save & dispatch]
+            Create: [Cancel, Save as Draft, Dispatch].
+            The go button reads Dispatch / Receive / Transfer by type; an
+            In batch's units only go back to the vendor; a finished
+            transfer has nothing left to do. */}
         <DialogFooter className="px-6 py-4 border-t shrink-0">
           {editing && (
             <Button variant="outline" className="sm:mr-auto"
@@ -1923,26 +2363,57 @@ function ConsignmentDialog({
             </Button>
           )}
           {readOnly ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
+            <>
+              {editing && onChanged && canUpdate('consignment') && editing.status === 'active' && (
+                <>
+                  {(editing.summary?.soldQty ?? editing.items.reduce((n, it) => n + (it.soldQty ?? 0), 0)) === 0 && (
+                    <Button variant="outline" onClick={() => act('cancelled')} disabled={acting}>
+                      <Ban className="h-4 w-4 mr-1.5" /> Cancel batch
+                    </Button>
+                  )}
+                  <Button variant="outline" onClick={() => setStockOpen(true)} disabled={acting}>
+                    <Undo2 className="h-4 w-4 mr-1.5" /> {flow === 'in' ? 'Return to vendor' : 'Return / adjust'}
+                  </Button>
+                  <Button variant="outline" onClick={() => act('closed')} disabled={acting}>
+                    <Lock className="h-4 w-4 mr-1.5" /> Close batch
+                  </Button>
+                </>
+              )}
+              {editing && onChanged && canUpdate('consignment') && editing.status === 'draft' && (
+                <Button onClick={() => act('active')} disabled={acting}>
+                  {acting ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <FlowGoIcon flow={flow} className="h-4 w-4 mr-1.5" />}
+                  {consignmentsApi.goLabel(flow)}
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </>
           ) : (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
                 Cancel
               </Button>
-              {!editing && (
-                <Button variant="outline" onClick={() => save('draft')} disabled={saving}>
-                  Save as Draft
-                </Button>
-              )}
-              <Button onClick={() => save()} disabled={saving}>
-                {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
-                {editing ? 'Save' : 'Create'}
+              <Button variant="outline" onClick={() => save('draft')} disabled={saving}>
+                {editing ? 'Save' : 'Save as Draft'}
+              </Button>
+              {/* Go = active: the stock moves now (a transfer is then done). */}
+              <Button onClick={() => save('active')} disabled={saving}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <FlowGoIcon flow={flow} className="h-4 w-4 mr-1.5" />}
+                {editing ? `Save & ${consignmentsApi.goLabel(flow).toLowerCase()}` : consignmentsApi.goLabel(flow)}
               </Button>
             </>
           )}
         </DialogFooter>
+
+        {stockOpen && editing && (
+          <HeldStockDialog
+            consignment={editing}
+            itemById={itemById}
+            onOpenChange={setStockOpen}
+            onDone={async () => { setStockOpen(false); await onChanged?.(); }}
+          />
+        )}
 
         {/* Quick-add Supplier sub-dialog. Mirrors POS Customer quick-add:
             resolves the picker's pending onCreate promise on save so
@@ -1960,7 +2431,7 @@ function ConsignmentDialog({
         >
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
-              <DialogTitle>Add consignee</DialogTitle>
+              <DialogTitle>Add customer</DialogTitle>
               <DialogDescription className="sr-only">
                 Create a new consignee so this consignment can reference it.
               </DialogDescription>
@@ -1972,7 +2443,7 @@ function ConsignmentDialog({
                   value={newConsigneeName}
                   onChange={e => setNewConsigneeName(e.target.value)}
                   className="h-9 mt-1"
-                  placeholder="Consignee name"
+                  placeholder="Customer name"
                   maxLength={255}
                   autoFocus
                 />
@@ -2033,7 +2504,7 @@ function ConsignmentDialog({
                     pendingConsigneeCreateRef.current = null;
                     setNewConsigneeOpen(false);
                   } catch (e) {
-                    toast.error(e instanceof Error ? e.message : 'Failed to add consignee');
+                    toast.error(e instanceof Error ? e.message : 'Failed to add customer');
                   } finally {
                     setNewConsigneeSaving(false);
                   }
@@ -2068,6 +2539,8 @@ function ConsignmentSettlementView() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<settlementsApi.ConsignmentSettlement | null>(null);
   const [viewing, setViewing] = useState<settlementsApi.ConsignmentSettlement | null>(null);
+  /** The settlement a payment is being recorded against. */
+  const [paying, setPaying] = useState<settlementsApi.ConsignmentSettlement | null>(null);
   const confirm = useConfirm();
   // Settlements share the consignment module on the API.
   const { canCreate, canUpdate, canDelete } = useAuth();
@@ -2115,31 +2588,22 @@ function ConsignmentSettlementView() {
     });
   }, [rows, search, dateFrom, dateTo]);
 
-  /* Derived Sold / Remain / Remark for the settlement table.
-   * Both Sold and Remain reflect the parent consignment's CURRENT
-   * state — same numbers the View dialog sums under its Prev + Avail
-   * columns:
-   *   Sold   = Σ Prev  = Σ parent.items[].soldQty
-   *   Remain = Σ Avail = Σ parent.items[].(receivedQty − soldQty)
-   * Chosen over per-settlement lineBreakdown because the operator
-   * reads this table as a snapshot of the batch, not per-payout: a
-   * row where the operator entered 0 in "Sold this time" but the
-   * parent already had prior sold_qty=5 must show 5 here, not 0.
-   *
-   * Remark:
-   *   parent.status === 'partially_settled'  → "Partial"
-   *   parent.status === 'settled' AND remainder > 0
-   *     → "Return Stock" (BE only leaves that gap when the
-   *        operator picked disposition='return' on the closing
-   *        settlement, which pushed the unsold units back to
-   *        stock and set consignment→settled)
-   *   otherwise blank (full sell-through, or still draft/active).
+  /* Sold / Remain for the settlement table — the parent batch's
+   * CURRENT state, the same numbers the View dialog shows under Prev +
+   * Avail:
+   *   Sold   = Σ parent.items[].soldQty
+   *   Remain = what the holder still has (Σ remainingQty) on an active
+   *            batch; a closed one gave it back.
    */
   const consignmentById = useMemo(() => {
     const m = new Map<string, consignmentsApi.Consignment>();
     for (const c of consignments) m.set(c.id, c);
     return m;
   }, [consignments]);
+  /** v-consignment-flows — Out: the holder pays us. In: we pay the vendor. */
+  const rowFlow = useCallback((r: settlementsApi.ConsignmentSettlement): consignmentsApi.ConsignmentFlow =>
+    r.flow ?? consignmentsApi.flowOf(consignmentById.get(r.consignmentId)),
+  [consignmentById]);
   /** A settlement's currency; older rows fall back to their consignment's. */
   const rowCur = useCallback((r: settlementsApi.ConsignmentSettlement): ConsCurrency =>
     consCurrencyOf(r.currency ?? consignmentById.get(r.consignmentId)?.currency),
@@ -2147,42 +2611,48 @@ function ConsignmentSettlementView() {
 
   const totals = useMemo(() => filteredRows.reduce((a, r) => {
     const cur = rowCur(r);
+    const isIn = rowFlow(r) === 'in';
     a.count += 1;
-    a.gross[cur]      += r.grossSales ?? 0;
-    a.commission[cur] += r.commissionAmount ?? 0;
-    if (r.status === 'draft' || r.status === 'pending') a.outstanding[cur] += r.netAmount ?? 0;
+    a.inCount += isIn ? 1 : 0;
+    a.gross[cur] += r.grossSales ?? 0;
+    // Out: what holders keep. In: what we keep.
+    (isIn ? a.ourCommission : a.commission)[cur] += r.commissionAmount ?? 0;
+    // Still due on reported, not fully paid settlements — from holders
+    // (Out) or to vendors (In).
+    if (r.status === 'pending' || r.status === 'partial') {
+      (isIn ? a.dueVendors : a.outstanding)[cur] += r.balance ?? Math.max(0, (r.netAmount ?? 0) - (r.paidAmount ?? 0));
+    }
     return a;
-  }, { count: 0, gross: zeroMoney(), commission: zeroMoney(), outstanding: zeroMoney() }), [filteredRows, rowCur]);
+  }, {
+    count: 0, inCount: 0, gross: zeroMoney(), commission: zeroMoney(), ourCommission: zeroMoney(),
+    outstanding: zeroMoney(), dueVendors: zeroMoney(),
+  }), [filteredRows, rowCur, rowFlow]);
 
   const rowMeta = (r: settlementsApi.ConsignmentSettlement) => {
     const parent = consignmentById.get(r.consignmentId);
     let sold = 0, remain = 0;
-    let remark: '' | 'Partial' | 'Return Stock' = '';
     if (parent) {
-      let received = 0;
       for (const it of parent.items ?? []) {
-        const q = Number(it.receivedQty ?? 0);
-        const s = Math.min(q, Number(it.soldQty ?? 0));
-        received += q;
-        sold     += s;
+        sold += Math.min(Number(it.receivedQty ?? 0), Number(it.soldQty ?? 0));
+        if (parent.status === 'active') remain += Math.max(0, Number(it.remainingQty ?? 0));
       }
-      remain = Math.max(0, received - sold);
-      if (parent.status === 'partially_settled') remark = 'Partial';
-      else if (parent.status === 'settled' && received > sold) remark = 'Return Stock';
     }
-    return { sold, remain, remark };
+    return { sold, remain };
   };
 
   const pagination = usePagination(filteredRows, 20);
   const moneyTile = useMoneyTile();
   const grossTile = moneyTile.one(totals.gross);
-  const keptTile = moneyTile.one(totals.commission);
+  const keptTile = totals.inCount > 0
+    ? moneyTile.pair(totals.commission, totals.ourCommission)
+    : moneyTile.one(totals.commission);
   const owedTile = moneyTile.one(totals.outstanding);
+  const dueVendorsTile = moneyTile.one(totals.dueVendors);
 
   const doDelete = async (r: settlementsApi.ConsignmentSettlement) => {
     if (!(await confirm({
       title: `Delete ${r.settlementNo}?`,
-      message: 'This removes the settlement record. If the parent consignment was flipped to "settled" because of this row, its status won\'t roll back — adjust manually.',
+      message: 'This removes the draft. Nothing was applied from it yet.',
       confirmLabel: 'Delete',
       variant: 'destructive',
     }))) return;
@@ -2197,13 +2667,20 @@ function ConsignmentSettlementView() {
 
   return (
     <div className="space-y-4">
-      <div className="stat-strip stat-cols-4">
+      <div className={`stat-strip ${totals.inCount > 0 ? 'stat-cols-5' : 'stat-cols-4'}`}>
         <StatCard label="Settlements"      value={formatNumber(totals.count)}       icon={ReceiptText} tone="blue" />
         <StatCard label="Gross Sales"      value={grossTile.value} sub={grossTile.sub} icon={DollarSign}  tone="green" />
-        <StatCard label="Commission Kept"  value={keptTile.value} sub={keptTile.sub} icon={Wallet}      tone="amber"
-          hint="Portion of gross that stays with us — the consignee gets net" />
+        <StatCard label={totals.inCount > 0 ? 'Commission: holders / ours' : 'Holder Commission'}
+          value={keptTile.value} sub={keptTile.sub} icon={Wallet} tone="amber"
+          hint={totals.inCount > 0
+            ? 'What holders keep out of their sales (Out) / what we keep out of vendors\' sales (In)'
+            : 'What holders keep out of their sales — the rest is due to us'} />
         <StatCard label="Outstanding"      value={owedTile.value} sub={owedTile.sub} icon={Wallet}      tone="orange"
-          hint="Net owed to consignees on draft + pending settlements" />
+          hint="Still due from holders on reported settlements" />
+        {totals.inCount > 0 && (
+          <StatCard label="Due to vendors" value={dueVendorsTile.value} sub={dueVendorsTile.sub} icon={Handshake} tone="purple"
+            hint="Still due to vendors on reported settlements" />
+        )}
       </div>
 
       <Card>
@@ -2217,7 +2694,7 @@ function ConsignmentSettlementView() {
               <Input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search by No, consignment, consignee, or notes…"
+                placeholder="Search by No, consignment, holder, or notes…"
                 className="h-9 w-64 pl-7 text-sm"
               />
             </div>
@@ -2277,34 +2754,38 @@ function ConsignmentSettlementView() {
                 <TableRow>
                   <TableHead>Settlement No</TableHead>
                   <TableHead>Consignment</TableHead>
-                  <TableHead>Consignee</TableHead>
+                  <TableHead>Holder</TableHead>
                   <TableHead>Settlement Date</TableHead>
                   <TableHead className="text-right">Sold</TableHead>
                   <TableHead className="text-right">Remain</TableHead>
-                  <TableHead>Remark</TableHead>
                   <TableHead className="text-right">Gross</TableHead>
                   <TableHead className="text-right">Commission</TableHead>
                   <TableHead className="text-right">Deductions</TableHead>
                   <TableHead className="text-right">Net</TableHead>
+                  <TableHead className="text-right">Paid</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="w-32">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pagination.paginatedItems.map(r => {
-                  // Once a settlement transitions from draft to any
-                  // downstream status (pending/paid/cancelled), the
-                  // sold_qty bumps + stock-return disposition have
-                  // already been applied to the parent consignment.
-                  // Editing or deleting past that point would leave
-                  // the parent's accumulators in a nonsense state.
+                  // Past draft the sold units are applied to the batch —
+                  // a reported settlement takes payments or is cancelled
+                  // (View), never edited or deleted.
                   const canMutate = r.status === 'draft';
+                  const owes = r.status === 'pending' || r.status === 'partial';
                   const meta = rowMeta(r);
                   const rc = rowCur(r);
+                  const isIn = rowFlow(r) === 'in';
                   return (
                   <TableRow key={r.id} className="hover:bg-gray-50">
                     <TableCell className="font-medium tabular-nums">{r.settlementNo}</TableCell>
-                    <TableCell className="tabular-nums text-xs">{r.consignmentNo ?? '—'}</TableCell>
+                    <TableCell className="tabular-nums text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span>{r.consignmentNo ?? '—'}</span>
+                        <FlowBadge flow={rowFlow(r)} />
+                      </div>
+                    </TableCell>
                     <TableCell>{r.consigneeName ?? '—'}</TableCell>
                     {/* Was "periodFrom → periodTo", but settlements are
                         one-shot now and both ends are always the same
@@ -2314,22 +2795,19 @@ function ConsignmentSettlementView() {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{meta.sold || '—'}</TableCell>
                     <TableCell className="text-right tabular-nums">{meta.remain || '—'}</TableCell>
-                    <TableCell>
-                      {meta.remark
-                        ? <Badge variant="outline" className={
-                            meta.remark === 'Partial' ? TONE_CLASS.warning : TONE_CLASS.info
-                          }>{meta.remark}</Badge>
-                        : <span className="text-gray-400">—</span>}
-                    </TableCell>
                     <TableCell className="text-right tabular-nums">{formatCurrencyAmount(r.grossSales, rc)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatCurrencyAmount(r.commissionAmount, rc)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatCurrencyAmount(r.deductionAmount, rc)}</TableCell>
-                    <TableCell className="text-right tabular-nums font-medium text-emerald-700">
+                    <TableCell className={`text-right tabular-nums font-medium ${isIn ? 'text-violet-700' : 'text-emerald-700'}`}
+                      title={isIn ? 'Due to the vendor' : 'Due to us'}>
                       {formatCurrencyAmount(r.netAmount, rc)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {(r.paidAmount ?? 0) > 0 ? formatCurrencyAmount(r.paidAmount, rc) : <span className="text-gray-300">—</span>}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className={SETTLE_TONE[r.status]}>
-                        {settlementsApi.SETTLEMENT_STATUS_LABELS[r.status]}
+                        {settlementsApi.SETTLEMENT_STATUS_LABELS[r.status] ?? r.status}
                       </Badge>
                     </TableCell>
                     <TableCell>
@@ -2337,6 +2815,13 @@ function ConsignmentSettlementView() {
                         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setViewing(r)} title="View details">
                           <Eye className="h-3.5 w-3.5" />
                         </Button>
+                        {owes && canUpdate('consignment') && (
+                          <Button variant="ghost" size="icon" className="h-7 w-7 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                            onClick={() => setPaying(r)}
+                            title={isIn ? 'Pay the vendor' : 'Record payment'}>
+                            <Wallet className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         {/* Only draft settlements are mutable — see
                             comment above. View stays visible in every
                             state so operators can still inspect a
@@ -2407,7 +2892,16 @@ function ConsignmentSettlementView() {
           consignees={consignees}
           items={items}
           onSaved={async () => { setViewing(null); }}
+          onChanged={async () => { setViewing(null); await load(); }}
           readOnly
+        />
+      )}
+
+      {paying && (
+        <SettlementPaymentDialog
+          settlement={paying}
+          onOpenChange={o => !o && setPaying(null)}
+          onDone={async () => { setPaying(null); await load(); }}
         />
       )}
 
@@ -2421,7 +2915,7 @@ function ConsignmentSettlementView() {
 
 function SettlementDialog({
   open, onOpenChange, editing, consignments, consignees, items, onSaved,
-  readOnly = false,
+  onChanged, readOnly = false,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -2430,6 +2924,9 @@ function SettlementDialog({
   consignees: customersApi.Customer[];
   items: itemsApi.Item[];
   onSaved: () => Promise<void> | void;
+  /** View mode: after a payment, a void or a cancel — the list reloads.
+   *  Without it the viewer shows no actions. */
+  onChanged?: () => Promise<void> | void;
   /** View mode — wraps the form body in a disabled fieldset so every
    *  input/select/button becomes inert. Header footer swaps to a
    *  Print + Close pair. Matches the ConsignmentDialog treatment so
@@ -2453,8 +2950,16 @@ function SettlementDialog({
   const [grossSales, setGrossSales] = useState('0');
   const [commissionAmount, setCommissionAmount] = useState('0');
   const [deductionAmount, setDeductionAmount] = useState('0');
-  const [status, setStatus] = useState<settlementsApi.SettlementStatus>('draft');
   const [notes, setNotes] = useState('');
+  /** Money the holder hands over with the report. Follows the net until
+   *  the operator types an amount; 0 = they pay later. */
+  const [received, setReceived] = useState<string | null>(null);
+  const [receivedMethod, setReceivedMethod] = useState('cash');
+  const [receivedRef, setReceivedRef] = useState('');
+  const [payOpen, setPayOpen] = useState(false);
+  const [acting, setActing] = useState(false);
+  const confirm = useConfirm();
+  const { canUpdate } = useAuth();
   const [saving, setSaving] = useState(false);
   /** Per-line sold quantities the operator enters on this dialog.
    *  Keyed by consignment_items.id so re-picking the same consignment
@@ -2463,16 +2968,6 @@ function SettlementDialog({
    *  on the table update live; the Fill button drops both into the
    *  Gross Sales / Commission inputs. */
   const [soldByLine, setSoldByLine] = useState<Record<string, string>>({});
-  /** When status=paid AND at least one line has (Qty − Sold) > 0,
-   *  the operator picks what to do with the remainder:
-   *   • 'partial' — leave remainder on the consignment for the next
-   *                 settlement round (default).
-   *   • 'return'  — supplier takes the remainder back; consignment
-   *                 gets closed after this settlement lands.
-   *  Captured in the notes field on save (Phase 3 will promote this
-   *  to a first-class column with real BE handling — stock IN for
-   *  return, consignment.status = 'closed' etc.). UI-only for now. */
-  const [disposition, setDisposition] = useState<'partial' | 'return'>('partial');
   /** The settlement's currency — the server copies it from the
    *  consignment, so the picked consignment decides; a saved row whose
    *  consignment is no longer listed keeps its own. */
@@ -2482,6 +2977,10 @@ function SettlementDialog({
   );
   const moneyStep = isWholeUnitCurrency(cur) ? '1' : '0.01';
   const fmtMoney = (n: number | null | undefined) => formatCurrencyAmount(n, cur);
+  /** v-consignment-flows — In: the vendor's units we sold; the net is
+   *  what we owe the vendor, the commission is ours. */
+  const isIn = (editing?.flow
+    ?? consignmentsApi.flowOf(consignments.find(x => x.id === consignmentId))) === 'in';
 
   useEffect(() => {
     if (!open) return;
@@ -2491,7 +2990,6 @@ function SettlementDialog({
       setGrossSales(String(editing.grossSales ?? 0));
       setCommissionAmount(String(editing.commissionAmount ?? 0));
       setDeductionAmount(String(editing.deductionAmount ?? 0));
-      setStatus(editing.status);
       setNotes(editing.notes ?? '');
     } else {
       setConsignmentId('');
@@ -2499,10 +2997,6 @@ function SettlementDialog({
       setGrossSales('0');
       setCommissionAmount('0');
       setDeductionAmount('0');
-      // Create-mode default is 'paid' — Draft is a separate footer
-      // button, so the primary Create action commits a live payout.
-      // Same pattern the Consignment dialog uses.
-      setStatus('paid');
       setNotes('');
     }
     // On Edit open, pre-fill Sold from the persisted line breakdown
@@ -2519,7 +3013,9 @@ function SettlementDialog({
     } else {
       setSoldByLine({});
     }
-    setDisposition('partial'); // remainder defaults to "carry over"
+    setReceived(null);
+    setReceivedMethod('cash');
+    setReceivedRef('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing?.id]);
 
@@ -2546,10 +3042,11 @@ function SettlementDialog({
       for (const it of picked.items) {
         const qty       = it.receivedQty ?? 0;
         const prevSold  = Math.min(qty, it.soldQty ?? 0);
-        const available = Math.max(0, qty - prevSold);
-        // Preserve manual edits; auto-fill on first pick only.
+        const available = Math.max(0, it.remainingQty ?? (qty - prevSold));
+        // Preserve manual edits. A new settlement starts at what the
+        // holder has; an opened one shows what it recorded (0 elsewhere).
         if (next[it.id] === undefined) {
-          next[it.id] = String(available);
+          next[it.id] = editing ? '0' : String(available);
           changed = true;
         }
         // Compute totals from whatever's in state now (either the
@@ -2600,6 +3097,10 @@ function SettlementDialog({
     (Number(grossSales) || 0)
     - (Number(commissionAmount) || 0)
     - (Number(deductionAmount) || 0);
+  /** Received now — the whole net unless the operator typed an amount. */
+  const receivedText = received ?? moneyStr(Math.max(0, netAmount), cur);
+  /** A draft (or a new one) still takes the money that comes with its report. */
+  const reporting = !readOnly && (!editing || editing.status === 'draft');
 
   const consigneeName = useMemo(() => {
     const c = consignments.find(x => x.id === consignmentId);
@@ -2607,13 +3108,17 @@ function SettlementDialog({
     return c.consigneeName ?? consignees.find(v => v.id === c.consigneeId)?.name ?? null;
   }, [consignmentId, consignments, consignees]);
 
-  const save = async (statusOverride?: settlementsApi.SettlementStatus) => {
+  /** draft = save only; pending = report: the sold units leave the
+   *  holder and the net is due to us (plus any money received now). */
+  const save = async (effectiveStatus: 'draft' | 'pending') => {
     if (!consignmentId) { toast.error('Consignment is required'); return; }
     if (!settlementDate) { toast.error('Settlement date is required'); return; }
-    // statusOverride wins so the Draft button can commit as
-    // 'draft' without racing setState with the visible Status
-    // dropdown (edit mode).
-    const effectiveStatus = statusOverride ?? status;
+    if (netAmount < 0) { toast.error('The commission and deductions are more than the sales'); return; }
+    const receivedNow = effectiveStatus === 'pending' ? (Number(receivedText) || 0) : 0;
+    if (receivedNow < 0 || receivedNow > netAmount + 0.005) {
+      toast.error(`${isIn ? 'Paid' : 'Received'} can't be more than the ${fmtMoney(netAmount)} due`);
+      return;
+    }
 
     // Guard: block a settlement that has line-item totals but no
     // Gross Sales entered. Draft saves can still park a zero-gross
@@ -2639,9 +3144,9 @@ function SettlementDialog({
 
     setSaving(true);
     try {
-      // Per-line breakdown — BE bumps parent items' sold_qty when
-      // status='paid'. Only sends rows the operator actually filled
-      // (sold > 0) to keep the payload lean.
+      // Per-line breakdown — on report the server adds each line's sold
+      // to the batch (never past what the holder has). Only rows the
+      // operator filled (sold > 0) are sent.
       const picked = pickedForCheck;
       const lines = picked
         ? picked.items
@@ -2651,23 +3156,6 @@ function SettlementDialog({
             }))
             .filter(l => l.sold > 0)
         : [];
-      // Disposition is a real request field now — BE handles the
-      // Return Stock path (IN movement + stock_qty increment) and
-      // the parent consignment status transition. Only sent when
-      // status='paid' AND there's a remainder to dispose of;
-      // omitted otherwise so draft/pending saves stay purely
-      // recordational.
-      const remaining = picked
-        ? picked.items.reduce((sum, it) => {
-            const qty      = it.receivedQty ?? 0;
-            const prevSold = it.soldQty ?? 0;
-            const thisSold = Number(soldByLine[it.id] ?? '0') || 0;
-            return sum + Math.max(0, qty - prevSold - thisSold);
-          }, 0)
-        : 0;
-      const dispositionToSend = (effectiveStatus === 'paid' && remaining > 0)
-        ? disposition
-        : undefined;
       const req: settlementsApi.ConsignmentSettlementRequest = {
         consignmentId,
         settlementDate,
@@ -2684,15 +3172,14 @@ function SettlementDialog({
         status: effectiveStatus,
         notes: notes.trim() || null,
         lines: lines.length > 0 ? lines : undefined,
-        disposition: dispositionToSend,
+        payment: receivedNow > 0
+          ? { amount: receivedNow, paymentDate: settlementDate, method: receivedMethod, reference: receivedRef.trim() || null }
+          : null,
       };
-      if (editing) {
-        await settlementsApi.update(editing.id, req);
-        toast.success(`Updated ${editing.settlementNo}`);
-      } else {
-        const created = await settlementsApi.create(req);
-        toast.success(`Created ${created.settlementNo}`);
-      }
+      const saved = editing
+        ? await settlementsApi.update(editing.id, req)
+        : await settlementsApi.create(req);
+      toast.success(`${saved.settlementNo}: ${settlementsApi.SETTLEMENT_STATUS_LABELS[saved.status] ?? saved.status}`);
       await onSaved();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Save failed');
@@ -2720,13 +3207,14 @@ function SettlementDialog({
                       ? `Edit ${editing.settlementNo}`
                       : 'New Settlement'}
                 </span>
-                {/* Info icon — hovering surfaces the payout formula
-                    that used to live inline in the description. */}
+                {/* Info icon — hovering surfaces the formula. */}
                 {!readOnly && (
                   <button
                     type="button"
                     className="text-gray-400 hover:text-gray-600 transition"
-                    title="One period's payout to the consignee — net = gross − commission − deductions."
+                    title={isIn
+                      ? "The vendor's units we sold. Net due to the vendor = gross − our commission − deductions."
+                      : "The holder's sales for a period. Net due to us = gross − the holder's commission − deductions."}
                     aria-label="Settlement formula info"
                   >
                     <Info className="h-3.5 w-3.5" />
@@ -2738,7 +3226,7 @@ function SettlementDialog({
                   ? `Viewing ${editing.settlementNo}`
                   : editing
                     ? `Editing ${editing.settlementNo}`
-                    : 'New settlement — net = gross minus commission minus deductions.'}
+                    : "New settlement — net due to us = gross minus the holder's commission minus deductions."}
               </DialogDescription>
             </div>
           </div>
@@ -2762,22 +3250,18 @@ function SettlementDialog({
             >
               <option value="">Select consignment…</option>
               {consignments
-                // Hide fully-settled consignments — they've either
-                // been closed via Return Stock or fully paid down,
-                // so no further settlements should attach. The
-                // 'cancelled' branch is filtered here too (dead
-                // records). Edit mode keeps the current row
-                // visible even if it's now settled — the operator
-                // is looking at that exact settlement.
-                .filter(c => c.status !== 'settled' && c.status !== 'cancelled'
-                  || c.id === consignmentId)
+                // Only an active batch has stock with its holder to
+                // report sales on — a transfer has nothing to settle.
+                // Edit / View keep the settlement's own batch listed
+                // whatever its state.
+                .filter(c => (c.status === 'active' && consignmentsApi.flowOf(c) !== 'transfer') || c.id === consignmentId)
                 .map(c =>
                 <option key={c.id} value={c.id}>
-                  {c.consignmentNo} — {c.consigneeName ?? 'Unknown consignee'}
+                  {c.consignmentNo} · {consignmentsApi.FLOW_LABELS[consignmentsApi.flowOf(c)]} — {c.consigneeName ?? 'Unknown holder'}
                 </option>)}
             </DropdownSelect>
             {consigneeName && (
-              <div className="text-[10px] text-gray-500">Consignee: <span className="font-medium text-gray-700">{consigneeName}</span></div>
+              <div className="text-[10px] text-gray-500">{isIn ? 'Vendor' : 'Holder'}: <span className="font-medium text-gray-700">{consigneeName}</span></div>
             )}
           </div>
 
@@ -2785,21 +3269,14 @@ function SettlementDialog({
             <Label className="text-xs">Settlement date <span className="text-red-500">*</span></Label>
             <DateInput value={settlementDate} onChange={v => setSettlementDate(v ?? '')} className="h-9 w-full" />
           </div>
-          {/* Status dropdown lives on Edit only. Create uses the
-              primary Create button (→ paid) or the Save-as-Draft
-              button in the top bar (→ draft) — no manual status
-              pick needed at creation. */}
           {editing && (
             <div className="space-y-1">
               <Label className="text-xs">Status</Label>
-              <DropdownSelect
-                value={status}
-                onChange={e => setStatus(e.target.value as settlementsApi.SettlementStatus)}
-                className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm"
-              >
-                {(Object.keys(settlementsApi.SETTLEMENT_STATUS_LABELS) as settlementsApi.SettlementStatus[]).map(k =>
-                  <option key={k} value={k}>{settlementsApi.SETTLEMENT_STATUS_LABELS[k]}</option>)}
-              </DropdownSelect>
+              <div className="h-9 flex items-center">
+                <Badge variant="outline" className={SETTLE_TONE[editing.status]}>
+                  {settlementsApi.SETTLEMENT_STATUS_LABELS[editing.status] ?? editing.status}
+                </Badge>
+              </div>
             </div>
           )}
           <div className="space-y-1">
@@ -2809,7 +3286,7 @@ function SettlementDialog({
               className="h-9 text-right tabular-nums" />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">Commission (kept by us)</Label>
+            <Label className="text-xs">{isIn ? 'Commission (ours)' : 'Commission (kept by holder)'}</Label>
             <Input type="number" min={0} step={moneyStep} value={commissionAmount}
               onChange={e => setCommissionAmount(e.target.value)}
               className="h-9 text-right tabular-nums" />
@@ -2821,8 +3298,8 @@ function SettlementDialog({
               className="h-9 text-right tabular-nums" />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">Net owed to consignee</Label>
-            <div className="h-9 rounded-md border border-input bg-gray-50 px-2 flex items-center justify-end text-lg font-bold text-emerald-700 tabular-nums">
+            <Label className="text-xs">{isIn ? 'Net due to vendor' : 'Net due to us'}</Label>
+            <div className={`h-9 rounded-md border border-input bg-gray-50 px-2 flex items-center justify-end text-lg font-bold tabular-nums ${isIn ? 'text-violet-700' : 'text-emerald-700'}`}>
               {fmtMoney(netAmount < 0 ? 0 : netAmount)}
             </div>
           </div>
@@ -2848,7 +3325,8 @@ function SettlementDialog({
             // for anyone opening the dialog before the migration
             // hits their instance.
             const prevSold  = Math.min(qty, it.soldQty ?? 0);
-            const available = Math.max(0, qty - prevSold);
+            // What the holder still has — returns and write-offs out.
+            const available = Math.max(0, it.remainingQty ?? (qty - prevSold));
             const soldRaw = soldByLine[it.id] ?? '0';
             const sold = Number(soldRaw) || 0;
             const price = it.sellingPrice ?? 0;
@@ -2875,7 +3353,9 @@ function SettlementDialog({
                         <span title="Units already sold on prior settlements">Prev</span>
                       </TableHead>
                       <TableHead className="text-right w-16">
-                        <span title="Available = Qty − Prev Sold. Cap for the Sold input on this settlement.">Avail</span>
+                        <span title={isIn
+                          ? "What is still with us. Sold on this settlement can't go above it."
+                          : "What the holder still has. Sold on this settlement can't go above it."}>Avail</span>
                       </TableHead>
                       <TableHead className="text-right w-28">Sold</TableHead>
                       <TableHead className="text-right w-24">Retail</TableHead>
@@ -2886,14 +3366,12 @@ function SettlementDialog({
                   </TableHeader>
                   <TableBody>
                     {rows.map(r => {
-                      // Cap at Qty (not Avail) so the operator can
-                      // always type — including on legacy consignments
-                      // where Prev Sold happens to equal Qty from the
-                      // old single-shot save default. Red border still
-                      // fires when Sold > Avail so overselling past
-                      // what prior settlements counted stays visible
-                      // instead of silently blocked.
-                      const over = r.sold > r.available;
+                      // Sold is capped at what the holder has — the
+                      // server refuses more. A reported settlement's
+                      // own sold is already out of Avail, so it is shown
+                      // locked rather than checked against it.
+                      const locked = !!editing && editing.status !== 'draft';
+                      const over = !locked && r.sold > r.available;
                       return (
                         <TableRow key={r.idx}>
                           <TableCell className="tabular-nums text-xs">{r.idx + 1}</TableCell>
@@ -2907,7 +3385,7 @@ function SettlementDialog({
                             <Input
                               type="number"
                               min={0}
-                              max={r.qty}
+                              max={r.available}
                               value={r.soldRaw}
                               // Sold is read-only on Edit — the
                               // settlement's soldQty bumps already
@@ -2917,26 +3395,19 @@ function SettlementDialog({
                               // editing.lineBreakdown via the init
                               // effect so operators still SEE what
                               // was settled.
-                              disabled={!!editing}
+                              disabled={locked}
                               onChange={e => {
                                 const v = Number(e.target.value) || 0;
-                                // Clamp at the initial Qty (hard cap
-                                // — never oversell what was consigned).
-                                // Between Avail and Qty is allowed but
-                                // flagged: the operator has explicitly
-                                // signalled a correction.
-                                const clamped = Math.max(0, Math.min(v, r.qty));
+                                const clamped = Math.max(0, Math.min(v, r.available));
                                 setSoldByLine(prev => ({
                                   ...prev,
                                   [r.it.id]: String(clamped),
                                 }));
                               }}
-                              className={`h-7 text-xs text-right tabular-nums ${over ? 'border-amber-400' : ''} disabled:opacity-60 disabled:cursor-not-allowed`}
-                              title={editing
-                                ? 'Sold values are locked once the settlement is created — post-hoc changes would drift from the parent consignment_items.sold_qty accumulator.'
-                                : (over
-                                  ? `Sold > Available (${r.available}). Prior settlements had already counted ${r.prevSold} on this line — override only if you're correcting them.`
-                                  : undefined)}
+                              className={`h-7 text-xs text-right tabular-nums ${over ? 'border-red-400' : ''} disabled:opacity-60 disabled:cursor-not-allowed`}
+                              title={locked
+                                ? 'Reported — cancel the settlement and report again to change it.'
+                                : (over ? (isIn ? `More than the ${r.available} still with us.` : `More than the ${r.available} the holder has.`) : undefined)}
                             />
                           </TableCell>
                           <TableCell className="text-right tabular-nums text-xs">{fmtMoney(r.price)}</TableCell>
@@ -2954,7 +3425,7 @@ function SettlementDialog({
                   </TableBody>
                 </ListTable>
               </div>
-              <div className="flex items-center justify-end">
+              <div className={`flex items-center justify-end ${readOnly ? 'hidden' : ''}`}>
                 <Button
                   type="button"
                   variant="outline"
@@ -2973,75 +3444,50 @@ function SettlementDialog({
           );
         })()}
 
-        {/* Purpose of Settlement — surfaces when status='paid' AND
-            any units are still unsold. "Unsold" = the residual
-            volume after (a) what prior paid settlements already
-            counted (soldQty on each line) and (b) what this
-            settlement itself is settling (soldByLine input). Phase
-            3 will wire the stock IN + consignment.status
-            transition on Return; today the choice is captured in
-            the notes field for the audit trail. */}
-        {(() => {
-          if (status !== 'paid') return null;
-          const picked = consignments.find(x => x.id === consignmentId);
-          if (!picked) return null;
-          const remaining = picked.items.reduce((sum, it) => {
-            const qty      = it.receivedQty ?? 0;
-            const prevSold = it.soldQty ?? 0;
-            const thisSold = Number(soldByLine[it.id] ?? '0') || 0;
-            return sum + Math.max(0, qty - prevSold - thisSold);
-          }, 0);
-          if (remaining <= 0) return null;
-          return (
-            <div className="space-y-1 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-md">
-              <Label className="text-xs font-semibold text-amber-900">
-                {remaining.toLocaleString('en-US')} unit{remaining === 1 ? '' : 's'} unsold — how do you settle the remainder?
-              </Label>
-              <div className="flex flex-col gap-1.5 mt-1">
-                <label className="flex items-start gap-2 text-xs cursor-pointer">
-                  <input
-                    type="radio"
-                    name="settlement-disposition"
-                    value="partial"
-                    checked={disposition === 'partial'}
-                    onChange={() => setDisposition('partial')}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <strong>Partial</strong> — leave the remainder on the consignment for the next settlement round. Consignment stays open.
-                  </span>
-                </label>
-                <label className="flex items-start gap-2 text-xs cursor-pointer">
-                  <input
-                    type="radio"
-                    name="settlement-disposition"
-                    value="return"
-                    checked={disposition === 'return'}
-                    onChange={() => setDisposition('return')}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <strong>Return Stock</strong> — consignee returns the {remaining.toLocaleString('en-US')} unsold unit{remaining === 1 ? '' : 's'} back to us. Consignment closes after this settlement.
-                  </span>
-                </label>
-              </div>
+        {/* Money the holder hands over with the report. Unsold units
+            stay with the holder — returns and closing the batch are on
+            the consignment's View. */}
+        {reporting && (
+          <div className="mt-4 rounded-md border p-3 space-y-2">
+            <Label className="text-xs font-semibold">{isIn ? 'Paid now' : 'Received now'}</Label>
+            <div className="grid grid-cols-3 gap-3">
+              <Input type="number" min={0} step={moneyStep} value={receivedText}
+                onChange={e => setReceived(e.target.value)}
+                className="h-9 text-right tabular-nums" aria-label={isIn ? 'Amount paid' : 'Amount received'} />
+              <DropdownSelect
+                value={receivedMethod}
+                onChange={e => setReceivedMethod(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm"
+                aria-label="Payment method"
+              >
+                {PAYMENT_METHODS.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
+              </DropdownSelect>
+              <Input value={receivedRef} onChange={e => setReceivedRef(e.target.value)}
+                placeholder="Reference (optional)" maxLength={120} className="h-9" />
             </div>
-          );
-        })()}
+            <p className="text-[11px] text-gray-500">{isIn ? 'Enter 0 to pay the vendor later.' : 'Enter 0 if the holder pays later.'}</p>
+          </div>
+        )}
 
         <div className="space-y-1 mt-3">
           <Label className="text-xs">Notes</Label>
           <Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)}
-            placeholder="Optional context for the payout" />
+            placeholder="Optional" />
         </div>
 
         </div>{/* end space-y-4 inside fieldset */}
         </fieldset>
+        {/* Payments sit outside the disabled fieldset so Void works in View. */}
+        {editing && editing.status !== 'draft' && (
+          <SettlementPayments s={editing}
+            canVoid={!!onChanged && canUpdate('consignment')}
+            onChanged={async () => { await onChanged?.(); }} />
+        )}
         </div>{/* end scrolling body */}
 
         {/* Actions in a DialogFooter under the scrolling body.
-            readOnly: [Print, Close] · Edit: [Cancel, Save]
-            Create: [Cancel, Save as Draft, Create]. */}
+            readOnly: [Print, (Cancel settlement), (Record payment), Close]
+            Edit (draft): [Cancel, Save, Report] · Create: [Cancel, Save as Draft, Create]. */}
         <DialogFooter className="px-6 py-4 border-t shrink-0">
           {readOnly && editing && (
             <Button variant="outline" className="sm:mr-auto"
@@ -3050,27 +3496,439 @@ function SettlementDialog({
             </Button>
           )}
           {readOnly ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
+            <>
+              {editing && onChanged && canUpdate('consignment') && editing.status === 'pending'
+                && (editing.paidAmount ?? 0) === 0 && (
+                <Button variant="outline" disabled={acting} onClick={async () => {
+                  if (!(await confirm({
+                    title: `Cancel ${editing.settlementNo}?`,
+                    message: isIn
+                      ? 'Its sold units count as still with us, and nothing is due on it any more.'
+                      : 'Its sold units go back to the holder, and nothing is due on it any more.',
+                    confirmLabel: 'Cancel settlement',
+                    variant: 'destructive',
+                  }))) return;
+                  setActing(true);
+                  try {
+                    await settlementsApi.update(editing.id, {
+                      consignmentId: editing.consignmentId,
+                      settlementDate: editing.settlementDate,
+                      periodFrom: editing.periodFrom,
+                      periodTo: editing.periodTo,
+                      notes: editing.notes,
+                      status: 'cancelled',
+                    });
+                    toast.success(`Cancelled ${editing.settlementNo}`);
+                    await onChanged();
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Cancel failed');
+                  } finally {
+                    setActing(false);
+                  }
+                }}>
+                  <Ban className="h-4 w-4 mr-1.5" /> Cancel settlement
+                </Button>
+              )}
+              {editing && onChanged && canUpdate('consignment')
+                && (editing.status === 'pending' || editing.status === 'partial') && (
+                <Button onClick={() => setPayOpen(true)} disabled={acting}>
+                  <Wallet className="h-4 w-4 mr-1.5" /> {isIn ? 'Pay vendor' : 'Record payment'}
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </>
           ) : (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
                 Cancel
               </Button>
-              {!editing && (
-                <Button variant="outline" onClick={() => save('draft')} disabled={saving}>
-                  Save as Draft
-                </Button>
-              )}
-              <Button onClick={() => save()} disabled={saving}>
+              <Button variant="outline" onClick={() => save('draft')} disabled={saving}>
+                {editing ? 'Save' : 'Save as Draft'}
+              </Button>
+              {/* Report: the sold units leave the holder, the net is due. */}
+              <Button onClick={() => save('pending')} disabled={saving}>
                 {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
-                {editing ? 'Save' : 'Create'}
+                {editing ? 'Report' : 'Create'}
               </Button>
             </>
           )}
         </DialogFooter>
+
+        {payOpen && editing && (
+          <SettlementPaymentDialog
+            settlement={editing}
+            onOpenChange={setPayOpen}
+            onDone={async () => { setPayOpen(false); await onChanged?.(); }}
+          />
+        )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* v-consignment-out — where a batch stands, its history, held-stock   */
+/* actions, and settlement payments                                    */
+/* ------------------------------------------------------------------ */
+
+/** View mode of a batch: what the holder has, what sold and what is still
+ *  owed, then everything that happened to its stock. */
+function ConsignmentStanding({ c, history, itemById }: {
+  c: consignmentsApi.Consignment;
+  history: consignmentsApi.ConsignmentMovement[] | null;
+  itemById: Map<string, itemsApi.Item>;
+}) {
+  const { formatDate } = useDateFormat();
+  const cur = consCurrencyOf(c.currency);
+  const flow = consignmentsApi.flowOf(c);
+  const isIn = flow === 'in';
+  // A transfer carries no money — its history is the whole story.
+  const s = flow === 'transfer' ? null : c.summary;
+  const kindLabel = (k: consignmentsApi.MovementKind) =>
+    isIn && k === 'return' ? 'Returned to vendor' : consignmentsApi.MOVEMENT_KIND_LABELS[k] ?? k;
+  const cell = (label: string, value: string, tone = 'text-gray-900') => (
+    <div className="rounded-md border bg-gray-50 px-3 py-2">
+      <div className="text-[11px] text-gray-500">{label}</div>
+      <div className={`text-sm font-semibold tabular-nums ${tone}`}>{value}</div>
+    </div>
+  );
+  return (
+    <div className="mt-4 space-y-3">
+      {s && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {cell(isIn ? 'With us' : 'Held by holder', formatNumber(s.heldQty))}
+          {cell('Sold', formatNumber(s.soldQty))}
+          {cell('Sales', formatCurrencyAmount(s.salesAmount, cur))}
+          {cell(isIn ? 'Commission (ours)' : "Holder's commission", formatCurrencyAmount(s.commission, cur))}
+          {cell(isIn ? 'Due to vendor' : 'Net due', formatCurrencyAmount(s.netDue, cur), 'text-emerald-700')}
+          {cell('Paid', formatCurrencyAmount(s.paidAmount, cur))}
+          {cell('Outstanding', formatCurrencyAmount(s.outstanding, cur), s.overdue ? 'text-red-600' : 'text-amber-700')}
+          {cell('Settle by', c.endDate ? formatDate(c.endDate) : '—', s.overdue ? 'text-red-600' : 'text-gray-900')}
+        </div>
+      )}
+      <div className="space-y-1">
+        <Label className="text-xs font-semibold">History</Label>
+        {history == null ? (
+          <div className="text-xs text-gray-400 flex items-center gap-1.5"><Loader2 className="h-3 w-3 animate-spin" /> Loading…</div>
+        ) : history.length === 0 ? (
+          <div className="text-xs text-gray-400">Nothing has moved yet.</div>
+        ) : (
+          <div className="border rounded-md overflow-x-auto">
+            <ListTable className="max-h-64">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-28">Date</TableHead>
+                  <TableHead className="w-32">What</TableHead>
+                  <TableHead>Item</TableHead>
+                  <TableHead className="text-right w-20">Qty</TableHead>
+                  <TableHead>Ref / note</TableHead>
+                  <TableHead className="w-32">By</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {history.map(m => (
+                  <TableRow key={m.id}>
+                    <TableCell className="text-xs text-gray-600">{formatDate(m.movementDate)}</TableCell>
+                    <TableCell className="text-xs">{kindLabel(m.kind)}</TableCell>
+                    <TableCell className="text-xs">{m.itemName ?? (m.stockItemId ? itemById.get(m.stockItemId)?.name : null) ?? '—'}</TableCell>
+                    <TableCell className={`text-right tabular-nums text-xs font-medium ${m.qty > 0 ? 'text-emerald-700' : m.qty < 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                      {m.qty > 0 ? '+' : ''}{formatNumber(m.qty)}
+                    </TableCell>
+                    <TableCell className="text-xs text-gray-600">{[m.referenceNo, m.notes].filter(Boolean).join(' · ') || '—'}</TableCell>
+                    <TableCell className="text-xs text-gray-600">{m.createdByName ?? '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </ListTable>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const HELD_KINDS: { key: consignmentsApi.HeldStockKind; label: string; hint: string }[] = [
+  { key: 'return',  label: 'Return',  hint: 'The units come back to the warehouse.' },
+  { key: 'damaged', label: 'Damaged', hint: "Written off — they don't come back." },
+  { key: 'lost',    label: 'Lost',    hint: "Written off — they don't come back." },
+  { key: 'count',   label: 'Count',   hint: 'Enter what the holder has; the difference is written off or added.' },
+];
+
+/** In: the vendor's unsold units go back to them — nothing else. */
+const IN_HELD_KINDS: typeof HELD_KINDS = [
+  { key: 'return', label: 'Return', hint: 'The units leave the warehouse and go back to the vendor.' },
+];
+
+/** Something happened to what the holder has: a return, damage, a loss,
+ *  or a count. One kind at a time, any number of lines. */
+function HeldStockDialog({ consignment, itemById, onOpenChange, onDone }: {
+  consignment: consignmentsApi.Consignment;
+  itemById: Map<string, itemsApi.Item>;
+  onOpenChange: (v: boolean) => void;
+  onDone: () => Promise<void> | void;
+}) {
+  const [kind, setKind] = useState<consignmentsApi.HeldStockKind>('return');
+  const [date, setDate] = useState(() => formatLocalDate(new Date(), 'yyyy-MM-dd'));
+  const [notes, setNotes] = useState('');
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const lines = consignment.items;
+  // v-consignment-flows — a vendor's units (In) can only go back to the vendor.
+  const isIn = consignmentsApi.flowOf(consignment) === 'in';
+  const kinds = isIn ? IN_HELD_KINDS : HELD_KINDS;
+  // A count starts from what the books say the holder has.
+  useEffect(() => {
+    const seed: Record<string, string> = {};
+    if (kind === 'count') for (const it of lines) seed[it.id] = String(Math.max(0, it.remainingQty ?? 0));
+    setQty(seed);
+  }, [kind, lines]);
+  const hint = kinds.find(k => k.key === kind)?.hint;
+
+  const save = async () => {
+    const out: { consignmentItemId: string; qty: number }[] = [];
+    for (const it of lines) {
+      const raw = qty[it.id];
+      if (raw == null || raw === '') continue;
+      const n = Number(raw) || 0;
+      const holds = Math.max(0, it.remainingQty ?? 0);
+      const name = itemById.get(it.stockItemId)?.name ?? 'Item';
+      if (n < 0) { toast.error(`"${name}": can't be below 0`); return; }
+      if (kind !== 'count' && n > holds) { toast.error(isIn ? `"${name}": ${holds} left with us` : `"${name}": the holder has ${holds}`); return; }
+      if (kind !== 'count' && n === 0) continue;
+      out.push({ consignmentItemId: it.id, qty: n });
+    }
+    if (out.length === 0) { toast.error('Enter a quantity on at least one line'); return; }
+    setSaving(true);
+    try {
+      await consignmentsApi.recordStock(consignment.id, { kind, date, notes: notes.trim() || null, lines: out });
+      toast.success(`${kinds.find(k => k.key === kind)?.label} recorded on ${consignment.consignmentNo}`);
+      await onDone();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{isIn ? 'Return to vendor' : 'Return / adjust'} — {consignment.consignmentNo}</DialogTitle>
+          <DialogDescription>{consignment.consigneeName ?? ''}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {kinds.length > 1 && (
+              <Segmented<consignmentsApi.HeldStockKind> label="What happened" value={kind} onChange={setKind}
+                options={kinds.map(k => ({ key: k.key, label: k.label }))} />
+            )}
+            <DateInput value={date} onChange={v => setDate(v ?? '')} className="h-9 w-40" />
+          </div>
+          {hint && <p className="text-[11px] text-gray-500">{hint}</p>}
+          <div className="border rounded-md overflow-x-auto">
+            <ListTable className="max-h-[50vh]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead className="text-right w-24">{isIn ? 'With us' : 'Holder has'}</TableHead>
+                  <TableHead className="text-right w-32">{kind === 'count' ? 'Counted' : 'Qty'}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {lines.map(it => {
+                  const holds = Math.max(0, it.remainingQty ?? 0);
+                  const n = Number(qty[it.id] ?? '') || 0;
+                  const over = kind !== 'count' && n > holds;
+                  return (
+                    <TableRow key={it.id}>
+                      <TableCell className="text-sm">{itemById.get(it.stockItemId)?.name ?? '—'}</TableCell>
+                      <TableCell className="text-right tabular-nums text-sm">{formatNumber(holds)}</TableCell>
+                      <TableCell>
+                        <Input type="number" min={0} max={kind === 'count' ? undefined : holds}
+                          value={qty[it.id] ?? ''}
+                          placeholder="0"
+                          disabled={kind !== 'count' && holds === 0}
+                          onChange={e => setQty(p => ({ ...p, [it.id]: e.target.value }))}
+                          className={`h-8 text-right tabular-nums ${over ? 'border-red-400' : ''}`} />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </ListTable>
+          </div>
+          <Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Note (optional)" />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+          <Button onClick={save} disabled={saving}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+            Record
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Money received from the holder against a reported settlement. */
+function SettlementPaymentDialog({ settlement, onOpenChange, onDone }: {
+  settlement: settlementsApi.ConsignmentSettlement;
+  onOpenChange: (v: boolean) => void;
+  onDone: () => Promise<void> | void;
+}) {
+  const cur = consCurrencyOf(settlement.currency);
+  /** In: we pay the vendor. */
+  const isIn = settlement.flow === 'in';
+  const balance = settlement.balance
+    ?? Math.max(0, (settlement.netAmount ?? 0) - (settlement.paidAmount ?? 0));
+  const [amount, setAmount] = useState(() => moneyStr(balance, cur));
+  const [date, setDate] = useState(() => formatLocalDate(new Date(), 'yyyy-MM-dd'));
+  const [method, setMethod] = useState('cash');
+  const [reference, setReference] = useState('');
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    const n = Number(amount) || 0;
+    if (n <= 0) { toast.error('Enter an amount'); return; }
+    if (n > balance + 0.005) { toast.error(`More than the ${formatCurrencyAmount(balance, cur)} still due`); return; }
+    setSaving(true);
+    try {
+      await settlementsApi.addPayment(settlement.id, {
+        amount: n, paymentDate: date || null, method, reference: reference.trim() || null,
+      });
+      toast.success(`${isIn ? 'Paid' : 'Recorded'} ${formatCurrencyAmount(n, cur)} on ${settlement.settlementNo}`);
+      await onDone();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{isIn ? 'Pay vendor' : 'Record payment'}</DialogTitle>
+          <DialogDescription>
+            {settlement.settlementNo}{settlement.consigneeName ? ` · ${settlement.consigneeName}` : ''} · {formatCurrencyAmount(balance, cur)} due
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div className="space-y-1">
+            <Label className="text-xs">Amount</Label>
+            <Input type="number" min={0} step={isWholeUnitCurrency(cur) ? '1' : '0.01'} value={amount}
+              onChange={e => setAmount(e.target.value)} className="h-9 text-right tabular-nums" autoFocus />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Date</Label>
+              <DateInput value={date} onChange={v => setDate(v ?? '')} className="h-9 w-full" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Method</Label>
+              <DropdownSelect value={method} onChange={e => setMethod(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
+                {PAYMENT_METHODS.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
+              </DropdownSelect>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Reference</Label>
+            <Input value={reference} onChange={e => setReference(e.target.value)} maxLength={120}
+              placeholder="Optional" className="h-9" />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+          <Button onClick={save} disabled={saving}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+            Record
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** A reported settlement's money: due, paid, balance, and each payment
+ *  (a mistaken one can be voided — it then stops counting). */
+function SettlementPayments({ s, canVoid, onChanged }: {
+  s: settlementsApi.ConsignmentSettlement;
+  canVoid: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const { formatDate } = useDateFormat();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState<string | null>(null);
+  const cur = consCurrencyOf(s.currency);
+  const fmt = (n: number | null | undefined) => formatCurrencyAmount(n ?? 0, cur);
+  const payments = s.payments ?? [];
+  const voidOne = async (p: settlementsApi.SettlementPayment) => {
+    if (!(await confirm({
+      title: `Void ${fmt(p.amount)}?`,
+      message: 'It stops counting toward this settlement and leaves Cash Flow.',
+      confirmLabel: 'Void',
+      variant: 'destructive',
+    }))) return;
+    setBusy(p.id);
+    try {
+      await settlementsApi.voidPayment(s.id, p.id);
+      toast.success('Payment voided');
+      await onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Void failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="mt-4 space-y-2">
+      <div className="flex flex-wrap items-center gap-4 text-sm">
+        <Label className="text-xs font-semibold">Payments</Label>
+        <span className="text-gray-500">Due <span className="font-semibold text-gray-900 tabular-nums">{fmt(s.netAmount)}</span></span>
+        <span className="text-gray-500">Paid <span className="font-semibold text-emerald-700 tabular-nums">{fmt(s.paidAmount)}</span></span>
+        <span className="text-gray-500">Balance <span className="font-semibold text-amber-700 tabular-nums">{fmt(s.balance)}</span></span>
+      </div>
+      {payments.length === 0 ? (
+        <div className="text-xs text-gray-400">No payment yet.</div>
+      ) : (
+        <div className="border rounded-md overflow-x-auto">
+          <ListTable>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-28">Date</TableHead>
+                <TableHead className="w-24">Method</TableHead>
+                <TableHead>Reference</TableHead>
+                <TableHead className="text-right w-28">Amount</TableHead>
+                <TableHead className="w-20"></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {payments.map(p => (
+                <TableRow key={p.id} className={p.voidedAt ? 'opacity-60' : undefined}>
+                  <TableCell className="text-xs">{formatDate(p.paymentDate)}</TableCell>
+                  <TableCell className="text-xs">{paymentMethodLabel(p.method) || '—'}</TableCell>
+                  <TableCell className="text-xs text-gray-600">{p.reference ?? p.notes ?? '—'}</TableCell>
+                  <TableCell className={`text-right tabular-nums text-xs font-medium ${p.voidedAt ? 'line-through' : ''}`}>{fmt(p.amount)}</TableCell>
+                  <TableCell className="text-right">
+                    {p.voidedAt ? (
+                      <Badge variant="outline" className={statusBadgeClass('void')}>Void</Badge>
+                    ) : canVoid ? (
+                      <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50"
+                        disabled={busy === p.id} onClick={() => voidOne(p)}>
+                        {busy === p.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Void'}
+                      </Button>
+                    ) : null}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </ListTable>
+        </div>
+      )}
+    </div>
   );
 }

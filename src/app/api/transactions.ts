@@ -55,7 +55,7 @@ export interface ListParams {
   /** Pass either {@link type} (IN/OUT) or {@link direction} (in/out). */
   type?: 'IN' | 'OUT';
   direction?: 'in' | 'out';
-  refType?: 'invoice' | 'bill' | 'receipt' | 'cash_advance' | 'internal_transfer';
+  refType?: 'invoice' | 'bill' | 'receipt' | 'cash_advance' | 'internal_transfer' | 'consignment';
   page?: number;
   size?: number;
 }

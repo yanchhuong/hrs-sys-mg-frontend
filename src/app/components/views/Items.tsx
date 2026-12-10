@@ -39,6 +39,7 @@ import { CategoryManagerDialog, type CategoryRename } from '../common/CategoryMa
 import { renamedValue } from '../../utils/categoryOrder';
 import { DocAuditLine } from '../common/DocAuditLine';
 import * as itemsApi from '../../api/items';
+import * as consignmentsApi from '../../api/consignments';
 import * as marketApi from '../../api/marketPrices';
 import { resolveAssetUrl } from '../../api/client';
 import * as warehousesApi from '../../api/warehouses';
@@ -807,7 +808,10 @@ export function Items() {
         })
       : Promise.resolve(true);
   const { t } = useI18n();
-  const { canCreate, canUpdate, canDelete } = useAuth();
+  const { canCreate, canUpdate, canDelete, isModuleAvailable } = useAuth();
+  /** Units out with consignment holders, per item — still ours, not on
+   *  the shelf. Empty when Consignment is off or the call is refused. */
+  const [heldById, setHeldById] = useState<Map<string, number>>(() => new Map());
   const canAdd = canCreate('stock');
   const canEdit = canUpdate('stock');
   const canRemove = canDelete('stock');
@@ -978,6 +982,11 @@ export function Items() {
   const load = async () => {
     setLoading(true);
     setLoadError(null);
+    if (isModuleAvailable('consignment')) {
+      consignmentsApi.held()
+        .then(list => setHeldById(new Map(list.map(h => [h.stockItemId, Number(h.heldQty) || 0]))))
+        .catch(() => setHeldById(new Map()));
+    }
     const params = {
       q: search.trim() || undefined,
       warehouseId: warehouseFilter || undefined,
@@ -2264,6 +2273,12 @@ export function Items() {
                           ) : (
                           <span className="inline-flex items-center gap-1.5 justify-end">
                             <span>{onHand.toLocaleString('en-US', { maximumFractionDigits: 3 })}</span>
+                            {(heldById.get(it.id) ?? 0) > 0 && (
+                              <span className="text-[11px] font-normal text-teal-700"
+                                title="Out with consignment holders — still ours, not on the shelf">
+                                +{(heldById.get(it.id) ?? 0).toLocaleString('en-US', { maximumFractionDigits: 3 })} consigned
+                              </span>
+                            )}
                             {canReceive && (
                               <ReceiveStockPopover
                                 item={it}
