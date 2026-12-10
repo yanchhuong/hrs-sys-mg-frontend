@@ -61,6 +61,7 @@ import { downloadAttendanceTemplate } from '../../utils/attendanceTemplate';
 import { parseAttendanceExcel } from '../../utils/attendanceParser';
 import { fetchScanRule } from '../../utils/scanRule';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { parseDeviceRemark, REMARK_METHODS } from '../common/deviceModality';
 
 type ViewMode = 'daily' | 'monthly';
 type FilterTab = 'all' | 'no_checkin' | 'no_checkout' | 'late' | 'early_leave' | 'absent' | 'present' | 'leave' | 'exception';
@@ -1125,16 +1126,16 @@ export function Attendance({ onNavigate }: Props = {}) {
     }
     // Multi-token wildcard search across name, Khmer name, empNo, phone,
     // department, and device — matches the Employees page convention plus
-    // the fingerprint-device label parsed from `notes` ("fingerprint:Lobby"
-    // → "Lobby"), so admins can slice the roster by terminal too.
+    // the device label parsed from `notes` ("face:Lobby" → "Lobby face"),
+    // so admins can slice the roster by terminal or scan method too.
     const tokens = dailySearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (tokens.length > 0) {
       records = records.filter(r => {
         const emp = findEmp(r.employeeId);
         const note = r.notes ?? '';
-        const device = note.startsWith('fingerprint:')
-          ? note.slice('fingerprint:'.length)
-          : (note === 'fingerprint' ? 'fingerprint' : '');
+        // "face:Lobby" → "Lobby face": search by terminal or by method.
+        const remark = parseDeviceRemark(note);
+        const device = remark ? `${remark.device} ${remark.method}`.trim() : '';
         const hay = [
           emp?.name,
           emp?.khmerName,
@@ -1325,9 +1326,9 @@ export function Attendance({ onNavigate }: Props = {}) {
       rows = rows.filter(r => {
         const emp = findEmp(r.employeeId);
         const note = r.notes ?? '';
-        const device = note.startsWith('fingerprint:')
-          ? note.slice('fingerprint:'.length)
-          : (note === 'fingerprint' ? 'fingerprint' : '');
+        // "face:Lobby" → "Lobby face": search by terminal or by method.
+        const remark = parseDeviceRemark(note);
+        const device = remark ? `${remark.device} ${remark.method}`.trim() : '';
         const hay = [
           emp?.name, emp?.khmerName, emp?.id, emp?.empNo,
           emp?.contactNumber, deptName(emp?.department), device,
@@ -1344,15 +1345,15 @@ export function Attendance({ onNavigate }: Props = {}) {
       kind: 'Morning In' | 'Morning Out' | 'Noon In' | 'Noon Out';
       direction: 'in' | 'out';
       device: string;
+      /** fingerprint | face | card | palm | password | camera ('' = not a device scan) */
+      method: string;
       notes?: string;
     };
     const events: ScanEvent[] = [];
     for (const r of rows) {
-      const note = r.notes ?? '';
-      const isFp = note === 'fingerprint' || note.startsWith('fingerprint:');
-      const device = isFp
-        ? (note.startsWith('fingerprint:') ? note.slice('fingerprint:'.length) : 'Fingerprint')
-        : '';
+      const remark = parseDeviceRemark(r.notes);
+      const device = remark ? (remark.device || remark.label) : '';
+      const method = remark?.method ?? '';
       const push = (
         time: string | undefined,
         kind: ScanEvent['kind'],
@@ -1367,6 +1368,7 @@ export function Attendance({ onNavigate }: Props = {}) {
           kind,
           direction,
           device,
+          method,
           notes: r.notes,
         });
       };
@@ -2627,27 +2629,27 @@ export function Attendance({ onNavigate }: Props = {}) {
                           <TableCell>{getStatusBadge(displayStatus)}</TableCell>
                           <TableCell>
                             {(() => {
-                              // Notes set by the fingerprint sync follow the
-                              // shape "fingerprint" or "fingerprint:<DeviceName>"
-                              // (e.g. "fingerprint:We-Cafe"). Render the device
-                              // name so admins can trace which terminal
-                              // captured the latest punch of the day.
+                              // Notes the device sync writes read "<method>:<device>"
+                              // ("face:Front Door", "fingerprint:We-Cafe", or just
+                              // "fingerprint"): show how and where the latest punch
+                              // of the day was captured.
                               const note = record.notes ?? '';
-                              const isFp = note === 'fingerprint' || note.startsWith('fingerprint:');
-                              if (!isFp) {
+                              const remark = parseDeviceRemark(note);
+                              if (!remark) {
                                 return <p className="text-xs text-gray-500 max-w-[150px] truncate">{note || '-'}</p>;
                               }
-                              const deviceLabel = note.startsWith('fingerprint:') ? note.slice('fingerprint:'.length) : '';
+                              const I = remark.Icon;
                               return (
                                 <p
-                                  className="text-xs text-gray-500 max-w-[200px] truncate"
-                                  title={deviceLabel ? `Captured by ${deviceLabel}` : 'Captured by fingerprint sync'}
+                                  className="flex items-center gap-1 text-xs text-gray-500 max-w-[200px] truncate"
+                                  title={remark.device ? `${remark.label} scan at ${remark.device}` : `${remark.label} scan`}
                                 >
-                                  fingerprint
-                                  {deviceLabel && (
+                                  <I className="h-3 w-3 shrink-0 text-gray-400" />
+                                  {remark.label.toLowerCase()}
+                                  {remark.device && (
                                     <>
                                       {' · '}
-                                      <span className="text-gray-700">{deviceLabel}</span>
+                                      <span className="truncate text-gray-700">{remark.device}</span>
                                     </>
                                   )}
                                 </p>
@@ -2751,15 +2753,19 @@ export function Attendance({ onNavigate }: Props = {}) {
                               </span>
                             </TableCell>
                             <TableCell>
-                              {ev.device ? (
-                                <span
-                                  className="flex items-center gap-1 text-xs text-gray-700"
-                                  title="Captured by fingerprint sync"
-                                >
-                                  <Fingerprint className="h-3 w-3 text-gray-400" />
-                                  {ev.device}
-                                </span>
-                              ) : (
+                              {ev.device ? (() => {
+                                const m = REMARK_METHODS[ev.method] ?? REMARK_METHODS.fingerprint;
+                                const I = m.Icon;
+                                return (
+                                  <span
+                                    className="flex items-center gap-1 text-xs text-gray-700"
+                                    title={`${m.label} scan`}
+                                  >
+                                    <I className="h-3 w-3 text-gray-400" />
+                                    {ev.device}
+                                  </span>
+                                );
+                              })() : (
                                 <span className="text-xs text-gray-400">-</span>
                               )}
                             </TableCell>

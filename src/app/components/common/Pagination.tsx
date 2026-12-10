@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Button } from '../ui/button';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -53,6 +54,18 @@ export function Pagination({
     return pages;
   };
 
+  // v-pager-reachable — when the buttons slide (narrow screen), keep the
+  // current page in the middle of the row instead of wherever the last
+  // scroll left it.
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    const cur = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (row && cur && row.scrollWidth > row.clientWidth) {
+      row.scrollLeft = cur.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
+    }
+  }, [currentPage, totalPages]);
+
   if (totalPages <= 1) return null;
 
   return (
@@ -72,8 +85,16 @@ export function Pagination({
       {/* v-pagination-slide — same overflow-x-auto + hover-scroll-x
           + shrink-0-child pattern the Items filter strip and Layout
           top bar use. On mobile, the page-number row slides left/right
-          instead of clipping or wrapping to a second line. */}
-      <div className="flex-1 min-w-0 flex items-center justify-end gap-2 overflow-x-auto hover-scroll-x [&>*]:shrink-0">
+          instead of clipping or wrapping to a second line.
+          v-pager-reachable — right-aligned by the first button's auto
+          margin, not justify-end: justify-end pushes an overflowing row
+          out past the LEFT edge, where it cannot be scrolled to (on a
+          phone only "13 ›" showed; ‹, 1 and the current page were gone).
+          relative = the row is the buttons' offsetParent for centring. */}
+      <div
+        ref={rowRef}
+        className="relative flex-1 min-w-0 flex items-center gap-2 overflow-x-auto hover-scroll-x [&>*]:shrink-0 [&>:first-child]:ml-auto"
+      >
         <Button
           variant="outline"
           size="sm"
@@ -86,6 +107,7 @@ export function Pagination({
           <Button
             key={index}
             variant={page === currentPage ? 'default' : 'outline'}
+            aria-current={page === currentPage ? 'page' : undefined}
             size="sm"
             onClick={() => typeof page === 'number' && onPageChange(page)}
             disabled={typeof page !== 'number'}

@@ -17,37 +17,30 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../ui/alert-dialog';
+import { Switch } from '../ui/switch';
 import {
   Fingerprint, Plus, Pencil, Trash2, Wifi, WifiOff, HelpCircle, Zap, Download,
-  Eye, EyeOff, Copy, RefreshCw,
-  ScanFace, CreditCard, Layers, Info,
+  Eye, EyeOff, Copy, RefreshCw, Layers, Info, Dices, Radio,
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import * as devicesApi from '../../api/attendanceDevices';
 import { importFingerprint } from '../../utils/apiClient';
+import { useAuth } from '../../context/AuthContext';
 import { DropdownSelect } from './DropdownSelect';
+import { FALLBACK_TYPES, modalityMeta, newPushToken } from './deviceModality';
+import { DeviceTypesDialog } from './DeviceTypesDialog';
+import { DeviceAgentsPanel, syncSummary } from './DeviceAgentsPanel';
 
 const COMM_TYPES = ['Ethernet', 'RS-232', 'RS-485', 'USB'] as const;
 type CommType = (typeof COMM_TYPES)[number];
 type DeviceStatus = 'connected' | 'disconnected' | 'unknown';
 
-/**
- * Capture modality registered on each terminal. Drives the row icon
- * and the device-type chip — sync protocol on the wire is the same
- * for all of them (ZK push SDK).
- */
-const DEVICE_TYPES = [
-  { value: 'fingerprint', label: 'Fingerprint', Icon: Fingerprint, tone: 'text-blue-600',    bg: 'bg-blue-50' },
-  { value: 'face',        label: 'Face / Camera', Icon: ScanFace,    tone: 'text-violet-600',  bg: 'bg-violet-50' },
-  { value: 'card',        label: 'Card / RFID',  Icon: CreditCard, tone: 'text-amber-600',   bg: 'bg-amber-50' },
-  { value: 'hybrid',      label: 'Hybrid',       Icon: Layers,     tone: 'text-emerald-600', bg: 'bg-emerald-50' },
-] as const;
-type DeviceType = (typeof DEVICE_TYPES)[number]['value'];
+/** device.config keys the dialog edits; any other key is kept as it is. */
+const CONFIG_KEYS = ['transport', 'timeoutMs', 'timezone', 'scheme', 'username', 'password', 'token', 'checkReachable'];
 
-function deviceTypeMeta(t: string | undefined | null) {
-  return DEVICE_TYPES.find(d => d.value === t) ?? DEVICE_TYPES[0];
-}
+/** What the server shows instead of a stored device password; sent back, it keeps the password. */
+const PASSWORD_MASK = '********';
 
 type FormState = {
   id?: string;
@@ -57,16 +50,49 @@ type FormState = {
   commKey: string;
   location: string;
   commType: CommType;
-  deviceType: DeviceType;
+  /** Device-type code. */
+  deviceType: string;
   machineNo: string;
   baudRate: string;
+  enabled: boolean;
+  /** '' = any agent. */
+  agentId: string;
+  /** '' = the type's default. */
+  transport: string;
+  timeoutMs: string;
+  timezone: string;
+  /** Hikvision: '' (type default) | http | https, and the device's admin login. */
+  scheme: string;
+  username: string;
+  password: string;
+  /** Push cameras: the secret in their address, and whether the agent pings them. */
+  token: string;
+  checkReachable: boolean;
+  configRest: Record<string, unknown>;
+  /** 'gateway': its connection and passwords live on the gateway PC; only name, location and on/off change here. */
+  managedBy: string;
 };
 
 const EMPTY: FormState = {
   name: '', ip: '', port: '4370', commKey: '', location: '',
   commType: 'Ethernet', deviceType: 'fingerprint',
   machineNo: '1', baudRate: '115200',
+  enabled: true, agentId: '', transport: '', timeoutMs: '', timezone: '',
+  scheme: '', username: '', password: '', token: '', checkReachable: true, configRest: {},
+  managedBy: 'web',
 };
+
+/** One line from what the agent read off the device. */
+function infoLine(info: Record<string, unknown> | null | undefined): string {
+  if (!info) return '';
+  const parts: string[] = [];
+  if (info.model) parts.push(String(info.model));
+  if (info.serialNumber) parts.push(`SN ${info.serialNumber}`);
+  if (info.firmware) parts.push(String(info.firmware));
+  if (info.users != null) parts.push(`${info.users} users`);
+  if (info.records != null) parts.push(`${info.records} scans stored`);
+  return parts.join(' · ');
+}
 
 function statusBadge(status: string) {
   if (status === 'connected') {
@@ -109,7 +135,12 @@ async function testDeviceReachable(ip: string, port: number): Promise<boolean> {
 }
 
 export function DevicesCard() {
+  const { canCreate, canUpdate, canDelete } = useAuth();
   const [devices, setDevices] = useState<devicesApi.AttendanceDevice[]>([]);
+  const [types, setTypes] = useState<devicesApi.DeviceType[]>(FALLBACK_TYPES);
+  // null = the server has no agent API (pre-V443): Test/Sync use the old paths.
+  const [agents, setAgents] = useState<devicesApi.DeviceAgent[] | null>(null);
+  const [typesOpen, setTypesOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [testingIds, setTestingIds] = useState<Set<string>>(new Set());
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
@@ -164,14 +195,58 @@ export function DevicesCard() {
   const refresh = async () => {
     setLoading(true);
     try {
-      const rows = await devicesApi.list();
-      setDevices(rows);
-    } catch (e) {
-      toast.error(`Failed to load devices: ${e instanceof Error ? e.message : e}`);
+      const [rows, typeRows, agentRows] = await Promise.allSettled([
+        devicesApi.list(), devicesApi.listTypes(), devicesApi.listAgents(),
+      ]);
+      if (rows.status === 'fulfilled') setDevices(rows.value);
+      else toast.error(`Failed to load devices: ${rows.reason instanceof Error ? rows.reason.message : rows.reason}`);
+      setTypes(typeRows.status === 'fulfilled' && typeRows.value.length > 0 ? typeRows.value : FALLBACK_TYPES);
+      setAgents(agentRows.status === 'fulfilled' ? agentRows.value : null);
     } finally {
       setLoading(false);
     }
   };
+
+  const typeOf = (code: string | null | undefined) => types.find(t => t.code === (code || 'fingerprint'));
+
+  /** Name + icon for a device-type code, even one this list doesn't know. */
+  const typeMeta = (code: string | null | undefined) => {
+    const t = typeOf(code);
+    const m = modalityMeta(t?.modality ?? code);
+    return { ...m, label: t?.name ?? code ?? m.label };
+  };
+
+  const agentName = (id: string | null | undefined) => agents?.find(a => a.id === id)?.name;
+
+  const driverOf = (code: string | null | undefined) => typeOf(code)?.driver ?? 'zkteco';
+
+  /**
+   * Where a push camera must send its events: its agent's address plus the
+   * device id and token. Unknown until the device is saved and an agent
+   * listens; ambiguous when several agents could take an unassigned device.
+   */
+  const pushAddress = (deviceId: string | undefined, agentId: string | null | undefined, token: unknown) => {
+    const listening = (agents ?? []).filter(a => a.pushUrl);
+    const agent = agentId ? listening.find(a => a.id === agentId) : listening.length === 1 ? listening[0] : undefined;
+    if (!agent || !deviceId || typeof token !== 'string' || !token) return null;
+    return `${agent.pushUrl}/${deviceId}/${token}`;
+  };
+
+  const copyText = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${what} copied`);
+    } catch {
+      toast.error('Failed to copy — your browser blocked clipboard access');
+    }
+  };
+
+  // False on a server without /device-types: the picker then shows the four built-ins only.
+  const typesApi = !types.some(t => t.id.startsWith('builtin-'));
+
+  // Test / Sync go through an online agent when there is one: it sits on
+  // the device's LAN, the browser and the cloud usually don't.
+  const viaAgent = (agents ?? []).some(a => a.online && a.enabled);
 
   useEffect(() => {
     void refresh();
@@ -184,6 +259,7 @@ export function DevicesCard() {
   };
 
   const openEdit = (d: devicesApi.AttendanceDevice) => {
+    const cfg = d.config ?? {};
     setForm({
       id: d.id,
       name: d.name,
@@ -192,14 +268,68 @@ export function DevicesCard() {
       commKey: d.commKey != null ? String(d.commKey) : '',
       location: d.location ?? '',
       commType: (COMM_TYPES.includes(d.commType as CommType) ? d.commType : 'Ethernet') as CommType,
-      deviceType: ((DEVICE_TYPES.find(t => t.value === d.deviceType)?.value) ?? 'fingerprint') as DeviceType,
+      deviceType: d.deviceType || 'fingerprint',
       machineNo: String(d.machineNo),
       baudRate: d.baudRate != null ? String(d.baudRate) : '115200',
+      enabled: d.enabled !== false,
+      agentId: d.agentId ?? '',
+      transport: cfg.transport != null ? String(cfg.transport) : '',
+      timeoutMs: cfg.timeoutMs != null ? String(cfg.timeoutMs) : '',
+      timezone: cfg.timezone != null ? String(cfg.timezone) : '',
+      scheme: cfg.scheme != null ? String(cfg.scheme) : '',
+      username: cfg.username != null ? String(cfg.username) : '',
+      password: cfg.password != null ? String(cfg.password) : '',
+      token: cfg.token != null ? String(cfg.token) : '',
+      checkReachable: cfg.checkReachable !== false,
+      configRest: Object.fromEntries(Object.entries(cfg).filter(([k]) => !CONFIG_KEYS.includes(k))),
+      managedBy: d.managedBy ?? 'web',
     });
     setDialogOpen(true);
   };
 
+  /**
+   * Picking a type takes its default port (a new device, or one still on
+   * the old type's default), and a push camera gets a token at once.
+   */
+  const pickType = (code: string) => {
+    const next = typeOf(code);
+    setForm(f => {
+      const port = next?.defaultConfig?.port;
+      const oldPort = typeOf(f.deviceType)?.defaultConfig?.port ?? 4370;
+      const takePort = port != null && (!f.id || f.port === String(oldPort));
+      return {
+        ...f,
+        deviceType: code,
+        ...(takePort ? { port: String(port) } : {}),
+        ...(next?.driver === 'push' && !f.token ? { token: newPushToken() } : {}),
+      };
+    });
+  };
+
+  /** A gateway's device: only what the web app may change. */
+  const saveGatewayDevice = async (id: string) => {
+    if (!form.name.trim()) {
+      toast.error('Name is required');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await devicesApi.update(id, { name: form.name.trim(), location: form.location.trim(), enabled: form.enabled });
+      toast.success(`Updated "${form.name.trim()}"`);
+      setDialogOpen(false);
+      await refresh();
+    } catch (e) {
+      toast.error(`Save failed: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = async () => {
+    if (form.id && form.managedBy === 'gateway') {
+      await saveGatewayDevice(form.id);
+      return;
+    }
     const port = Number(form.port);
     const machineNo = Number(form.machineNo);
     if (!form.name.trim() || !form.ip.trim()) {
@@ -214,12 +344,38 @@ export function DevicesCard() {
       toast.error('Machine No must be an integer between 1 and 255');
       return;
     }
-    const isSerial = form.commType === 'RS-232' || form.commType === 'RS-485';
+    const timeoutMs = form.timeoutMs.trim() ? Number(form.timeoutMs) : null;
+    if (timeoutMs != null && (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 120000)) {
+      toast.error('Timeout must be between 500 and 120000 ms');
+      return;
+    }
+    const driver = driverOf(form.deviceType);
+    const config: Record<string, unknown> = { ...form.configRest };
+    if (form.transport && driver === 'zkteco') config.transport = form.transport;
+    if (timeoutMs != null) config.timeoutMs = timeoutMs;
+    if (form.timezone.trim()) config.timezone = form.timezone.trim();
+    if (driver === 'hikvision') {
+      if (!form.password) {
+        toast.error("Enter the device's admin password");
+        return;
+      }
+      if (form.scheme) config.scheme = form.scheme;
+      if (form.username.trim()) config.username = form.username.trim();
+      config.password = form.password;
+    }
+    if (driver === 'push') {
+      config.token = form.token || newPushToken();
+      if (!form.checkReachable) config.checkReachable = false;
+    }
+    const isSerial = driver === 'zkteco' && (form.commType === 'RS-232' || form.commType === 'RS-485');
     const body: devicesApi.DeviceRequest = {
+      config,
+      enabled: form.enabled,
+      ...(agents ? { agentId: form.agentId } : {}),
       name: form.name.trim(),
       ip: form.ip.trim(),
       port,
-      commKey: form.commKey.trim() ? Number(form.commKey) : null,
+      commKey: driver === 'zkteco' && form.commKey.trim() ? Number(form.commKey) : null,
       location: form.location.trim() || null,
       commType: form.commType,
       deviceType: form.deviceType,
@@ -244,7 +400,62 @@ export function DevicesCard() {
     }
   };
 
+  const unmark = (setter: typeof setTestingIds, id: string) => setter(prev => {
+    const next = new Set(prev);
+    next.delete(id);
+    return next;
+  });
+
+  /** Test through the agent: it opens a real ZK session and reads the device. */
+  const testViaAgent = async (d: devicesApi.AttendanceDevice) => {
+    setTestingIds(prev => new Set(prev).add(d.id));
+    try {
+      const cmd = await devicesApi.runCommand({ type: 'test_device', deviceId: d.id }, 60_000);
+      if (cmd.status === 'done') {
+        const line = infoLine(cmd.result);
+        toast.success(`${d.name} answered${line ? ` · ${line}` : ''}`);
+      } else if (cmd.status === 'failed') {
+        toast.error(`${d.name}: ${cmd.message ?? 'no answer'}`);
+      } else if (cmd.status === 'expired') {
+        toast.error('No agent picked up the test');
+      } else {
+        toast.info(`${d.name}: the test is still running on the agent`);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Test failed');
+    } finally {
+      unmark(setTestingIds, d.id);
+      void refresh();
+    }
+  };
+
+  const syncViaAgent = async (d: devicesApi.AttendanceDevice) => {
+    setSyncingIds(prev => new Set(prev).add(d.id));
+    try {
+      const cmd = await devicesApi.runCommand({ type: 'sync_now', deviceId: d.id }, 180_000);
+      const pulled = (cmd.result?.devices as { id: string; ok: boolean; error?: string }[] | undefined)
+        ?.find(x => x.id === d.id);
+      if (cmd.status === 'done' && pulled && !pulled.ok) {
+        toast.error(`${d.name}: ${pulled.error ?? 'could not read the device'}`);
+      } else if (cmd.status === 'done') {
+        toast.success(`${d.name}: ${syncSummary(cmd.result)}`);
+      } else if (cmd.status === 'failed') {
+        toast.error(`${d.name}: ${cmd.message ?? 'sync failed'}`);
+      } else if (cmd.status === 'expired') {
+        toast.error('No agent picked up the sync');
+      } else {
+        toast.info(`${d.name}: still syncing on the agent`);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Sync failed');
+    } finally {
+      unmark(setSyncingIds, d.id);
+      void refresh();
+    }
+  };
+
   const handleTest = async (d: devicesApi.AttendanceDevice) => {
+    if (viaAgent) return testViaAgent(d);
     setTestingIds(prev => new Set(prev).add(d.id));
     try {
       const ok = await testDeviceReachable(d.ip, d.port);
@@ -269,6 +480,7 @@ export function DevicesCard() {
   };
 
   const handleSync = async (d: devicesApi.AttendanceDevice) => {
+    if (viaAgent) return syncViaAgent(d);
     setSyncingIds(prev => new Set(prev).add(d.id));
     try {
       const result = await importFingerprint({
@@ -308,7 +520,13 @@ export function DevicesCard() {
   };
 
   const handleTestAll = async () => {
-    for (const d of devices) {
+    const live = devices.filter(d => d.enabled !== false);
+    if (viaAgent) {
+      // The agent tests each device on its own goroutine.
+      await Promise.all(live.map(d => testViaAgent(d)));
+      return;
+    }
+    for (const d of live) {
       // Sequential to avoid hammering the LAN; each call has a 3-second cap.
       // eslint-disable-next-line no-await-in-loop
       await handleTest(d);
@@ -326,6 +544,9 @@ export function DevicesCard() {
       toast.error(`Delete failed: ${e instanceof Error ? e.message : e}`);
     }
   };
+
+  const formDriver = driverOf(form.deviceType);
+  const gatewayForm = !!form.id && form.managedBy === 'gateway';
 
   return (
     <Card>
@@ -345,26 +566,38 @@ export function DevicesCard() {
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-xs text-xs leading-relaxed">
-                  Fingerprint, face/camera, RFID, and hybrid terminals registered to this
-                  tenant. Connection is checked over TCP; ZKTeco SDK port is normally{' '}
-                  <code>4370</code>.
+                  Fingerprint, face, card and camera devices registered to this tenant.
+                  The HRMS Device Agent on an office PC reads ZKTeco (port <code>4370</code>)
+                  and Hikvision terminals, receives the events cameras send, and passes
+                  the scans here.
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
           </CardTitle>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={handleTestAll} disabled={devices.length === 0 || testingIds.size > 0}>
-            <Zap className="h-3.5 w-3.5 mr-1.5" />
-            Test all
-          </Button>
-          <Button size="sm" onClick={openCreate}>
-            <Plus className="h-4 w-4 mr-1.5" />
-            Add Device
-          </Button>
+          {typesApi && (
+            <Button variant="outline" size="sm" onClick={() => setTypesOpen(true)}>
+              <Layers className="h-3.5 w-3.5 mr-1.5" />
+              Types
+            </Button>
+          )}
+          {canUpdate('office') && (
+            <Button variant="outline" size="sm" onClick={handleTestAll} disabled={devices.length === 0 || testingIds.size > 0}>
+              <Zap className="h-3.5 w-3.5 mr-1.5" />
+              Test all
+            </Button>
+          )}
+          {canCreate('office') && (
+            <Button size="sm" onClick={openCreate}>
+              <Plus className="h-4 w-4 mr-1.5" />
+              Add Device
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent>
+        {agents && <DeviceAgentsPanel agents={agents} onChanged={() => void refresh()} />}
         {loading && devices.length === 0 ? (
           <div className="text-center py-10 text-sm text-gray-400">Loading devices…</div>
         ) : devices.length === 0 ? (
@@ -399,16 +632,35 @@ export function DevicesCard() {
                     <TableCell className="font-medium">
                       <span className="inline-flex items-center gap-2">
                         {(() => {
-                          const m = deviceTypeMeta(d.deviceType);
+                          const m = typeMeta(d.deviceType);
                           const I = m.Icon;
                           return <I className={`h-4 w-4 ${m.tone}`} />;
                         })()}
-                        {d.name}
+                        <span className="flex flex-col leading-tight">
+                          <span>
+                            {d.name}
+                            {d.enabled === false && (
+                              <Badge className="ml-1.5 h-4 border-0 bg-slate-100 px-1.5 text-[10px] font-normal text-slate-600">Off</Badge>
+                            )}
+                            {d.managedBy === 'gateway' && (
+                              <Badge
+                                variant="outline"
+                                className="ml-1.5 h-4 px-1.5 text-[10px] font-normal text-gray-600"
+                                title={`Added on ${agentName(d.agentId) ?? 'its gateway'}, which keeps its password. Change its address there.`}
+                              >
+                                Gateway
+                              </Badge>
+                            )}
+                          </span>
+                          {infoLine(d.info) && (
+                            <span className="text-[10px] font-normal text-gray-500">{infoLine(d.info)}</span>
+                          )}
+                        </span>
                       </span>
                     </TableCell>
                     <TableCell>
                       {(() => {
-                        const m = deviceTypeMeta(d.deviceType);
+                        const m = typeMeta(d.deviceType);
                         const I = m.Icon;
                         return (
                           <Badge variant="outline" className={`gap-1 font-normal ${m.bg}`}>
@@ -426,9 +678,32 @@ export function DevicesCard() {
                         {d.baudRate && d.commType !== 'Ethernet' ? ` · ${d.baudRate}` : ''}
                       </Badge>
                     </TableCell>
-                    <TableCell className="tabular-nums text-xs">{d.ip}:{d.port}</TableCell>
                     <TableCell className="tabular-nums text-xs">
-                      {d.commKey == null ? <span className="text-gray-400">not set</span> : '••••'}
+                      {(() => {
+                        const addr = driverOf(d.deviceType) === 'push' ? pushAddress(d.id, d.agentId, d.config?.token) : null;
+                        return (
+                          <span className="inline-flex items-center gap-1">
+                            {d.ip}:{d.port}
+                            {addr && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-5 w-5 p-0 text-cyan-700"
+                                title={`Copy the address this camera sends to:\n${addr}`}
+                                onClick={() => copyText(addr, 'Push address')}
+                              >
+                                <Radio className="h-3 w-3" />
+                              </Button>
+                            )}
+                          </span>
+                        );
+                      })()}
+                    </TableCell>
+                    <TableCell className="tabular-nums text-xs">
+                      {driverOf(d.deviceType) !== 'zkteco'
+                        ? <span className="text-gray-400">—</span>
+                        : d.managedBy === 'gateway' ? <span className="text-gray-400" title="Kept on the gateway PC">on gateway</span>
+                          : d.commKey == null ? <span className="text-gray-400">not set</span> : '••••'}
                     </TableCell>
                     <TableCell className="tabular-nums text-xs">
                       {d.secretKey ? (
@@ -458,15 +733,17 @@ export function DevicesCard() {
                           >
                             <Copy className="h-3 w-3" />
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-5 w-5 p-0 text-amber-600 hover:text-amber-700"
-                            title="Regenerate (old key stops working immediately)"
-                            onClick={() => setRegenerateTarget(d)}
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                          </Button>
+                          {canUpdate('office') && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-5 w-5 p-0 text-amber-600 hover:text-amber-700"
+                              title="Regenerate (old key stops working immediately)"
+                              onClick={() => setRegenerateTarget(d)}
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                            </Button>
+                          )}
                         </div>
                       ) : (
                         <span className="text-gray-400">—</span>
@@ -488,7 +765,11 @@ export function DevicesCard() {
                           <span className="text-gray-500 text-[10px]">
                             {formatDistanceToNow(new Date(d.lastSyncedAt), { addSuffix: true })}
                             {d.lastRecordCount != null && ` · ${d.lastRecordCount} rec`}
+                            {agentName(d.lastAgentId) && ` · via ${agentName(d.lastAgentId)}`}
                           </span>
+                          {d.lastSyncError && (
+                            <span className="text-red-600 text-[10px] truncate max-w-[160px]">{d.lastSyncError}</span>
+                          )}
                         </div>
                       ) : d.lastSyncError ? (
                         <span className="text-red-600" title={d.lastSyncError}>failed</span>
@@ -501,43 +782,53 @@ export function DevicesCard() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          disabled={testing}
-                          onClick={() => handleTest(d)}
-                        >
-                          <Zap className="h-3 w-3 mr-1" />
-                          {testing ? 'Testing…' : 'Test'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="h-7 text-xs"
-                          disabled={syncingIds.has(d.id)}
-                          onClick={() => handleSync(d)}
-                        >
-                          <Download className="h-3 w-3 mr-1" />
-                          {syncingIds.has(d.id) ? 'Syncing…' : 'Sync'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0"
-                          onClick={() => openEdit(d)}
-                          title="Edit"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0 text-red-600 hover:text-red-700"
-                          onClick={() => setDeleteTarget(d)}
-                          title="Delete"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        {canUpdate('office') && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              disabled={testing || d.enabled === false}
+                              title={d.enabled === false ? 'Device is turned off' : viaAgent ? 'Test through the Device Agent' : undefined}
+                              onClick={() => handleTest(d)}
+                            >
+                              <Zap className="h-3 w-3 mr-1" />
+                              {testing ? 'Testing…' : 'Test'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-7 text-xs"
+                              disabled={syncingIds.has(d.id) || d.enabled === false || (!viaAgent && driverOf(d.deviceType) !== 'zkteco')}
+                              title={d.enabled === false ? 'Device is turned off'
+                                : viaAgent ? 'Pull now through the Device Agent'
+                                : driverOf(d.deviceType) !== 'zkteco' ? 'Needs the Device Agent running on the office network' : undefined}
+                              onClick={() => handleSync(d)}
+                            >
+                              <Download className="h-3 w-3 mr-1" />
+                              {syncingIds.has(d.id) ? 'Syncing…' : 'Sync'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-7 p-0"
+                              onClick={() => openEdit(d)}
+                              title="Edit"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
+                        )}
+                        {canDelete('office') && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0 text-red-600 hover:text-red-700"
+                            onClick={() => setDeleteTarget(d)}
+                            title="Delete"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -553,15 +844,24 @@ export function DevicesCard() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Fingerprint className="h-5 w-5 text-blue-600" />
+              {(() => {
+                const m = typeMeta(form.deviceType);
+                const I = m.Icon;
+                return <I className={`h-5 w-5 ${m.tone}`} />;
+              })()}
               {form.id ? 'Edit device' : 'Add device'}
             </DialogTitle>
             <DialogDescription>
-              Set the LAN address and ZKTeco SDK port. The Comm Key is the device's
-              "Communication Password" — leave blank if the device has none configured.
+              {gatewayForm
+                ? <>Added on <span className="font-medium">{agentName(form.agentId) ?? 'its gateway'}</span>. Its address, type and password are changed on that PC: agent dashboard → Devices → … → Edit connection.</>
+                : formDriver === 'hikvision'
+                  ? 'The agent signs in with the device\'s admin account and reads its access events.'
+                  : formDriver === 'push'
+                    ? 'The camera sends each recognition to the agent; give it the address below.'
+                    : 'Set the LAN address and port. The Comm Key is the device\'s "Communication Password" — leave blank if it has none.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
             <div className="space-y-1.5">
               <Label>Display name <span className="text-red-500">*</span></Label>
               <Input
@@ -578,35 +878,62 @@ export function DevicesCard() {
                 placeholder="e.g. Ground floor, 4th Office"
               />
             </div>
+            {!gatewayForm && (
             <div className="space-y-1.5">
-              <Label>Device Type</Label>
+              <div className="flex items-center justify-between">
+                <Label>Device Type</Label>
+                {typesApi && (
+                  <button type="button" className="text-[11px] text-blue-600 hover:underline" onClick={() => setTypesOpen(true)}>
+                    Manage types
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-4 gap-2">
-                {DEVICE_TYPES.map(t => {
-                  const I = t.Icon;
-                  const active = form.deviceType === t.value;
+                {types.filter(t => t.active || t.code === form.deviceType).map(t => {
+                  const m = modalityMeta(t.modality);
+                  const I = m.Icon;
+                  const active = form.deviceType === t.code;
                   return (
                     <button
-                      key={t.value}
+                      key={t.code}
                       type="button"
-                      onClick={() => setForm({ ...form, deviceType: t.value })}
-                      className={`h-16 rounded-md border flex flex-col items-center justify-center gap-1 text-xs transition ${
+                      title={t.description ?? t.name}
+                      onClick={() => pickType(t.code)}
+                      className={`h-16 rounded-md border flex flex-col items-center justify-center gap-1 px-1 text-xs transition ${
                         active
-                          ? `border-blue-600 ${t.bg} ${t.tone} font-medium ring-1 ring-blue-200`
+                          ? `border-blue-600 ${m.bg} ${m.tone} font-medium ring-1 ring-blue-200`
                           : 'border-gray-200 text-gray-600 hover:bg-gray-50'
                       }`}
                     >
-                      <I className={`h-5 w-5 ${active ? t.tone : 'text-gray-400'}`} />
-                      <span>{t.label}</span>
+                      <I className={`h-5 w-5 ${active ? m.tone : 'text-gray-400'}`} />
+                      <span className="w-full truncate text-center">{t.name}</span>
                     </button>
                   );
                 })}
               </div>
-              <p className="text-[11px] text-gray-500">
-                Capture modality — fingerprint sensor, face/camera, RFID card,
-                or a hybrid terminal. Drives the icon on the device list;
-                doesn't change the sync protocol.
-              </p>
             </div>
+            )}
+            <div className="flex items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <Switch checked={form.enabled} onCheckedChange={v => setForm({ ...form, enabled: v })} />
+                Poll this device
+              </label>
+              {agents && agents.length > 0 && !gatewayForm && (
+                <DropdownSelect
+                  value={form.agentId}
+                  onChange={e => setForm({ ...form, agentId: e.target.value })}
+                  className="h-9 w-56 px-3 border rounded-md text-sm bg-white"
+                  aria-label="Agent"
+                >
+                  <option value="">Any agent</option>
+                  {agents.map(a => (
+                    <option key={a.id} value={a.id}>{a.name}{a.online ? '' : ' (offline)'}</option>
+                  ))}
+                </DropdownSelect>
+              )}
+            </div>
+            {!gatewayForm && (<>
+            {formDriver === 'zkteco' && (
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Comm Type</Label>
@@ -630,13 +957,14 @@ export function DevicesCard() {
                 />
               </div>
             </div>
+            )}
             <div className="grid grid-cols-[1fr_auto] gap-3">
               <div className="space-y-1.5">
-                <Label>IP address <span className="text-red-500">*</span></Label>
+                <Label>{formDriver === 'push' ? 'Camera IP address' : 'IP address'} <span className="text-red-500">*</span></Label>
                 <Input
                   value={form.ip}
                   onChange={e => setForm({ ...form, ip: e.target.value })}
-                  placeholder="192.168.178.243"
+                  placeholder={formDriver === 'zkteco' ? '192.168.178.243' : '192.168.1.64'}
                 />
               </div>
               <div className="space-y-1.5">
@@ -645,11 +973,98 @@ export function DevicesCard() {
                   value={form.port}
                   onChange={e => setForm({ ...form, port: e.target.value })}
                   className="w-24"
-                  placeholder="4370"
+                  placeholder={formDriver === 'zkteco' ? '4370' : '80'}
                 />
               </div>
             </div>
-            {(form.commType === 'RS-232' || form.commType === 'RS-485') && (
+            {formDriver === 'hikvision' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Username</Label>
+                    <Input
+                      value={form.username}
+                      onChange={e => setForm({ ...form, username: e.target.value })}
+                      placeholder="admin"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Password <span className="text-red-500">*</span></Label>
+                    <Input
+                      type="password"
+                      value={form.password}
+                      onChange={e => setForm({ ...form, password: e.target.value })}
+                      onFocus={e => { if (form.password === PASSWORD_MASK) e.currentTarget.select(); }}
+                      placeholder="Device admin password"
+                      autoComplete="new-password"
+                    />
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <Switch
+                    checked={form.scheme === 'https'}
+                    onCheckedChange={v => setForm(f => ({
+                      ...f,
+                      scheme: v ? 'https' : 'http',
+                      // Follow the scheme's standard port unless one was typed.
+                      ...(f.port === '80' && v ? { port: '443' } : f.port === '443' && !v ? { port: '80' } : {}),
+                    }))}
+                  />
+                  HTTPS
+                </label>
+              </>
+            )}
+            {formDriver === 'push' && (
+              <div className="space-y-2 rounded-md border border-cyan-100 bg-cyan-50/60 p-3">
+                <Label className="flex items-center gap-1.5 text-cyan-800">
+                  <Radio className="h-3.5 w-3.5" /> Camera sends events to
+                </Label>
+                {(() => {
+                  const addr = pushAddress(form.id, form.agentId, form.token);
+                  const listening = (agents ?? []).filter(a => a.pushUrl);
+                  if (addr) {
+                    return (
+                      <div className="flex items-center gap-1 rounded bg-white px-2 py-1.5">
+                        <code className="flex-1 break-all text-[11px] text-gray-700">{addr}</code>
+                        <Button size="sm" variant="ghost" className="h-6 w-6 p-0" title="Copy" onClick={() => copyText(addr, 'Push address')}>
+                          <Copy className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <p className="text-[11px] text-cyan-900">
+                      {!form.id
+                        ? 'The address appears here once the device is saved and the agent has picked it up.'
+                        : !form.agentId && listening.length > 1
+                          ? "Pick the agent on the camera's network."
+                          : 'Waiting for the agent to start receiving (it reports its address within a minute).'}
+                    </p>
+                  );
+                })()}
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs text-gray-700">
+                    <Switch
+                      checked={form.checkReachable}
+                      onCheckedChange={v => setForm({ ...form, checkReachable: v })}
+                    />
+                    Check it is on the network
+                  </label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs text-cyan-800"
+                    title="New secret address (the old one stops working when you save)"
+                    onClick={() => setForm({ ...form, token: newPushToken() })}
+                  >
+                    <Dices className="h-3 w-3 mr-1" /> New address
+                  </Button>
+                </div>
+              </div>
+            )}
+            {formDriver === 'zkteco' && (form.commType === 'RS-232' || form.commType === 'RS-485') && (
               <div className="space-y-1.5">
                 <Label>Baud rate</Label>
                 <DropdownSelect
@@ -663,6 +1078,7 @@ export function DevicesCard() {
                 </DropdownSelect>
               </div>
             )}
+            {formDriver === 'zkteco' && (
             <div className="space-y-1.5">
               <Label>Comm Key (Communication Password)</Label>
               <Input
@@ -675,6 +1091,46 @@ export function DevicesCard() {
                 Found under <code>Menu → Comm → Comm Key</code> on the device. 0 = no key.
               </p>
             </div>
+            )}
+            {(() => {
+              const def = typeOf(form.deviceType)?.defaultConfig ?? {};
+              return (
+                <div className={`grid gap-3 ${formDriver === 'zkteco' ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {formDriver === 'zkteco' && (
+                  <div className="space-y-1.5">
+                    <Label>Transport</Label>
+                    <DropdownSelect
+                      value={form.transport}
+                      onChange={e => setForm({ ...form, transport: e.target.value })}
+                      className="w-full h-9 px-3 border rounded-md text-sm bg-white"
+                    >
+                      <option value="">Type default{def.transport ? ` (${String(def.transport).toUpperCase()})` : ''}</option>
+                      <option value="auto">Auto</option>
+                      <option value="tcp">TCP</option>
+                      <option value="udp">UDP</option>
+                    </DropdownSelect>
+                  </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <Label>Timeout (ms)</Label>
+                    <Input
+                      value={form.timeoutMs}
+                      onChange={e => setForm({ ...form, timeoutMs: e.target.value })}
+                      placeholder={def.timeoutMs != null ? String(def.timeoutMs) : '10000'}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Device clock zone</Label>
+                    <Input
+                      value={form.timezone}
+                      onChange={e => setForm({ ...form, timezone: e.target.value })}
+                      placeholder="Company zone"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+            </>)}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={submitting}>Cancel</Button>
@@ -684,6 +1140,14 @@ export function DevicesCard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeviceTypesDialog
+        open={typesOpen}
+        onOpenChange={setTypesOpen}
+        types={types}
+        drivers={(agents ?? []).flatMap(a => a.drivers ?? [])}
+        onChanged={() => void refresh()}
+      />
 
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
