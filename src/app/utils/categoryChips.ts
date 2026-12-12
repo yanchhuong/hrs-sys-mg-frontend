@@ -104,3 +104,41 @@ export function inSavedOrder(chipKeys: readonly string[], order?: readonly strin
   const ranked = rest.filter(k => rank.has(k)).sort((a, b) => rank.get(a)! - rank.get(b)!);
   return ['all', ...ranked, ...rest.filter(k => !rank.has(k))];
 }
+
+/**
+ * v-pos-chip-fit — which chips fit on one line of `avail` pixels.
+ *
+ * When the whole row fits, every chip shows and nothing folds. When it
+ * doesn't, chips are taken in order while the "+N more" button
+ * (`moreW` wide) still fits after them; the rest fold into it. The
+ * selected chip (`active`, an index) is never folded: when it would be,
+ * it takes the last shown place, and "+N more" stays in view even then.
+ * Returns indexes, both lists in order.
+ */
+export function fitChips(
+  widths: readonly number[], avail: number, moreW: number, gap: number, active = -1,
+): { shown: number[]; folded: number[] } {
+  const n = widths.length;
+  const every = Array.from({ length: n }, (_, i) => i);
+  const total = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, n - 1);
+  if (total <= avail) return { shown: every, folded: [] };
+
+  const budget = avail - moreW - gap;
+  const shown: number[] = [];
+  let used = 0;
+  for (let i = 0; i < n; i++) {
+    const add = (shown.length ? gap : 0) + widths[i];
+    if (used + add > budget) break;
+    shown.push(i);
+    used += add;
+  }
+  if (active >= 0 && active < n && !shown.includes(active)) {
+    while (shown.length && used + gap + widths[active] > budget) {
+      const last = shown.pop()!;
+      used -= widths[last] + (shown.length ? gap : 0);
+    }
+    shown.push(active);
+  }
+  const on = new Set(shown);
+  return { shown, folded: every.filter(i => !on.has(i)) };
+}

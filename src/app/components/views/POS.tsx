@@ -25,7 +25,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../ui/select';
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { PosCategoryChips } from './PosCategoryChips';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -64,7 +64,7 @@ import { SearchablePicker, type PickerOption } from '../common/SearchablePicker'
 import { printPosReceipt } from '../../utils/posReceipt';
 import { invoiceTemplates } from '../../api/invoiceTemplates';
 import type { TemplateConfig } from '../../api/invoiceTemplates';
-import { deriveCategoryChips, normalCat, catLabel } from '../../utils/categoryChips';
+import { deriveCategoryChips, normalCat } from '../../utils/categoryChips';
 import { loadBankAccounts, loadBankAccountsSynced, type BankAccount } from '../../utils/bankAccount';
 import {
   POS_DISPLAY_CHANNEL, POS_DISPLAY_PATH,
@@ -1734,100 +1734,19 @@ export function POS() {
                 tapping a chip narrows the items grid to that bucket.
                 V149 — the warehouse dropdown sits on the right,
                 gated on the tenant having 2+ warehouses. */}
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="chip-row flex-1 min-w-0">
-                {/* v-pos-category-limit — cap the visible chip strip
-                    at CHIP_LIMIT (including "All") and roll the rest
-                    into a "+N more" popover. Prevents a tenant with
-                    20+ POS categories from pushing the warehouse
-                    filter off-screen while still keeping every
-                    category reachable one click away. If the active
-                    chip would otherwise land in overflow, we promote
-                    it into the last visible slot so the operator
-                    always sees which category is selected. */}
-                {(() => {
-                  const CHIP_LIMIT = 4;
-                  const filtered = chipKeys
-                    // Hide chips whose bucket is empty unless it's the active tab
-                    // OR the "All" chip — the "All" tab must always be present.
-                    .filter(key => key === 'all' || categoryFilter === key || (categoryCounts.get(key) ?? 0) > 0);
-                  const activeIndex = filtered.indexOf(categoryFilter);
-                  const overflowStart = CHIP_LIMIT - 1;
-                  let visibleKeys = filtered.slice(0, CHIP_LIMIT);
-                  let overflowKeys = filtered.slice(CHIP_LIMIT);
-                  if (activeIndex >= CHIP_LIMIT) {
-                    // Promote the active chip into the last visible
-                    // slot; the chip that got displaced falls into
-                    // the front of the overflow list.
-                    const displaced = filtered[overflowStart];
-                    visibleKeys = [
-                      ...filtered.slice(0, overflowStart),
-                      filtered[activeIndex],
-                    ];
-                    overflowKeys = filtered
-                      .slice(overflowStart)
-                      .filter((_, i) => (i + overflowStart) !== activeIndex);
-                    // Guaranteed: displaced is included in overflowKeys
-                    // (the .filter above only drops the active one).
-                    void displaced;
-                  }
-                  const chipButton = (key: string) => {
-                    const active = categoryFilter === key;
-                    const label = catLabel(key);
-                    const count = categoryCounts.get(key) ?? 0;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setCategoryFilter(key)}
-                        className={`px-3 h-7 rounded-full border text-xs font-medium transition ${
-                          active
-                            ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                            : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                        }`}
-                      >
-                        {label}
-                        <span className="ml-1 text-[10px] opacity-70">({count})</span>
-                      </button>
-                    );
-                  };
-                  return (
-                    <>
-                      {visibleKeys.map(chipButton)}
-                      {overflowKeys.length > 0 && (
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              className="px-3 h-7 rounded-full border text-xs font-medium border-gray-200 bg-white text-gray-600 hover:bg-gray-50 transition"
-                              title={`Show ${overflowKeys.length} more categor${overflowKeys.length === 1 ? 'y' : 'ies'}`}
-                            >
-                              +{overflowKeys.length} more
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent align="start" className="w-56 p-1 max-h-[60vh] overflow-y-auto hover-scroll-y">
-                            {overflowKeys.map(key => {
-                              const label = catLabel(key);
-                              const count = categoryCounts.get(key) ?? 0;
-                              return (
-                                <button
-                                  key={key}
-                                  type="button"
-                                  onClick={() => setCategoryFilter(key)}
-                                  className="w-full flex items-center justify-between px-2 py-1.5 rounded text-xs text-left hover:bg-gray-100"
-                                >
-                                  <span>{label}</span>
-                                  <span className="text-[10px] text-gray-500">({count})</span>
-                                </button>
-                              );
-                            })}
-                          </PopoverContent>
-                        </Popover>
-                      )}
-                    </>
-                  );
-                })()}
-              </div>
+            {/* @container — the search below collapses by this row's own
+                width (v-pos-chip-fit), not the window's. */}
+            <div className="@container flex items-center gap-3 min-w-0">
+              {/* v-pos-chip-fit — as many category chips as the row holds;
+                  the rest fold into "+N more" (it was a fixed 4). The
+                  selected chip always stays in view. Empty buckets are
+                  hidden unless selected; "All" is always in the list. */}
+              <PosCategoryChips
+                keys={chipKeys.filter(key => key === 'all' || categoryFilter === key || (categoryCounts.get(key) ?? 0) > 0)}
+                counts={categoryCounts}
+                active={categoryFilter}
+                onChange={setCategoryFilter}
+              />
               {/* v-pos-search-suggestions — typeahead with matched-
                   substring highlighting. Sits between categories and
                   warehouse on the same row; fixed width so it doesn't
@@ -1838,13 +1757,14 @@ export function POS() {
                   wins, else backend lookup. Physical scanners land
                   keystrokes here + tail a newline, so the item drops
                   straight into the cart without a mouse click. */}
-              {/* Responsive search — below sm, collapse to a single
-                  icon-button so the category chips + warehouse dropdown
-                  keep their space. Icon-only carries a tooltip
-                  (feedback_icon_after_title_tooltip). Tapping the icon
-                  expands into the full input with autoFocus; blur-with
-                  -empty and Escape collapse back. On sm+ the input is
-                  always visible. */}
+              {/* Responsive search — on a row narrower than 24rem (a
+                  phone, or a laptop with the sidebar and cart open),
+                  collapse to a single icon-button so the category chips
+                  + warehouse dropdown keep their space. Icon-only
+                  carries a tooltip (feedback_icon_after_title_tooltip).
+                  Tapping the icon expands into the full input with
+                  autoFocus; blur-with-empty and Escape collapse back.
+                  On a wider row the input is always visible. */}
               {!searchExpanded && (
                 <Button
                   variant="outline"
@@ -1852,13 +1772,13 @@ export function POS() {
                   onClick={() => setSearchExpanded(true)}
                   title="Search items"
                   aria-label="Search items"
-                  className="shrink-0 sm:hidden"
+                  className="shrink-0 @sm:hidden"
                 >
                   <Search className="h-4 w-4" />
                 </Button>
               )}
               <div
-                className={`shrink-0 w-full sm:w-56 ${searchExpanded ? '' : 'hidden sm:block'}`}
+                className={`shrink-0 w-full @sm:w-56 ${searchExpanded ? '' : 'hidden @sm:block'}`}
               >
                 <SearchWithSuggestions
                   value={search}
