@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   FileText, FileSignature, Receipt, ShoppingBag, ShoppingCart, Save, Info,
-  Warehouse as WarehouseIcon, Eye, Plus, Pencil, Trash2, Loader2, ScanBarcode, Users, Search,
+  Warehouse as WarehouseIcon, Eye, Plus, Pencil, Trash2, Loader2, ScanBarcode, Users, Search, Send,
 } from 'lucide-react';
 
 import {
@@ -23,14 +23,18 @@ import * as itemsApi from '../../api/items';
 import * as warehousesApi from '../../api/warehouses';
 import * as usersApi from '../../api/users';
 import { useAuth } from '../../context/AuthContext';
+import { ItemTelegramChannelsPanel } from './ItemTelegramChannelsPanel';
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (next: itemsApi.UsageSettings) => void;
+  /** v-item-telegram-post — the number of connected Telegram channels,
+   *  after each connect / disconnect, so the page can show or hide Post. */
+  onTelegramLinkedCount?: (count: number) => void;
 }
 
-type Section = 'usage' | 'warehouse' | 'barcode';
+type Section = 'usage' | 'warehouse' | 'barcode' | 'telegram';
 
 /**
  * Items Settings popup — same left-menu + body layout as
@@ -45,7 +49,7 @@ type Section = 'usage' | 'warehouse' | 'barcode';
  *       on a tenant that doesn't want the feature.</li>
  * </ul>
  */
-export function StockItemUsageSettingsDialog({ open, onOpenChange, onSaved }: Props) {
+export function StockItemUsageSettingsDialog({ open, onOpenChange, onSaved, onTelegramLinkedCount }: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [section, setSection] = useState<Section>('usage');
@@ -76,7 +80,7 @@ export function StockItemUsageSettingsDialog({ open, onOpenChange, onSaved }: Pr
   // V389 — users assigned to a warehouse. Only an admin assigns (the
   // server refuses anyone else, and only an admin may list users), so the
   // picker, the user list and the userIds in the save are admin-only.
-  const { currentUser } = useAuth();
+  const { currentUser, canUpdate } = useAuth();
   const isAdmin = currentUser?.role === 'admin';
   const [allUsers, setAllUsers] = useState<usersApi.User[]>([]);
   const [userQuery, setUserQuery] = useState('');
@@ -174,6 +178,7 @@ export function StockItemUsageSettingsDialog({ open, onOpenChange, onSaved }: Pr
     { key: 'usage',     label: 'Usage',     hint: 'Where the picker appears',  icon: <Eye className="h-4 w-4" /> },
     { key: 'warehouse', label: 'Warehouse', hint: 'Storage locations',         icon: <WarehouseIcon className="h-4 w-4" /> },
     { key: 'barcode',   label: 'Barcode',   hint: 'Scan / generate codes',     icon: <ScanBarcode className="h-4 w-4" /> },
+    { key: 'telegram',  label: 'Telegram',  hint: 'Channels to post items to', icon: <Send className="h-4 w-4" /> },
   ];
 
   /* ------------------- warehouse CRUD ------------------- */
@@ -429,6 +434,18 @@ export function StockItemUsageSettingsDialog({ open, onOpenChange, onSaved }: Pr
                     onChange={v => setForm(f => ({ ...f, enabledForBarcode: v }))}
                   />
                 </div>
+              )}
+
+              {/* v-item-telegram-post — channels and groups items are
+                  posted to. Connects and disconnects apply at once, like
+                  the warehouse list; Save is for the switches. */}
+              {section === 'telegram' && (
+                <ItemTelegramChannelsPanel
+                  active={open && section === 'telegram'}
+                  canUpdate={canUpdate('stock')}
+                  canSetUpBot={canUpdate('hr_telegram')}
+                  onLinkedCountChange={onTelegramLinkedCount}
+                />
               )}
             </div>
           </div>

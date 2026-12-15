@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, Suspense } from 'react';
+import { useCallback, useEffect, useMemo, useState, Suspense } from 'react';
 import { lazyWithReload } from '../../utils/lazyWithReload';
 import { Card, CardContent, CardHeader } from '../ui/card';
 import { Button } from '../ui/button';
@@ -43,7 +43,7 @@ import * as consignmentsApi from '../../api/consignments';
 import * as marketApi from '../../api/marketPrices';
 import { resolveAssetUrl } from '../../api/client';
 import * as warehousesApi from '../../api/warehouses';
-import { Plus, Pencil, Trash2, RefreshCw, Info, PackagePlus, Settings, Warehouse as WarehouseIcon, Upload, ImageIcon, FileSpreadsheet, Camera, SlidersHorizontal, Coins, Tag, Package, Boxes, CheckCircle2, PackageX, ScanBarcode, Zap } from 'lucide-react';
+import { Plus, Pencil, Trash2, RefreshCw, Info, PackagePlus, Settings, Warehouse as WarehouseIcon, Upload, ImageIcon, FileSpreadsheet, Camera, SlidersHorizontal, Coins, Tag, Package, Boxes, CheckCircle2, PackageX, ScanBarcode, Zap, Send, Loader2 } from 'lucide-react';
 import { exportListToExcel } from '../../utils/excelExport';
 import { BulkUploadItemsDialog } from '../common/BulkUploadItemsDialog';
 import { toast } from 'sonner';
@@ -52,6 +52,7 @@ import { LEN, NUM, maskNumber } from '../../utils/validation';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n/I18nContext';
 import { StockItemUsageSettingsDialog } from '../common/StockItemUsageSettingsDialog';
+import * as itemTelegramApi from '../../api/itemTelegramChannels';
 import { MultiImageDropZone } from '../common/MultiImageDropZone';
 import { ThumbnailImage } from '../common/ThumbnailImage';
 // v-perf-lazy-scanner — @zxing/library is ~250KB gz. Only loaded
@@ -434,6 +435,185 @@ function ReceiveStockPopover({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* v-item-telegram-post — "Post to Telegram" for one item. Opened from the    */
+/* row's sky paper-plane icon, which only shows while a channel is connected  */
+/* (Items → Settings → Telegram). Same centred dialog shape as Increase       */
+/* Stock. The dialog IS the confirmation: nothing goes out until Post.        */
+/* Declared before Items() for the Fast Refresh reason noted above.           */
+/* -------------------------------------------------------------------------- */
+
+function ItemTelegramPostDialog({
+  item,
+  onClose,
+  onLinkedCount,
+  onPosted,
+}: {
+  item: itemsApi.Item | null;
+  onClose: () => void;
+  /** v-item-telegram-post-count — the item's new Post count, after a
+   *  Post that reached at least one chat, and (post-daily) when it may
+   *  post again. */
+  onPosted?: (itemId: string, timesPosted: number, nextPostAt: string | null) => void;
+  /** The connected count as the dialog found it, so a channel removed
+   *  elsewhere hides the row icons without a reload. */
+  onLinkedCount: (count: number) => void;
+}) {
+  const [channels, setChannels] = useState<itemTelegramApi.ItemTelegramChannel[] | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  /** v-item-telegram-post-daily — chats this dialog already reached; they
+   *  can't be sent the same post again today, only the ones that failed. */
+  const [sent, setSent] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const open = !!item;
+
+  useEffect(() => {
+    if (!item) return;
+    setChannels(null);
+    setErrors({});
+    setSent(new Set());
+    let cancelled = false;
+    itemTelegramApi.listChannels()
+      .then(d => {
+        if (cancelled) return;
+        const linked = d.channels.filter(c => c.linked);
+        setChannels(linked);
+        setPicked(new Set(linked.map(c => c.id)));
+        onLinkedCount(linked.length);
+      })
+      .catch(e => {
+        if (cancelled) return;
+        setChannels([]);
+        toast.error(e instanceof Error ? e.message : 'Failed to load Telegram channels');
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.id]);
+
+  const toggle = (id: string, on: boolean) =>
+    setPicked(prev => {
+      const next = new Set(prev);
+      if (on) next.add(id); else next.delete(id);
+      return next;
+    });
+
+  const post = async () => {
+    if (!item || picked.size === 0) return;
+    setBusy(true);
+    setErrors({});
+    try {
+      const r = await itemTelegramApi.postItem(item.id, [...picked]);
+      if (r.sent > 0) {
+        onPosted?.(item.id, r.timesPosted, r.nextPostAt);
+        const failedIds = new Set(r.failed.map(f => f.channelId));
+        setSent(prev => new Set([...prev, ...[...picked].filter(id => !failedIds.has(id))]));
+      }
+      if (r.failed.length === 0) {
+        // The list rows carry no photo list, so the count comes back from
+        // the post itself.
+        const photos = r.photos === 0 ? '' : r.photos === 1 ? ' with 1 photo' : ` with ${r.photos} photos`;
+        toast.success(r.sent === 1
+          ? `Posted to «${channels?.find(c => picked.has(c.id))?.title ?? 'Telegram'}»${photos}`
+          : `Posted to ${r.sent} chats${photos}`);
+        onClose();
+        return;
+      }
+      setErrors(Object.fromEntries(r.failed.map(f => [f.channelId, f.error])));
+      if (r.sent > 0) toast.warning(`Posted to ${r.sent} of ${r.sent + r.failed.length}`);
+      else toast.error('Not posted');
+      // Leave only the ones that failed ticked, ready to try again.
+      setPicked(new Set(r.failed.map(f => f.channelId)));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Post failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cover = item ? resolveAssetUrl(itemsApi.tileImageOf(item)) : null;
+  const ownCur = item ? itemsApi.itemCurrencyOf(item.currency) : 'USD';
+
+  return (
+    <Dialog open={open} onOpenChange={o => { if (!o && !busy) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 min-w-0 pr-8">
+            <Send className="h-4 w-4 text-sky-600 shrink-0" />
+            <span className="truncate">Post to Telegram</span>
+          </DialogTitle>
+          <DialogDescription className="sr-only">
+            Post this item's photos, name, price and description to Telegram.
+          </DialogDescription>
+        </DialogHeader>
+        {item && (
+          <div className="space-y-4">
+            {/* What goes out: the photo(s), the name, the price. */}
+            <div className="flex items-center gap-3 rounded-md border p-2.5">
+              {cover ? (
+                <img src={cover} alt="" className="h-14 w-14 rounded object-cover shrink-0" />
+              ) : (
+                <div className="h-14 w-14 rounded bg-gray-100 flex items-center justify-center shrink-0">
+                  <ImageIcon className="h-5 w-5 text-gray-400" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-sm font-medium truncate" title={item.name}>{item.name}</div>
+                {Number(item.unitPrice ?? 0) > 0 && (
+                  <div className="text-xs text-gray-600 tabular-nums">
+                    {formatCurrencyAmount(Number(item.unitPrice), ownCur)}{item.unit ? ` / ${item.unit}` : ''}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {channels === null ? (
+              <div className="py-3 text-center text-sm text-gray-500">
+                <Loader2 className="h-4 w-4 mr-2 animate-spin inline" /> Loading…
+              </div>
+            ) : channels.length === 0 ? (
+              <p className="text-sm text-gray-500">
+                No channel connected. Connect one in Item settings → Telegram.
+              </p>
+            ) : (
+              <div className="border rounded-md divide-y">
+                {channels.map(c => (
+                  <label key={c.id} className="flex items-start gap-2.5 px-3 py-2 cursor-pointer">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={picked.has(c.id)}
+                      onCheckedChange={v => toggle(c.id, v === true)}
+                      disabled={busy || sent.has(c.id)}
+                      aria-label={`Post to ${c.title ?? 'Telegram chat'}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm truncate">
+                        {c.title ?? 'Telegram chat'}
+                        <span className="text-[11px] text-gray-400"> · {itemTelegramApi.chatKindLabel(c.chatType)}</span>
+                        {sent.has(c.id) && <span className="text-[11px] text-emerald-600"> · Sent</span>}
+                      </div>
+                      {errors[c.id] && <div className="text-xs text-red-600 mt-0.5">{errors[c.id]}</div>}
+                    </div>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="button" onClick={post}
+            disabled={busy || !channels || channels.length === 0 || picked.size === 0}
+            className="bg-sky-600 hover:bg-sky-700">
+            {busy ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Send className="h-4 w-4 mr-1.5" />}
+            {busy ? 'Posting…' : 'Post'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -868,6 +1048,47 @@ export function Items() {
    *  Only ever set for a row that HAS a barcode — there is nothing to
    *  print otherwise, so the action does not render. */
   const [labelsFor, setLabelsFor] = useState<itemsApi.Item | null>(null);
+  // v-item-telegram-post — how many Telegram channels are connected (Item
+  // settings → Telegram). The row's Post icon shows only while it is > 0,
+  // so disconnecting the last one hides every Post icon at once.
+  const [telegramLinked, setTelegramLinked] = useState(0);
+  const [postFor, setPostFor] = useState<itemsApi.Item | null>(null);
+  /** v-item-telegram-post-count — how many times each item was posted
+   *  (the number on its Telegram button). */
+  const [postCounts, setPostCounts] = useState<Record<string, itemTelegramApi.ItemTelegramPostCount>>({});
+  useEffect(() => {
+    // Posting is stock:update, so nobody else needs the list.
+    if (!canEdit) { setTelegramLinked(0); return; }
+    let cancelled = false;
+    itemTelegramApi.listChannels()
+      .then(d => { if (!cancelled) setTelegramLinked(d.channels.filter(c => c.linked).length); })
+      .catch(() => { /* no list, no Post icon */ });
+    itemTelegramApi.listPostCounts()
+      .then(m => { if (!cancelled) setPostCounts(m); })
+      .catch(() => { /* no counts, plain icons */ });
+    return () => { cancelled = true; };
+  }, [canEdit]);
+  const onItemPosted = useCallback((itemId: string, timesPosted: number, nextPostAt: string | null) => {
+    setPostCounts(prev => ({ ...prev, [itemId]: { times: timesPosted, lastPostedAt: new Date().toISOString(), nextPostAt } }));
+  }, []);
+  /** v-item-telegram-post-daily — re-read after the Post dialog closes:
+   *  someone else may have posted the item today (the server said so). */
+  const refreshPostCounts = useCallback(() => {
+    itemTelegramApi.listPostCounts().then(setPostCounts).catch(() => { /* keep what we have */ });
+  }, []);
+  // At midnight (Phnom Penh) today's posts unlock: re-render then, so the
+  // buttons come back and their numbers turn grey without a reload.
+  const [, setPostClock] = useState(0);
+  useEffect(() => {
+    const now = Date.now();
+    const next = Object.values(postCounts)
+      .map(pc => (pc.nextPostAt ? Date.parse(pc.nextPostAt) : NaN))
+      .filter(t => Number.isFinite(t) && t > now)
+      .sort((a, b) => a - b)[0];
+    if (next === undefined) return;
+    const timer = window.setTimeout(() => setPostClock(c => c + 1), Math.min(next - now + 1000, 2 ** 31 - 1));
+    return () => window.clearTimeout(timer);
+  }, [postCounts]);
   /** Bulk label sheet — snapshot of the filtered rows taken when the
    *  header button is pressed, so a background reload does not reshuffle
    *  the list while the operator is editing copies. */
@@ -1745,9 +1966,17 @@ export function Items() {
         />
       )}
 
+      <ItemTelegramPostDialog
+        item={postFor}
+        onClose={() => { setPostFor(null); refreshPostCounts(); }}
+        onLinkedCount={setTelegramLinked}
+        onPosted={onItemPosted}
+      />
+
       <StockItemUsageSettingsDialog
         open={usageSettingsOpen}
         onOpenChange={setUsageSettingsOpen}
+        onTelegramLinkedCount={setTelegramLinked}
         onSaved={next => {
           // Mirror the saved warehouse flag immediately so flipping
           // it in the dialog updates the filter + column + picker
@@ -2407,14 +2636,53 @@ export function Items() {
                               to full opacity. focus-within keeps
                               them lit while a popover / dialog
                               opened from the buttons is still
-                              active. */}
-                          <div className="inline-flex gap-1 opacity-40 group-hover:opacity-100 focus-within:opacity-100 transition">
+                              active.
+                              v-item-telegram-post-count — only the
+                              icons dim (ghost buttons show nothing
+                              else at rest), so the sent-count bubble
+                              stays readable without hovering. */}
+                          <div className="inline-flex gap-1 [&_svg]:opacity-40 [&_svg]:transition-opacity group-hover:[&_svg]:opacity-100 focus-within:[&_svg]:opacity-100">
                             {canEdit && (
                               <Button size="sm" variant="ghost" className="h-7"
                                 onClick={() => openEdit(it)} title="Edit" aria-label="Edit item">
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
                             )}
+                            {/* v-item-telegram-post — only while a
+                                Telegram channel is connected. */}
+                            {canEdit && telegramLinked > 0 && (() => {
+                              // v-item-telegram-post-count — times sent, as a
+                              // bubble on the icon so the column stays aligned.
+                              // v-item-telegram-post-daily — once a day: posted
+                              // today → button off, number blue; after midnight
+                              // → button back, number grey.
+                              const pc = postCounts[it.id];
+                              const n = pc?.times ?? 0;
+                              const locked = itemTelegramApi.isPostLocked(pc);
+                              const sentLine = n > 0
+                                ? `sent ${n} ${n === 1 ? 'time' : 'times'}${!locked && pc?.lastPostedAt ? ` · last ${new Date(pc.lastPostedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}`
+                                : '';
+                              const title = locked
+                                ? `Posted today — post again tomorrow · ${sentLine}`
+                                : n > 0 ? `Post to Telegram — ${sentLine}` : 'Post to Telegram';
+                              return (
+                                <span className="relative inline-flex" title={title}>
+                                  <Button size="sm" variant="ghost"
+                                    className="h-7 text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                                    onClick={() => setPostFor(it)}
+                                    disabled={locked}
+                                    aria-label={`Post ${it.name} to Telegram${locked ? ` — posted today, again tomorrow (${sentLine})` : n > 0 ? ` (${sentLine})` : ''}`}>
+                                    <Send className="h-3.5 w-3.5" />
+                                  </Button>
+                                  {n > 0 && (
+                                    <span aria-hidden data-post-count={locked ? 'today' : 'expired'}
+                                      className={`pointer-events-none absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[10px] font-semibold leading-4 text-center tabular-nums ring-2 ring-white ${locked ? 'bg-sky-600' : 'bg-slate-400'}`}>
+                                      {n > 99 ? '99+' : n}
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })()}
                             {/* Barcode labels — only where there is
                                 a barcode to print, and only while the
                                 barcode feature is on, matching the

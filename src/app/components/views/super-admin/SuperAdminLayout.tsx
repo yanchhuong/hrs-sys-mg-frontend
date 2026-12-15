@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { Button } from '../../ui/button';
 import { Avatar, AvatarFallback } from '../../ui/avatar';
@@ -11,15 +11,20 @@ import {
   Shield, LayoutDashboard, Building2, UsersRound, Link2, SlidersHorizontal, Smartphone,
   ScrollText, LogOut, Menu, X, UserCog, Layers, Settings,
   ChevronRight, ChevronDown, DollarSign, CalendarDays, Bot, ClipboardList,
-  Briefcase,
+  Briefcase, LifeBuoy,
 } from 'lucide-react';
 import { UserProfileDialog } from '../../common/UserProfileDialog';
 import { LanguageSwitcher } from '../../common/LanguageSwitcher';
 import { useI18n } from '../../../i18n/I18nContext';
+import { openSupportRequestCount } from '../../../api/platformSupportRequests';
+import { SUPPORT_REQUESTS_CHANGED } from './SupportRequests';
+
+/** How often the Support Requests badge re-checks the open count. */
+const SUPPORT_POLL_MS = 60_000;
 
 export type SuperAdminView =
   | 'dashboard' | 'companies' | 'plans' | 'users' | 'sync' | 'tenant_modules' | 'surveys'
-  | 'agencies' | 'mobile_app_keys'
+  | 'agencies' | 'mobile_app_keys' | 'support_requests'
   // Settings sub-menu
   | 'activity' | 'backups' | 'policy' | 'payroll_categories' | 'holidays' | 'system_holidays' | 'module_categories'
   | 'platform_telegram';
@@ -36,6 +41,8 @@ type LeafItem = {
   icon: typeof LayoutDashboard;
   label: string;
   description: string;
+  /** A number on the item (e.g. open support requests); hidden at 0. */
+  count?: number;
 };
 
 type GroupItem = {
@@ -67,6 +74,27 @@ export function SuperAdminLayout({ children, currentView, onViewChange }: Props)
   const [settingsOpen, setSettingsOpen] = useState(
     SETTINGS_CHILDREN.includes(currentView),
   );
+  // v-item-telegram-single-chat — open support requests, for the badge.
+  const [openSupport, setOpenSupport] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      if (document.hidden) return;
+      openSupportRequestCount()
+        .then(n => { if (!cancelled) setOpenSupport(n); })
+        .catch(() => { /* badge only — the page itself shows errors */ });
+    };
+    refresh();
+    const id = window.setInterval(refresh, SUPPORT_POLL_MS);
+    window.addEventListener(SUPPORT_REQUESTS_CHANGED, refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      window.removeEventListener(SUPPORT_REQUESTS_CHANGED, refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
 
   const MENU: MenuNode[] = [
     { kind: 'leaf', id: 'dashboard', icon: LayoutDashboard,
@@ -98,6 +126,12 @@ export function SuperAdminLayout({ children, currentView, onViewChange }: Props)
     { kind: 'leaf', id: 'agencies', icon: Briefcase,
       label: 'Agencies',
       description: 'Accounting firms that work across your Companies via case-based collaboration.' },
+    // v-item-telegram-single-chat — what companies asked support for
+    // (first: more Telegram chats for items). The number is the open ones.
+    { kind: 'leaf', id: 'support_requests', icon: LifeBuoy,
+      label: 'Support Requests',
+      description: 'What companies asked support for',
+      count: openSupport },
     {
       kind: 'group', id: 'settings', icon: Settings,
       label: t('nav.platform.settings'),
@@ -188,6 +222,13 @@ export function SuperAdminLayout({ children, currentView, onViewChange }: Props)
                 >
                   <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-amber-400' : 'text-slate-400'}`} />
                   <span className="text-sm flex-1 min-w-0 truncate">{node.label}</span>
+                  {!!node.count && (
+                    <span data-menu-count={node.id}
+                      className="shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-semibold leading-5 text-center tabular-nums"
+                      aria-label={`${node.count} open`}>
+                      {node.count > 99 ? '99+' : node.count}
+                    </span>
+                  )}
                 </button>
               );
             }

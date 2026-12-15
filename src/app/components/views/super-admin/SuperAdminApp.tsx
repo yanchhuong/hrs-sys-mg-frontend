@@ -17,6 +17,7 @@ import { PlatformTelegram } from './PlatformTelegram';
 import { RequirementSurveys } from './RequirementSurveys';
 import { Agencies } from './Agencies';
 import { MobileAppKeys } from './MobileAppKeys';
+import { SupportRequests } from './SupportRequests';
 
 export function SuperAdminApp() {
   const [view, setView] = useState<SuperAdminView>('dashboard');
@@ -40,6 +41,7 @@ export function SuperAdminApp() {
       case 'platform_telegram':  return <PlatformTelegram />;
       case 'surveys':            return <RequirementSurveys />;
       case 'agencies':           return <Agencies />;
+      case 'support_requests':   return <SupportRequests />;
     }
   };
 
