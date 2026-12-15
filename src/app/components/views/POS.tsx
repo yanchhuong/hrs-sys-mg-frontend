@@ -323,6 +323,13 @@ export function POS() {
 
   // Cart state — local until "Save Draft" or "Checkout" persists it.
   const [cart, setCart] = useState<PosOrderItem[]>([]);
+  /** v-pos-added-signal — bumped on every add that lands: the cart
+   *  button flashes and pops, the line it went to flashes in the docked
+   *  cart, and a screen reader hears what was added. `line` is the
+   *  index the add went to (merged into, or appended); `at` when, so
+   *  a row or button that mounts later (sheet opened, cart expanded)
+   *  does not replay an old add. */
+  const [added, setAdded] = useState<{ n: number; line: number; name: string; at: number }>({ n: 0, line: -1, name: '', at: 0 });
   const [currentOrder, setCurrentOrder] = useState<PosOrder | null>(null);
   // v-pos-cart-currency — see newCartCurrency. An unsaved cart keeps the
   // currency its first line was priced in (the lock), so a late answer
@@ -883,6 +890,8 @@ export function POS() {
       paidClearTimerRef.current = null;
     }
     if (!currentOrder) setCartCurrencyLock(l => l ?? cartCurrency);
+    const mergeAt = cart.findIndex(l => l.stockItemId === it.id && !l.notes);
+    setAdded(a => ({ n: a.n + 1, line: mergeAt >= 0 ? mergeAt : cart.length, name: it.name, at: Date.now() }));
     setCart(prev => {
       const at = prev.findIndex(l => l.stockItemId === it.id && !l.notes);
       if (at >= 0) {
@@ -985,6 +994,7 @@ export function POS() {
       paidClearTimerRef.current = null;
     }
     if (!currentOrder) setCartCurrencyLock(l => l ?? cartCurrency);
+    setAdded(a => ({ n: a.n + 1, line: cart.length, name: it.name, at: Date.now() }));
     setCart(prev => recomputeLines([
       ...prev,
       {
@@ -1283,6 +1293,14 @@ export function POS() {
     }
   };
 
+  // v-pos-added-signal — the floating cart buttons flash green and pop
+  // on every add (whichever one is on screen). Above the gate states:
+  // hooks must run on every render, the loading one included.
+  const mobileFabRef = useRef<HTMLButtonElement>(null);
+  const deskFabRef = useRef<HTMLButtonElement>(null);
+  useAddedPulse(mobileFabRef, added.n, added.at, 'button');
+  useAddedPulse(deskFabRef, added.n, added.at, 'button');
+
   /* ----- gate states ----- */
   if (loading) {
     // v-skeleton-loading — render placeholder tiles that match the
@@ -1398,6 +1416,11 @@ export function POS() {
   // mobile bottom Sheet, so both surfaces stay in sync without a
   // duplicated JSX tree. Kept as a plain variable (not a memo) because
   // the closures already track every state slice it reads.
+  const cartQty = cart.reduce((n, l) => n + l.quantity, 0);
+  // Read at render: true only on the renders an add itself causes, so
+  // the "+1" and the spoken line never replay when something remounts.
+  const addedFresh = added.n > 0 && Date.now() - added.at < ADDED_FRESH_MS;
+
   const cartBody = (
     <>
       <div className="p-3 border-b bg-white shrink-0">
@@ -1515,6 +1538,8 @@ export function POS() {
               return (
                 <CartLineRow
                   key={idx}
+                  flash={added.line === idx ? added.n : 0}
+                  flashAt={added.at}
                   line={l}
                   imageUrl={(l.stockItemId && resolveAssetUrl(itemsApi.tileImageOf(itemsById.get(l.stockItemId) ?? {}))) || null}
                   currency={cartCurrency}
@@ -1924,14 +1949,22 @@ export function POS() {
           total; tapping opens the cart Sheet from the bottom. */}
       <Button
         type="button"
+        ref={mobileFabRef}
         onClick={() => setMobileCartOpen(true)}
         className="lg:hidden fixed bottom-4 right-4 z-30 h-14 rounded-full pl-4 pr-5 shadow-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+        aria-label={`View cart, ${cartQty} ${cartQty === 1 ? 'item' : 'items'}`}
       >
+        {addedFresh && <span key={added.n} aria-hidden className="pos-cart-plus">+1</span>}
         <ShoppingCart className="h-5 w-5 mr-2" />
         <span className="text-sm font-semibold">
-          {cart.reduce((n, l) => n + l.quantity, 0)} · {formatCurrencyAmount(total, cartCurrency)}
+          {cartQty} · {formatCurrencyAmount(total, cartCurrency)}
         </span>
       </Button>
+
+      {/* v-pos-added-signal — what a screen reader hears on each add. */}
+      <span className="sr-only" aria-live="polite">
+        {addedFresh ? `Added ${added.name}. ${cartQty} in cart.` : ''}
+      </span>
 
       {/* v-pos-cart-collapsible — desktop counterpart of the mobile
           FAB. Same visual shape (bottom-right green pill), but
@@ -1941,13 +1974,15 @@ export function POS() {
       {cartCollapsed && (
         <Button
           type="button"
+          ref={deskFabRef}
           onClick={() => setCartCollapsed(false)}
           className="hidden lg:flex fixed bottom-4 right-4 z-30 h-14 rounded-full pl-4 pr-5 shadow-lg bg-emerald-600 hover:bg-emerald-700 text-white"
           title="Expand cart"
         >
+          {addedFresh && <span key={added.n} aria-hidden className="pos-cart-plus">+1</span>}
           <ShoppingCart className="h-5 w-5 mr-2" />
           <span className="text-sm font-semibold">
-            {cart.reduce((n, l) => n + l.quantity, 0)} · {formatCurrencyAmount(total, cartCurrency)}
+            {cartQty} · {formatCurrencyAmount(total, cartCurrency)}
           </span>
         </Button>
       )}
@@ -2236,6 +2271,45 @@ export function POS() {
 // screen. Relies on `item` identity being stable (it comes straight
 // from the memoised filteredItems array) and on `onAdd` being the
 // stable wrapper above.
+/**
+ * v-pos-added-signal — "it went in": the cart button flashes green and
+ * pops; a cart row flashes green and scrolls into view. Runs each time
+ * `n` changes (0 = nothing yet). With reduced motion the colour still
+ * flashes but nothing moves. The Web Animations API restarts cleanly on
+ * every add, and the element keeps its own classes when it ends. An
+ * add older than ADDED_FRESH_MS (a row mounting when the sheet opens)
+ * is not replayed.
+ */
+const ADDED_FRESH_MS = 800;
+function useAddedPulse(ref: MutableRefObject<HTMLElement | null>, n: number, at: number, kind: 'button' | 'row') {
+  useEffect(() => {
+    const el = ref.current;
+    if (!n || !el || typeof el.animate !== 'function' || Date.now() - at > ADDED_FRESH_MS) return;
+    const still = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (kind === 'button') {
+      el.animate(still
+        ? [
+            { backgroundColor: '#34d399' },
+            { backgroundColor: '#059669' },
+          ]
+        : [
+            { transform: 'scale(1)', backgroundColor: '#059669', boxShadow: '0 0 0 0 rgba(52,211,153,0.8)' },
+            { transform: 'scale(1.14)', backgroundColor: '#34d399', boxShadow: '0 0 0 8px rgba(52,211,153,0.45)', offset: 0.3 },
+            { transform: 'scale(0.97)', offset: 0.6 },
+            { transform: 'scale(1)', backgroundColor: '#059669', boxShadow: '0 0 0 18px rgba(52,211,153,0)' },
+          ],
+        { duration: still ? 600 : 560, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    } else {
+      el.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+      el.animate(
+        [{ backgroundColor: 'rgb(209, 250, 229)' }, { backgroundColor: 'rgba(209, 250, 229, 0)' }],
+        { duration: 1100, easing: 'ease-out' },
+      );
+    }
+  }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: {
   item: itemsApi.Item;
   /** The cart's currency and its rates: the tile shows what a tap adds. */
@@ -2307,9 +2381,14 @@ const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: 
  * =================================================================== */
 
 function CartLineRow({
-  line, imageUrl, currency, maxQty, onQty, onRemove, onPatch,
+  line, imageUrl, currency, maxQty, onQty, onRemove, onPatch, flash = 0, flashAt = 0,
 }: {
   line: PosOrderItem;
+  /** v-pos-added-signal — changes each time an add lands on this line:
+   *  the row flashes green and scrolls into view. 0: nothing to show. */
+  flash?: number;
+  /** When that add happened; an older one is not replayed on mount. */
+  flashAt?: number;
   /** Cover image resolved from the linked stock item, or null
    *  for ad-hoc lines / items without an image. */
   imageUrl: string | null;
@@ -2359,8 +2438,11 @@ function CartLineRow({
     setNoteOpen(false);
   };
 
+  const rowRef = useRef<HTMLLIElement>(null);
+  useAddedPulse(rowRef, flash, flashAt, 'row');
+
   return (
-    <li className="p-3">
+    <li ref={rowRef} className="p-3" data-cart-line={line.lineNo}>
       <div className="flex items-start gap-2">
         {/* Cover image thumbnail — matches the per-line image shown
             on the customer-display mirror so cashier + customer see
