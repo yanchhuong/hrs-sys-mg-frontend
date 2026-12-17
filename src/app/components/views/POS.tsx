@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, memo, Suspense, type
 import { lazyWithReload } from '../../utils/lazyWithReload';
 import {
   ShoppingCart, Loader2, Search, Plus, Minus, X, FileText, CreditCard,
-  Banknote, QrCode, Receipt, Printer, AlertCircle, Landmark, ScrollText,
+  Banknote, QrCode, Receipt, Printer, AlertCircle, Landmark,
   Package, Settings as SettingsIcon, StickyNote, Check, MonitorPlay, Share2,
   ClipboardList, Gift, Star, Stamp as StampIcon, Trash2, ChefHat,
   Maximize2, Minimize2, Warehouse as WarehouseIcon,
@@ -2638,12 +2638,18 @@ function PosCheckoutDialog({
   /** A dollar amount (a Spin & Win prize, a loyalty reward) in the cart's
    *  currency; null when there is no rate to convert it. */
   const fromUsd = (n: number): number | null => priceInCart(n, 'USD', currency, rates);
-  /** v-single-currency-tenants — what the cash is handed over in: the
-   *  cart's currency, or dollars on a won sale when the company has a
-   *  dollar–won rate. Change is always given in the cart's currency. */
-  const usdTenderRate = currency === 'KRW' ? cartRateBetween('USD', 'KRW', rates) : null;
-  const [tenderUsd, setTenderUsd] = useState(false);
-  const tenderCurrency: string = tenderUsd && usdTenderRate != null ? 'USD' : currency;
+  /** v-single-currency-tenants / v-pos-tender-switch — what the cash is
+   *  handed over in: the cart's currency, or its other one when there is a
+   *  rate — riel for a dollar sale (POS rate), dollars for a riel or won
+   *  sale. Switched, the Total, Received and Change rows read in it; the
+   *  server still gets the received amount in the cart's currency. */
+  const altTender: string | null = currency === 'USD' ? 'KHR'
+    : currency === 'KHR' || currency === 'KRW' ? 'USD' : null;
+  const tenderRate = altTender
+    ? cartRateBetween('USD', currency === 'USD' ? altTender : currency, rates)
+    : null;
+  const [tenderAlt, setTenderAlt] = useState(false);
+  const tenderCurrency: string = tenderAlt && altTender && tenderRate != null ? altTender : currency;
   const tenderWhole = isWholeUnitCurrency(tenderCurrency);
   const moneyText = (n: number) => (tenderWhole ? String(Math.round(n)) : n.toFixed(2));
   /** String-first state so the input can show "0.90" with the
@@ -2658,7 +2664,7 @@ function PosCheckoutDialog({
   /** The same in the cart's currency — what change and the server see. */
   const received = tenderCurrency === currency
     ? tendered
-    : roundCartMoney(convertAmount(tendered, tenderCurrency, currency, usdTenderRate) ?? 0, currency);
+    : roundCartMoney(convertAmount(tendered, tenderCurrency, currency, tenderRate) ?? 0, currency);
   const setReceived = (n: number) => setReceivedStr(moneyText(n));
   /**
    * v-pos-checkout-total-cents — snap the incoming {@code total} to
@@ -3036,13 +3042,18 @@ function PosCheckoutDialog({
   // the Received input never shows a floating crumb.
   // A fresh checkout takes cash in the cart's own currency.
   useEffect(() => {
-    if (open) setTenderUsd(false);
+    if (open) setTenderAlt(false);
   }, [open]);
-  /** The total due in the tender currency: dollars for a won sale are
-   *  rounded UP to the cent, so they always cover the won total. */
-  const totalInTender = tenderCurrency === currency
-    ? totalDue
-    : Math.ceil(Number(((convertAmount(totalDue, currency, tenderCurrency, usdTenderRate) ?? 0) * 100).toFixed(6))) / 100;
+  /** The total due in the tender currency, rounded UP (to the cent, or to
+   *  the whole riel) so it always covers the cart's total. */
+  const totalInTender = (() => {
+    if (tenderCurrency === currency) return totalDue;
+    const v = convertAmount(totalDue, currency, tenderCurrency, tenderRate) ?? 0;
+    return isWholeUnitCurrency(tenderCurrency)
+      ? Math.ceil(v - 1e-9)
+      : Math.ceil(Number((v * 100).toFixed(6))) / 100;
+  })();
+  const tenderMoney = (n: number) => formatCurrencyAmount(n, tenderCurrency);
   useEffect(() => {
     if (open) setReceived(totalInTender);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3180,17 +3191,8 @@ function PosCheckoutDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          {/* Receipt kind is derived from the cart's Tax dropdown
-              (No tax → Commercial, VAT 10% → Tax Invoice). Surfaced
-              here read-only so the cashier sees what the receipt will
-              say without picking it twice. */}
-          <div className="text-xs text-gray-500 flex items-center justify-between bg-gray-50 rounded px-2 py-1.5">
-            <span>Receipt:</span>
-            <span className="font-medium text-gray-700">
-              {invoiceKind === 'tax' ? 'Tax Invoice (VAT 10%)' : 'Commercial (no VAT)'}
-            </span>
-          </div>
-
+          {/* v-pos-checkout-lean — no Receipt row: the kind still follows
+              the Tax dropdown (Commercial unless VAT 10% is picked). */}
           <div>
             <Label className="text-xs text-gray-500">Payment method</Label>
             <div className="mt-1 grid grid-cols-3 gap-2">
@@ -3202,8 +3204,7 @@ function PosCheckoutDialog({
                   swap on active/inactive. */}
               {paywayKnown && khqrKind === 'auto' && methodButton('khqr',      <QrCode className="h-5 w-5" style={{ color: '#059669' }} />, 'KHQR')}
               {paywayKnown && khqrKind === 'manual' && methodButton('khqr_mark', <QrCode className="h-5 w-5" style={{ color: '#9CA3AF' }} />, 'KHQR')}
-              {methodButton('card',      <CreditCard className="h-5 w-5" />, 'Credit')}
-              {methodButton('cheque',    <ScrollText className="h-5 w-5" />, 'Cheque')}
+              {/* v-pos-checkout-lean — Credit and Cheque are hidden at the till. */}
             </div>
           </div>
 
@@ -3441,13 +3442,19 @@ function PosCheckoutDialog({
                     </span>
                   )}
                 </span>
-                <Select value={discountType} onValueChange={v => onDiscountTypeChange(v as 'amount' | 'percent')}>
-                  <SelectTrigger className="h-7 w-20"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="amount">{moneySymbol(currency)}</SelectItem>
-                    <SelectItem value="percent">%</SelectItem>
-                  </SelectContent>
-                </Select>
+                {/* Two choices → tabs (amount in the cart's currency, or %). */}
+                <div role="tablist" aria-label="Discount type" className="inline-flex h-7 rounded-full bg-gray-200/70 p-0.5">
+                  {(['amount', 'percent'] as const).map(k => {
+                    const on = discountType === k;
+                    return (
+                      <button key={k} type="button" role="tab" aria-selected={on}
+                        onClick={() => onDiscountTypeChange(k)}
+                        className={`min-w-[2.25rem] rounded-full px-2.5 text-sm font-semibold transition ${on ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+                        {k === 'amount' ? moneySymbol(currency) : '%'}
+                      </button>
+                    );
+                  })}
+                </div>
                 {/* The amount is in the cart's currency: whole riel for a riel cart. */}
                 <NumericInput
                   value={discountDraft}
@@ -3455,6 +3462,12 @@ function PosCheckoutDialog({
                   decimals={discountType === 'amount' && wholeUnits ? 0 : 2}
                   className="h-7 w-20"
                 />
+                {/* v-pos-discount-amount — what comes off, once there is a discount. */}
+                {discountAmount > 0 && (
+                  <span className="text-xs font-medium text-red-600 w-20 text-right tabular-nums" data-pos-discount-amount>
+                    −{money(discountAmount)}
+                  </span>
+                )}
               </div>
             )}
 
@@ -3565,6 +3578,12 @@ function PosCheckoutDialog({
               <span className="text-gray-600">Total</span>
               <span className="font-semibold">{money(totalDue)}</span>
             </div>
+            {method === 'cash' && tenderCurrency !== currency && (
+              <div className="flex justify-between">
+                <span className="text-gray-600">Total {tenderCurrency}</span>
+                <span className="font-semibold tabular-nums" data-pos-total-tender>{tenderMoney(totalInTender)}</span>
+              </div>
+            )}
             {method === 'cash' && (
               <>
                 <div className="flex items-center gap-2">
@@ -3572,14 +3591,21 @@ function PosCheckoutDialog({
                   {/* v-single-currency-tenants — a won sale may be paid in
                       dollars when the company has a dollar–won rate; the
                       change is still worked out (and given) in won. */}
-                  {usdTenderRate != null && (
-                    <Select value={tenderCurrency} onValueChange={v => setTenderUsd(v === 'USD')}>
-                      <SelectTrigger className="h-8 w-20" title={`Paid in ${tenderCurrency}`}><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={currency}>{moneySymbol(currency)}</SelectItem>
-                        <SelectItem value="USD">$</SelectItem>
-                      </SelectContent>
-                    </Select>
+                  {/* Two currencies → tabs, not a dropdown (one tap each). */}
+                  {altTender && tenderRate != null && (
+                    <div role="tablist" aria-label="Received in" className="inline-flex h-8 rounded-full bg-gray-200/70 p-0.5">
+                      {[currency, altTender].map(c => {
+                        const on = tenderCurrency === c;
+                        return (
+                          <button key={c} type="button" role="tab" aria-selected={on}
+                            title={`Paid in ${c}`}
+                            onClick={() => setTenderAlt(c === altTender)}
+                            className={`min-w-[2.5rem] rounded-full px-3 text-sm font-semibold transition ${on ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+                            {moneySymbol(c)}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                   <Input
                     type="text"
@@ -3599,14 +3625,14 @@ function PosCheckoutDialog({
                 </div>
                 {tenderCurrency !== currency && (
                   <div className="flex justify-between text-xs text-gray-500">
-                    <span>{formatCurrencyAmount(tendered, tenderCurrency)} at {(convertAmount(1, 'USD', currency, usdTenderRate) ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                    <span>Rate $1 = {(tenderRate ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} {currency === 'USD' ? tenderCurrency : currency}</span>
                     <span className="tabular-nums">{money(received)}</span>
                   </div>
                 )}
                 <div className="flex justify-between border-t pt-1.5">
                   <span className="text-gray-600">Change</span>
-                  <span className={`font-semibold ${short ? 'text-red-600' : 'text-emerald-700'}`}>
-                    {money(change)}
+                  <span className={`font-semibold ${short ? 'text-red-600' : 'text-emerald-700'}`} data-pos-change>
+                    {tenderCurrency === currency ? money(change) : tenderMoney(Math.max(0, tendered - totalInTender))}
                   </span>
                 </div>
               </>
