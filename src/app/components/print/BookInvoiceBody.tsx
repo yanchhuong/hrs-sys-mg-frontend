@@ -53,7 +53,7 @@ export interface BookInvoiceData {
 /** Numbered rows on the sheet: the book's page, the lines written in
  *  first. More lines than this run on to the next sheet. A logo above
  *  the shop name takes the height of BOOK_ROWS_LOGO_LESS rows. */
-export const BOOK_ROWS = 15;
+export const BOOK_ROWS = 25;
 const BOOK_ROWS_LOGO_LESS = 3;
 
 const MOUL = "'Khmer OS Muol Light', 'Moul', 'Battambang', 'Noto Sans Khmer', serif";
@@ -63,7 +63,7 @@ const NUM: CSSProperties = { fontFeatureSettings: '"tnum" 1', whiteSpace: 'nowra
 
 function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; accent: string; align: 'left' | 'right' }) {
   return (
-    <div style={{ width: '34mm', flexShrink: 0, textAlign: align }}>
+    <div style={{ width: '30mm', flexShrink: 0, textAlign: align }}>
       {q && (
         <>
           {q.caption && (
@@ -71,7 +71,7 @@ function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; a
               {q.caption}
             </div>
           )}
-          <img src={q.src} alt="QR" style={{ width: '26mm', height: '26mm', objectFit: 'contain', display: 'inline-block' }} />
+          <img src={q.src} alt="QR" style={{ width: '19.5mm', height: '19.5mm', objectFit: 'contain', display: 'inline-block' }} />
         </>
       )}
     </div>
@@ -81,7 +81,7 @@ function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; a
 export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
   const ink = d.accent;
   const line = `1px solid ${ink}`;
-  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '7.6mm', fontSize: '9px', verticalAlign: 'middle' };
+  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '6.4mm', fontSize: '9px', verticalAlign: 'middle' };
   const head: CSSProperties = { ...cell, height: 'auto', padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
   const rows = Math.max(d.logo ? BOOK_ROWS - BOOK_ROWS_LOGO_LESS : BOOK_ROWS, d.lines.length);
   const cols: { kh: string; en: string; width: string }[] = [
@@ -106,12 +106,12 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               : { width: 'auto', height: sized(size), maxWidth: sized(Math.round(size * 90 / 40)), borderRadius: 4 };
             return <img src={d.logo.src} alt="" style={{ ...box, objectFit: 'contain', display: 'block', margin: '0 auto 2mm' }} />;
           })()}
-          {/* 18px bold, one line. */}
+          {/* 16px bold, one line. */}
           {/* A flex row centres even a name wider than its column: it spills
               evenly to both sides instead of only to the right. */}
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <div className="kh-title" style={{
-              fontFamily: MOUL, fontSize: '18px', fontWeight: 700, color: ink,
+              fontFamily: MOUL, fontSize: '16px', fontWeight: 700, color: ink,
               lineHeight: 1.45, whiteSpace: 'nowrap', flexShrink: 0,
             }}>
               {d.shopName}
@@ -156,8 +156,8 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <tr>
             {cols.map(c => (
               <th key={c.en} style={head}>
-                <div style={{ fontSize: '9px', lineHeight: '14px', fontWeight: 600 }}>{c.kh}</div>
-                <div style={{ fontSize: '9px', lineHeight: '13px', fontWeight: 400 }}>{c.en}</div>
+                <div style={{ fontSize: '9px', lineHeight: '12px', fontWeight: 600 }}>{c.kh}</div>
+                <div style={{ fontSize: '9px', lineHeight: '12px', fontWeight: 400 }}>{c.en}</div>
               </th>
             ))}
           </tr>
@@ -199,21 +199,21 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
       </div>
 
       {(d.showBuyer || d.showSeller || !!d.customer) && (
-        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '6mm', fontSize: '9px', color: ink, breakInside: 'avoid' }}>
+        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '3mm', fontSize: '9px', color: ink, breakInside: 'avoid' }}>
           {/* The customer is written in under Buyer, as on the paper book. */}
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showBuyer && <div>អ្នកទិញ / Buyer</div>}
             {!!d.customer && (
               <div style={{ color: '#000', fontSize: '9px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
             )}
-            {d.showBuyer && (<><div style={{ height: d.customer ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
+            {d.showBuyer && (<><div style={{ height: d.customer ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showSeller && <div>អ្នកលក់ / Seller</div>}
             {d.showSeller && !!d.seller && (
               <div style={{ color: '#000', fontSize: '9px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
             )}
-            {d.showSeller && (<><div style={{ height: d.seller ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
+            {d.showSeller && (<><div style={{ height: d.seller ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
         </div>
       )}
