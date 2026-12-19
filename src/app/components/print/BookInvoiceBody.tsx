@@ -37,9 +37,8 @@ export interface BookInvoiceData {
   docNo: string;
   /** Issue date, as printed beside the number. */
   dateText: string;
+  /** Written in under Buyer, by name only. */
   customer?: string;
-  customerPhone?: string;
-  customerAddress?: string;
   lines: { name: string; qty: string; unitPrice: string; amount: string }[];
   /** Right-aligned under the grid; the last bold row is the total. */
   totals: { label: string; value: string; bold?: boolean }[];
@@ -59,6 +58,13 @@ const MOUL = "'Khmer OS Muol Light', 'Moul', 'Battambang', 'Noto Sans Khmer', se
 /** Even-width digits. Not fontVariantNumeric 'tabular-nums': the print and
  *  preview styles shrink any element styled with that (the VAT TIN boxes). */
 const NUM: CSSProperties = { fontFeatureSettings: '"tnum" 1', whiteSpace: 'nowrap' };
+
+/** The shop name's size for one line: 40px for a short name, smaller as
+ *  it grows (by letters — Khmer marks don't widen it), never under 20px. */
+function shopNameSize(name: string): number {
+  const letters = [...name].filter(ch => !/[\u17B4-\u17D3\u17DD]/.test(ch)).length;
+  return letters <= 10 ? 40 : Math.max(20, Math.round(400 / letters));
+}
 
 function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; accent: string; align: 'left' | 'right' }) {
   return (
@@ -105,7 +111,12 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               : { width: 'auto', height: sized(size), maxWidth: sized(Math.round(size * 90 / 40)), borderRadius: 4 };
             return <img src={d.logo.src} alt="" style={{ ...box, objectFit: 'contain', display: 'block', margin: '0 auto 2mm' }} />;
           })()}
-          <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '40px', fontWeight: 400, color: ink, lineHeight: 1.45 }}>
+          {/* One line, never cut: a longer name prints smaller (40px up to
+              ~10 letters, down to 20px). */}
+          <div className="kh-title" style={{
+            fontFamily: MOUL, fontSize: `${shopNameSize(d.shopName)}px`, fontWeight: 400, color: ink,
+            lineHeight: 1.45, whiteSpace: 'nowrap',
+          }}>
             {d.shopName}
           </div>
           {!!d.tagline && (
@@ -119,7 +130,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           middle, its phones on the right — both sides centred on
           វិក្កយបត្រ / INVOICE. */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '3mm' }}>
-        <div style={{ flex: 1, fontSize: '11px', color: ink, lineHeight: 1.45, minWidth: 0 }}>{d.address}</div>
+        <div style={{ flex: 1, fontSize: '9px', color: ink, lineHeight: 1.45, minWidth: 0 }}>{d.address}</div>
         <div style={{ textAlign: 'center', flexShrink: 0 }}>
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '16px', fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
           <div style={{ fontSize: '12px', fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
@@ -195,11 +206,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showBuyer && <div>អ្នកទិញ / Buyer</div>}
             {!!d.customer && (
-              <div style={{ color: '#000', fontSize: '11px', lineHeight: 1.4, marginTop: '1mm' }}>
-                <div style={{ fontSize: '12px', fontWeight: 700 }}>{d.customer}</div>
-                {!!d.customerPhone && <div style={NUM}>{d.customerPhone}</div>}
-                {!!d.customerAddress && <div>{d.customerAddress}</div>}
-              </div>
+              <div style={{ color: '#000', fontSize: '12px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
             )}
             {d.showBuyer && (<><div style={{ height: d.customer ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
