@@ -74,7 +74,7 @@ function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; a
       {q && (
         <>
           {q.caption && (
-            <div style={{ fontSize: '10px', color: accent, fontWeight: 600, lineHeight: '13px', marginBottom: '2px', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: '9px', color: accent, fontWeight: 600, lineHeight: '13px', marginBottom: '2px', whiteSpace: 'nowrap' }}>
               {q.caption}
             </div>
           )}
@@ -88,7 +88,7 @@ function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; a
 export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
   const ink = d.accent;
   const line = `1px solid ${ink}`;
-  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '7.6mm', fontSize: '10px', verticalAlign: 'middle' };
+  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '7.6mm', fontSize: '9px', verticalAlign: 'middle' };
   const head: CSSProperties = { ...cell, height: 'auto', padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
   const rows = Math.max(d.logo ? BOOK_ROWS - BOOK_ROWS_LOGO_LESS : BOOK_ROWS, d.lines.length);
   const cols: { kh: string; en: string; width: string }[] = [
@@ -126,7 +126,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
             </div>
           </div>
           {!!d.tagline && (
-            <div style={{ fontSize: '10px', color: ink, lineHeight: '15px', marginTop: '2px' }}>{d.tagline}</div>
+            <div style={{ fontSize: '9px', color: ink, lineHeight: '15px', marginTop: '2px' }}>{d.tagline}</div>
           )}
         </div>
         <QrSlot q={d.qrs[1]} accent={ink} align="right" />
@@ -142,13 +142,13 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <div style={{ fontSize: '12px', fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
         </div>
         {/* Several numbers stack, one per line, as on the paper book. */}
-        <div style={{ flex: 1, textAlign: 'right', fontSize: '10px', fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
+        <div style={{ flex: 1, textAlign: 'right', fontSize: '9px', fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
           {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
         </div>
       </div>
 
       {/* Number · date */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4mm', margin: '3mm 0 2mm', fontSize: '10px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4mm', margin: '3mm 0 2mm', fontSize: '9px' }}>
         <div style={{ whiteSpace: 'nowrap' }}>
           <span style={{ color: ink }}>លេខ / No: </span><span style={{ fontWeight: 600, fontFamily: 'monospace' }}>{d.docNo}</span>
         </div>
@@ -164,8 +164,8 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <tr>
             {cols.map(c => (
               <th key={c.en} style={head}>
-                <div style={{ fontSize: '10px', lineHeight: '14px', fontWeight: 600 }}>{c.kh}</div>
-                <div style={{ fontSize: '10px', lineHeight: '13px', fontWeight: 400 }}>{c.en}</div>
+                <div style={{ fontSize: '9px', lineHeight: '14px', fontWeight: 600 }}>{c.kh}</div>
+                <div style={{ fontSize: '9px', lineHeight: '13px', fontWeight: 400 }}>{c.en}</div>
               </th>
             ))}
           </tr>
@@ -188,16 +188,16 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
 
       {/* Date line + totals: the foot of the book's page. */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6mm', marginTop: '3mm', breakInside: 'avoid' }}>
-        <div style={{ fontSize: '10px', color: ink, paddingTop: '4px', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: '9px', color: ink, paddingTop: '4px', whiteSpace: 'nowrap' }}>
           ថ្ងៃទី <b style={{ color: '#000', ...NUM }}>{d.dateParts.d}</b> ខែ <b style={{ color: '#000', ...NUM }}>{d.dateParts.m}</b> ឆ្នាំ <b style={{ color: '#000', ...NUM }}>{d.dateParts.y}</b>
         </div>
         <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '45%' }}>
           <tbody>
             {d.totals.map((t, i) => (
               <tr key={i}>
-                <td style={{ fontSize: '10px', fontWeight: t.bold ? 700 : 400, color: ink, textAlign: 'right', padding: '2px 8px', whiteSpace: 'nowrap' }}>{t.label}</td>
+                <td style={{ fontSize: '9px', fontWeight: t.bold ? 700 : 400, color: ink, textAlign: 'right', padding: '2px 8px', whiteSpace: 'nowrap' }}>{t.label}</td>
                 <td style={{
-                  fontSize: '10px', fontWeight: t.bold ? 700 : 400, textAlign: 'right', padding: '3px 6px',
+                  fontSize: '9px', fontWeight: t.bold ? 700 : 400, textAlign: 'right', padding: '3px 6px',
                   border: line, borderTop: i === 0 ? line : 'none', minWidth: '30mm', ...NUM,
                 }}>{t.value}</td>
               </tr>
@@ -207,19 +207,19 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
       </div>
 
       {(d.showBuyer || d.showSeller || !!d.customer) && (
-        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '6mm', fontSize: '10px', color: ink, breakInside: 'avoid' }}>
+        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '6mm', fontSize: '9px', color: ink, breakInside: 'avoid' }}>
           {/* The customer is written in under Buyer, as on the paper book. */}
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showBuyer && <div>អ្នកទិញ / Buyer</div>}
             {!!d.customer && (
-              <div style={{ color: '#000', fontSize: '10px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
+              <div style={{ color: '#000', fontSize: '9px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
             )}
             {d.showBuyer && (<><div style={{ height: d.customer ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showSeller && <div>អ្នកលក់ / Seller</div>}
             {d.showSeller && !!d.seller && (
-              <div style={{ color: '#000', fontSize: '10px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
+              <div style={{ color: '#000', fontSize: '9px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
             )}
             {d.showSeller && (<><div style={{ height: d.seller ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
