@@ -168,7 +168,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         </div>
         {/* Several numbers stack, one per line, as on the paper book. */}
         <div style={{ flex: 1, textAlign: 'right', fontSize: text, fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
-          {(d.phone ?? '').split(/\s*[\/,;\n]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
+          {(d.phone ?? '').split(/\s*[\/,;|\n]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
         </div>
       </div>
 
@@ -231,23 +231,23 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         </table>
       </div>
 
-      {(d.showBuyer || d.showSeller || !!d.customer) && (
+      {/* Buyer and Seller: the label and the name print whenever there is a
+          name (the customer; who made the invoice); the template's
+          signature switches add the dotted line to sign on. */}
+      {(d.showBuyer || d.showSeller || !!d.customer || !!d.seller) && (
         <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '2mm', fontSize: text, color: ink, breakInside: 'avoid' }}>
-          {/* The customer is written in under Buyer, as on the paper book. */}
-          <div style={{ width: '40%', textAlign: 'center' }}>
-            {d.showBuyer && <div>អ្នកទិញ / Buyer</div>}
-            {!!d.customer && (
-              <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
-            )}
-            {d.showBuyer && (<><div style={{ height: d.customer ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
-          </div>
-          <div style={{ width: '40%', textAlign: 'center' }}>
-            {d.showSeller && <div>អ្នកលក់ / Seller</div>}
-            {d.showSeller && !!d.seller && (
-              <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
-            )}
-            {d.showSeller && (<><div style={{ height: d.seller ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
-          </div>
+          {([
+            { label: 'អ្នកទិញ / Buyer', name: d.customer, sign: d.showBuyer },
+            { label: 'អ្នកលក់ / Seller', name: d.seller, sign: d.showSeller },
+          ]).map(p => (
+            <div key={p.label} style={{ width: '40%', textAlign: 'center' }}>
+              {(p.sign || !!p.name) && <div>{p.label}</div>}
+              {!!p.name && (
+                <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{p.name}</div>
+              )}
+              {p.sign && (<><div style={{ height: p.name ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
+            </div>
+          ))}
         </div>
       )}
     </div>
