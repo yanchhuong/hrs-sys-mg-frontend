@@ -1464,6 +1464,8 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
     docNo: 'INV-0001',
     dateText: `${dd}-${mm}-${now.getFullYear()}`,
     customer: 'Sample Customer',
+    customerPhone: '012 345 678',
+    customerAddress: 'Phnom Penh',
     lines: sample.map(x => ({ name: x.name, qty: String(x.qty), unitPrice: money(x.unit), amount: money(x.qty * x.unit) })),
     totals: [{ label: 'សរុប Total:', value: money(total), bold: true }],
     dateParts: { d: dd, m: mm, y: String(now.getFullYear()) },

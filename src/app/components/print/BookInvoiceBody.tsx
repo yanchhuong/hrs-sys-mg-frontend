@@ -38,6 +38,8 @@ export interface BookInvoiceData {
   /** Issue date, as printed beside the number. */
   dateText: string;
   customer?: string;
+  customerPhone?: string;
+  customerAddress?: string;
   lines: { name: string; qty: string; unitPrice: string; amount: string }[];
   /** Right-aligned under the grid; the last bold row is the total. */
   totals: { label: string; value: string; bold?: boolean }[];
@@ -113,27 +115,37 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         <QrSlot q={d.qrs[1]} accent={ink} align="right" />
       </div>
 
-      {/* Address · title · phone — the sides centred on the title, so the
-          address reads on the same row as វិក្កយបត្រ / INVOICE. */}
+      {/* The title row: the shop's address and phones on the left, the
+          title in the middle, the customer on the right — both sides
+          centred on វិក្កយបត្រ / INVOICE. */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '3mm' }}>
-        <div style={{ flex: 1, fontSize: '11px', color: ink, lineHeight: '16px', minWidth: 0 }}>{d.address}</div>
+        <div style={{ flex: 1, fontSize: '11px', color: ink, lineHeight: 1.45, minWidth: 0 }}>
+          {!!d.address && <div>{d.address}</div>}
+          {/* Several numbers stack, one per line, as on the paper book. */}
+          {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, i) => (
+            <div key={i} style={{ fontSize: '12px', fontWeight: 700, ...NUM }}>{n}</div>
+          ))}
+        </div>
         <div style={{ textAlign: 'center', flexShrink: 0 }}>
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '16px', fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
           <div style={{ fontSize: '12px', fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
         </div>
-        {/* Several numbers stack, one per line, as on the paper book. */}
-        <div style={{ flex: 1, textAlign: 'right', fontSize: '12px', fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
-          {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, i) => <div key={i} style={NUM}>{n}</div>)}
+        <div style={{ flex: 1, textAlign: 'right', fontSize: '11px', lineHeight: 1.45, minWidth: 0 }}>
+          {!!d.customer && (
+            <>
+              <div style={{ color: ink }}>អតិថិជន / Customer</div>
+              <div style={{ fontSize: '12px', fontWeight: 700 }}>{d.customer}</div>
+              {!!d.customerPhone && <div style={NUM}>{d.customerPhone}</div>}
+              {!!d.customerAddress && <div>{d.customerAddress}</div>}
+            </>
+          )}
         </div>
       </div>
 
-      {/* Number · customer · date */}
+      {/* Number · date */}
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4mm', margin: '3mm 0 2mm', fontSize: '11px' }}>
         <div style={{ whiteSpace: 'nowrap' }}>
           <span style={{ color: ink }}>លេខ / No: </span><span style={{ fontWeight: 600, fontFamily: 'monospace' }}>{d.docNo}</span>
-        </div>
-        <div style={{ flex: 1, textAlign: 'center', minWidth: 0 }}>
-          {!!d.customer && (<><span style={{ color: ink }}>អតិថិជន / Customer: </span><span style={{ fontWeight: 600 }}>{d.customer}</span></>)}
         </div>
         <div style={{ whiteSpace: 'nowrap' }}>
           <span style={{ color: ink }}>កាលបរិច្ឆេទ / Date: </span><span style={{ fontWeight: 600, ...NUM }}>{d.dateText}</span>
