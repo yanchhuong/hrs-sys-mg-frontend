@@ -58,6 +58,7 @@ import { invoiceTemplates, defaultTemplateConfig } from '../../api/invoiceTempla
 import { useLogoTint } from '../../utils/useLogoTint';
 import { hexToRgb, toBandTint } from '../../utils/logoColor';
 import type { InvoiceTemplate, TemplateConfig } from '../../api/invoiceTemplates';
+import { BookInvoiceBody, type BookInvoiceData } from '../print/BookInvoiceBody';
 import { formatCurrencyAmount, isWholeUnitCurrency } from '../../utils/format';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { convertAmount, itemPriceInDoc, moneyEpsilon, otherCompanyCurrency } from '../../utils/currencyMath';
@@ -5114,6 +5115,57 @@ export function PrintTaxInvoice({
    * unchanged. Same default as the preview, so the two agree. */
   const accent = cfgHeader.accentColor ?? '#2563eb';
 
+  /* v-template-book — the Book layout's page, from the same figures the
+   * standard one prints: title per kind, lines, totals with the same
+   * Discount / VAT / second-currency / Deposit-Remain rules. */
+  const isBook = cfg.layout === 'book';
+  const book: BookInvoiceData | null = isBook ? (() => {
+    const templateTitle = (cfgHeader.title ?? '').trim();
+    const kindTitle = title ? title
+      : invoice.kind === 'tax' ? { kh: 'វិក្កយបត្រអាករ', en: 'TAX INVOICE' }
+      : invoice.kind === 'credit_note' ? { kh: 'លិខិតឥណទាន', en: 'CREDIT NOTE' }
+      : invoice.kind === 'debit_note' ? { kh: 'លិខិតឥណពន្ធ', en: 'DEBIT NOTE' }
+      : { kh: 'វិក្កយបត្រ', en: (templateTitle || 'INVOICE').toUpperCase() };
+    const paidAmt = received ?? invoice.paidAmount ?? 0;
+    const remainPrimary = balance ?? invoice.netBalance ?? (invoice.total - paidAmt);
+    const hasPartialPayment = paidAmt > 0 && invoice.status !== 'paid' && remainPrimary > 0;
+    const pct = invoice.discountType === 'percent' && discountPct > 0 ? ` ${discountPct}%` : '';
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(invoice.issueDate ?? '');
+    return {
+      shopName: (cfgHeader.shopName ?? '').trim() || companyKh || companyEn,
+      tagline: (cfgHeader.tagline ?? '').trim() || undefined,
+      accent,
+      qrs: cfgFooter.showBanking === false ? [] : banks.filter(b => !!b.qrDataUrl).slice(0, 2)
+        .map(b => ({ src: b.qrDataUrl as string, caption: b.bankName || undefined })),
+      address: company?.address || undefined,
+      phone: company?.phone || undefined,
+      title: kindTitle,
+      docNo: invoice.invoiceNo,
+      dateText: fmtDate(invoice.issueDate),
+      customer: String(customer?.name ?? '').trim() || undefined,
+      lines: invoice.items.map(it => ({
+        name: [it.stockItemId ? skuById[it.stockItemId] : '', it.name].filter(Boolean).join(' '),
+        qty: [it.quantity, it.unit].filter(v => v != null && v !== '').join(' '),
+        unitPrice: fmtPrimary(it.unitPrice),
+        amount: fmtPrimary(it.lineTotal),
+      })),
+      totals: [
+        ...(showDiscount || showVat ? [{ label: 'សរុប / Sub Total', value: fmtPrimary(invoice.subtotal) }] : []),
+        ...(showDiscount ? [{ label: `បញ្ចុះតម្លៃ${pct} / Discount${pct}`, value: `− ${fmtPrimary(invoice.discountAmount ?? 0)}` }] : []),
+        ...(showVat ? [{ label: `អាករ ${vatPct}% / VAT ${vatPct}%`, value: fmtPrimary(invoice.taxAmount) }] : []),
+        { label: 'សរុប Total:', value: fmtPrimary(invoice.total), bold: true },
+        ...(showSecondary && grandSecondaryRaw != null ? [{ label: `សរុប (${secondaryCode}) / Total (${secondaryCode})`, value: fmtSecondary(grandSecondary), bold: true }] : []),
+        ...(hasPartialPayment ? [
+          { label: 'បានទទួល / Deposit', value: fmtPrimary(paidAmt) },
+          { label: 'នៅសល់ / Remain', value: fmtPrimary(remainPrimary), bold: true },
+        ] : []),
+      ],
+      dateParts: iso ? { d: iso[3], m: iso[2], y: iso[1] } : { d: '', m: '', y: '' },
+      showBuyer: cfgFooter.showCustomerSignature !== false,
+      showSeller: cfgFooter.showSellerSignature !== false,
+    };
+  })() : null;
+
   const tree = (
     <div className="print-tax-invoice" style={{
       // Custom property; cast because React's CSSProperties has no
@@ -5135,6 +5187,7 @@ export function PrintTaxInvoice({
           stamp lower on the page so it sits over the Invoice N° /
           Issue Date / Payment Due Date block on the right column. */}
       <PaidStamp show={!!paid} variant="print" />
+      {book ? <BookInvoiceBody d={book} /> : (<>
       {/* Header — driven by the template config so logo position
        *  (left/middle/right) + size + shape reflect the operator's
        *  Templates choices. A logo on the left or right sits flush to
@@ -5682,6 +5735,7 @@ export function PrintTaxInvoice({
           )}
         </div>
       )}
+      </>)}
     </div>
   );
   // createPortal's return type changed between React 17 / 18 type defs

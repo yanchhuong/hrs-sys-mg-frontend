@@ -20,7 +20,14 @@ export type PaperSize = 'A4' | 'A5' | '80mm' | '58mm';
 export type LogoPosition = 'left' | 'middle' | 'right';
 export type LogoShape    = 'circle' | 'square' | 'rectangle';
 
+/** v-template-book — the page design. 'standard' (default) is the
+ *  bilingual tax-invoice letterhead; 'book' is a shop's carbon-copy
+ *  invoice book: shop name large in Moul, payment QRs in the top
+ *  corners, a numbered grid filled to the foot of the page. */
+export type TemplateLayout = 'standard' | 'book';
 export interface TemplateConfig {
+  /** Omitted → 'standard', so every existing template prints as before. */
+  layout?: TemplateLayout;
   /** Target paper size. Drives the entire preview / print layout —
    *  A4/A5 use the full-page bilingual invoice format; 58mm/80mm
    *  use the narrow thermal-receipt format. Omitted → inferred
@@ -43,6 +50,11 @@ export interface TemplateConfig {
      *  it for HEIGHT and scales width proportionally. Range 24–160.
      *  Default: 60 (matches current print behaviour). */
     logoSize?: number;
+    /** v-template-book — the large name at the top of the Book layout.
+     *  Blank → the company's legal (Khmer) name, then its name. */
+    shopName?: string;
+    /** v-template-book — the line under the shop name (what it sells). */
+    tagline?: string;
     /** Print company name / address / tax id block. */
     showCompanyBlock?: boolean;
     /** Overrides for the printed doc title (default: 'Invoice'). */

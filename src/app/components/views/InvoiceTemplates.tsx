@@ -29,6 +29,8 @@ import { TableRowsSkeleton } from '../common/LoadingSkeletons';
 import { ListError } from '../common/ListStates';
 import { hexToRgb, toBandTint } from '../../utils/logoColor';
 import { useCompanyLogo, useCompanyInfo } from '../../hooks/useCompanyLogo';
+import { BookInvoiceBody, type BookInvoiceData } from '../print/BookInvoiceBody';
+import { loadBankAccounts } from '../../utils/bankAccount';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { convertAmount } from '../../utils/currencyMath';
 import { formatCurrencyAmount } from '../../utils/format';
@@ -89,6 +91,18 @@ const SAMPLE_PRESETS: TemplatePreset[] = [
     kind: 'invoice',
     config: defaultTemplateConfig(),
     isRecommendedDefault: true,
+  },
+  {
+    id: 'shop-book-a5',
+    name: 'Shop Book · A5',
+    description: 'Like a carbon-copy invoice book: your shop name large in Khmer, payment QRs in the top corners, numbered rows down to the total, the date line and Buyer / Seller signatures. Type the shop name and tagline under Header.',
+    kind: 'invoice',
+    config: {
+      ...defaultTemplateConfig(),
+      layout: 'book',
+      paperSize: 'A5',
+      header: { ...defaultTemplateConfig().header, accentColor: '#1e40af', shopName: '', tagline: '' },
+    },
   },
   {
     id: 'thermal-80-receipt',
@@ -906,6 +920,36 @@ function TemplateEditorDialog({
               </p>
             </div>
 
+            {/* v-template-book — the page design. Standard is today's
+                letterhead; Book is the carbon-copy invoice book. */}
+            {kind === 'invoice' && (
+              <div className="space-y-1">
+                <Label className="text-xs">Layout</Label>
+                <div className="inline-flex items-center gap-1 rounded-md border p-1 bg-white">
+                  {([['standard', 'Standard'], ['book', 'Book']] as const).map(([v, label]) => {
+                    const active = (config.layout ?? 'standard') === v;
+                    return (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setConfig(c => ({ ...c, layout: v }))}
+                        className={`px-3 h-8 text-xs rounded transition ${
+                          active ? 'bg-blue-600 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-gray-500">
+                  {(config.layout ?? 'standard') === 'book'
+                    ? 'Like an invoice book: shop name large, payment QRs in the top corners, numbered rows down to the total. Logo, notes, terms and the thank-you band are not printed.'
+                    : 'The bilingual letterhead: logo, company block, customer details, notes and the thank-you band.'}
+                </p>
+              </div>
+            )}
+
             {(() => {
               const docs = kind === 'invoice' ? 'Invoices' : 'Receipts';
               const other = rows.find(r => r.kind === kind && r.isDefault && r.id !== editing?.id);
@@ -945,6 +989,18 @@ function TemplateEditorDialog({
                   <Input type="color" value={config.header?.accentColor ?? '#2563eb'} onChange={e => patchHeader({ accentColor: e.target.value })} className="h-9 p-1" />
                 </div>
               </div>
+              {kind === 'invoice' && config.layout === 'book' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Shop name (large, Khmer)</Label>
+                    <Input value={config.header?.shopName ?? ''} placeholder="Company name" onChange={e => patchHeader({ shopName: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Tagline</Label>
+                    <Input value={config.header?.tagline ?? ''} placeholder="What the shop sells" onChange={e => patchHeader({ tagline: e.target.value })} />
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap gap-3">
                 <SwitchRow label="Show logo"          checked={!!config.header?.showLogo}         onChange={v => patchHeader({ showLogo: v })} />
                 <SwitchRow label="Show company block" checked={!!config.header?.showCompanyBlock} onChange={v => patchHeader({ showCompanyBlock: v })} />
@@ -1347,7 +1403,66 @@ function SwitchRow({ label, checked, onChange, disabled, title }: {
 function TemplatePreview({ config, kind = 'invoice' }: { config: TemplateConfig; kind?: TemplateKind }) {
   const size = effectivePaperSize(config, kind);
   if (isThermal(size)) return <ThermalReceiptPreview config={config} paperSize={size} />;
+  if (config.layout === 'book') return <FitToPage><BookTemplatePreview config={config} /></FitToPage>;
   return <FitToPage><A4InvoicePreview config={config} /></FitToPage>;
+}
+
+/** A stand-in for a corner QR in the preview when no payment QR is set up. */
+const QR_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="2" y="2" width="96" height="96" fill="none" stroke="#94a3b8" stroke-width="3" stroke-dasharray="8 6"/><text x="50" y="58" font-size="22" text-anchor="middle" fill="#94a3b8" font-family="sans-serif">QR</text></svg>');
+
+/**
+ * v-template-book — the Book layout's preview: the print's own
+ * BookInvoiceBody (components/print), fed the company's details, its
+ * payment QRs and the same sample lines as the standard preview.
+ */
+function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
+  const config = withDefaults(stored);
+  const h = config.header ?? {};
+  const f = config.footer ?? {};
+  const company = useCompanyInfo();
+  const ccy = usePrimaryCurrency();
+  const rate = ccy.rate && ccy.rate > 0 ? ccy.rate : 4100;
+  const money = (usd: number) => formatCurrencyAmount(convertAmount(usd, 'USD', ccy.primary, rate) ?? usd, ccy.primary);
+  const sample = [
+    { name: 'ធុងទឹកជ័រ 20L', qty: 2, unit: 4.5 },
+    { name: 'កន្ត្រកជ័រ', qty: 5, unit: 1.2 },
+    { name: 'ចានជ័រ (12)', qty: 3, unit: 2.0 },
+  ];
+  const total = sample.reduce((s, x) => s + x.qty * x.unit, 0);
+  const banks = f.showBanking === false ? [] : loadBankAccounts('sale').filter(b => !!b.qrDataUrl).slice(0, 2);
+  const qrs = banks.length > 0
+    ? banks.map(b => ({ src: b.qrDataUrl as string, caption: b.bankName || undefined }))
+    : f.showBanking === false ? [] : [{ src: QR_PLACEHOLDER }, { src: QR_PLACEHOLDER }];
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const d: BookInvoiceData = {
+    shopName: (h.shopName ?? '').trim() || company?.legalName?.trim() || company?.name || 'ឈ្មោះហាង',
+    tagline: (h.tagline ?? '').trim() || undefined,
+    accent: h.accentColor ?? '#2563eb',
+    qrs,
+    address: company?.address || undefined,
+    phone: company?.phone || undefined,
+    title: { kh: 'វិក្កយបត្រ', en: ((h.title ?? '').trim() || 'INVOICE').toUpperCase() },
+    docNo: 'INV-0001',
+    dateText: `${dd}-${mm}-${now.getFullYear()}`,
+    customer: 'Sample Customer',
+    lines: sample.map(x => ({ name: x.name, qty: String(x.qty), unitPrice: money(x.unit), amount: money(x.qty * x.unit) })),
+    totals: [{ label: 'សរុប Total:', value: money(total), bold: true }],
+    dateParts: { d: dd, m: mm, y: String(now.getFullYear()) },
+    showBuyer: f.showCustomerSignature !== false,
+    showSeller: f.showSellerSignature !== false,
+  };
+  return (
+    <div className="border rounded-md bg-white overflow-clip" style={{
+      padding: '20px 24px', color: '#000', fontSize: 11,
+      fontFamily: "'Battambang','Noto Sans Khmer',system-ui,sans-serif",
+      aspectRatio: '210 / 297',
+    }}>
+      <BookInvoiceBody d={d} />
+    </div>
+  );
 }
 
 /**
