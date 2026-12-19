@@ -19,6 +19,10 @@
 import type { CSSProperties } from 'react';
 
 export interface BookInvoiceData {
+  /** Company logo, centred above the shop name; omitted → no logo.
+   *  size is CSS px (the template's logo size), grown in print by
+   *  --logo-scale like the standard layout's logo. */
+  logo?: { src: string; size: number; shape: 'circle' | 'square' | 'rectangle' };
   /** Large centred name, in Moul. */
   shopName: string;
   /** One line under the name: what the shop sells. */
@@ -44,8 +48,10 @@ export interface BookInvoiceData {
 }
 
 /** Numbered rows on the sheet: the book's page, the lines written in
- *  first. More lines than this run on to the next sheet. */
+ *  first. More lines than this run on to the next sheet. A logo above
+ *  the shop name takes the height of BOOK_ROWS_LOGO_LESS rows. */
 export const BOOK_ROWS = 15;
+const BOOK_ROWS_LOGO_LESS = 3;
 
 const MOUL = "'Khmer OS Muol Light', 'Moul', 'Battambang', 'Noto Sans Khmer', serif";
 /** Even-width digits. Not fontVariantNumeric 'tabular-nums': the print and
@@ -74,7 +80,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
   const line = `1px solid ${ink}`;
   const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '7.6mm', fontSize: '12px', verticalAlign: 'middle' };
   const head: CSSProperties = { ...cell, height: 'auto', padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
-  const rows = Math.max(BOOK_ROWS, d.lines.length);
+  const rows = Math.max(d.logo ? BOOK_ROWS - BOOK_ROWS_LOGO_LESS : BOOK_ROWS, d.lines.length);
   const cols: { kh: string; en: string; width: string }[] = [
     { kh: 'ល.រ', en: 'Nº', width: '8%' },
     { kh: 'ឈ្មោះទំនិញ', en: 'Name of Goods', width: '44%' },
@@ -89,6 +95,14 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '4mm' }}>
         <QrSlot q={d.qrs[0]} accent={ink} align="left" />
         <div style={{ flex: 1, textAlign: 'center', minWidth: 0 }}>
+          {d.logo && (() => {
+            const sized = (n: number) => `calc(${n}px * var(--logo-scale, 1))`;
+            const { size, shape } = d.logo;
+            const box: CSSProperties = shape === 'circle' ? { width: sized(size), height: sized(size), borderRadius: 9999 }
+              : shape === 'square' ? { width: sized(size), height: sized(size), borderRadius: 4 }
+              : { width: 'auto', height: sized(size), maxWidth: sized(Math.round(size * 90 / 40)), borderRadius: 4 };
+            return <img src={d.logo.src} alt="" style={{ ...box, objectFit: 'contain', display: 'block', margin: '0 auto 2mm' }} />;
+          })()}
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '52px', fontWeight: 400, color: ink, lineHeight: 1.45 }}>
             {d.shopName}
           </div>
@@ -106,7 +120,10 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '16px', fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
           <div style={{ fontSize: '12px', fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
         </div>
-        <div style={{ flex: 1, textAlign: 'right', fontSize: '14px', fontWeight: 700, color: ink, ...NUM }}>{d.phone}</div>
+        {/* Several numbers stack, one per line, as on the paper book. */}
+        <div style={{ flex: 1, textAlign: 'right', fontSize: '12px', fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
+          {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, i) => <div key={i} style={NUM}>{n}</div>)}
+        </div>
       </div>
 
       {/* Number · customer · date */}

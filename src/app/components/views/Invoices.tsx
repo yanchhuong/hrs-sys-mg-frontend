@@ -5132,6 +5132,9 @@ export function PrintTaxInvoice({
     const pct = invoice.discountType === 'percent' && discountPct > 0 ? ` ${discountPct}%` : '';
     const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(invoice.issueDate ?? '');
     return {
+      logo: cfgHeader.showLogo && company?.logoUrl
+        ? { src: company.logoUrl, size: Math.min(160, Math.max(24, cfgHeader.logoSize ?? 60)), shape: cfgHeader.logoShape ?? 'rectangle' }
+        : undefined,
       shopName: (cfgHeader.shopName ?? '').trim() || companyKh || companyEn,
       tagline: (cfgHeader.tagline ?? '').trim() || undefined,
       accent,

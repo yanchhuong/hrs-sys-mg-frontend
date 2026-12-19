@@ -944,7 +944,7 @@ function TemplateEditorDialog({
                 </div>
                 <p className="text-[11px] text-gray-500">
                   {(config.layout ?? 'standard') === 'book'
-                    ? 'Like an invoice book: shop name large, payment QRs in the top corners, numbered rows down to the total. Logo, notes, terms and the thank-you band are not printed.'
+                    ? 'Like an invoice book: shop name large, payment QRs in the top corners, numbered rows down to the total. The logo (Show logo) sits centred above the shop name. Notes, terms and the thank-you band are not printed.'
                     : 'The bilingual letterhead: logo, company block, customer details, notes and the thank-you band.'}
                 </p>
               </div>
@@ -1421,6 +1421,7 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
   const h = config.header ?? {};
   const f = config.footer ?? {};
   const company = useCompanyInfo();
+  const companyLogo = useCompanyLogo();
   const ccy = usePrimaryCurrency();
   const rate = ccy.rate && ccy.rate > 0 ? ccy.rate : 4100;
   const money = (usd: number) => formatCurrencyAmount(convertAmount(usd, 'USD', ccy.primary, rate) ?? usd, ccy.primary);
@@ -1438,6 +1439,9 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const d: BookInvoiceData = {
+    logo: h.showLogo && companyLogo
+      ? { src: companyLogo, size: Math.min(160, Math.max(24, h.logoSize ?? 60)), shape: h.logoShape ?? 'rectangle' }
+      : undefined,
     shopName: (h.shopName ?? '').trim() || company?.legalName?.trim() || company?.name || 'ឈ្មោះហាង',
     tagline: (h.tagline ?? '').trim() || undefined,
     accent: h.accentColor ?? '#2563eb',
