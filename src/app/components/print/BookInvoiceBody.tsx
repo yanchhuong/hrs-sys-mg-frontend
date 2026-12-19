@@ -61,13 +61,6 @@ const MOUL = "'Khmer OS Muol Light', 'Moul', 'Battambang', 'Noto Sans Khmer', se
  *  preview styles shrink any element styled with that (the VAT TIN boxes). */
 const NUM: CSSProperties = { fontFeatureSettings: '"tnum" 1', whiteSpace: 'nowrap' };
 
-/** The shop name's size for one line: 40px for a short name, smaller as
- *  it grows (by letters — Khmer marks don't widen it), never under 20px. */
-function shopNameSize(name: string): number {
-  const letters = [...name].filter(ch => !/[\u17B4-\u17D3\u17DD]/.test(ch)).length;
-  return letters <= 10 ? 40 : Math.max(20, Math.round(400 / letters));
-}
-
 function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; accent: string; align: 'left' | 'right' }) {
   return (
     <div style={{ width: '34mm', flexShrink: 0, textAlign: align }}>
@@ -113,13 +106,12 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               : { width: 'auto', height: sized(size), maxWidth: sized(Math.round(size * 90 / 40)), borderRadius: 4 };
             return <img src={d.logo.src} alt="" style={{ ...box, objectFit: 'contain', display: 'block', margin: '0 auto 2mm' }} />;
           })()}
-          {/* One line, never cut: a longer name prints smaller (40px up to
-              ~10 letters, down to 20px). */}
+          {/* 18px bold, one line. */}
           {/* A flex row centres even a name wider than its column: it spills
               evenly to both sides instead of only to the right. */}
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <div className="kh-title" style={{
-              fontFamily: MOUL, fontSize: `${shopNameSize(d.shopName)}px`, fontWeight: 400, color: ink,
+              fontFamily: MOUL, fontSize: '18px', fontWeight: 700, color: ink,
               lineHeight: 1.45, whiteSpace: 'nowrap', flexShrink: 0,
             }}>
               {d.shopName}
