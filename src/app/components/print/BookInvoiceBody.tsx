@@ -88,7 +88,7 @@ function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; a
 export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
   const ink = d.accent;
   const line = `1px solid ${ink}`;
-  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '7.6mm', fontSize: '12px', verticalAlign: 'middle' };
+  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '7.6mm', fontSize: '10px', verticalAlign: 'middle' };
   const head: CSSProperties = { ...cell, height: 'auto', padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
   const rows = Math.max(d.logo ? BOOK_ROWS - BOOK_ROWS_LOGO_LESS : BOOK_ROWS, d.lines.length);
   const cols: { kh: string; en: string; width: string }[] = [
@@ -164,8 +164,8 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <tr>
             {cols.map(c => (
               <th key={c.en} style={head}>
-                <div style={{ fontSize: '11px', lineHeight: '15px', fontWeight: 600 }}>{c.kh}</div>
-                <div style={{ fontSize: '9px', lineHeight: '12px', fontWeight: 400 }}>{c.en}</div>
+                <div style={{ fontSize: '10px', lineHeight: '14px', fontWeight: 600 }}>{c.kh}</div>
+                <div style={{ fontSize: '10px', lineHeight: '13px', fontWeight: 400 }}>{c.en}</div>
               </th>
             ))}
           </tr>
