@@ -161,14 +161,14 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           middle, its phones on the right — both sides centred on
           វិក្កយបត្រ / INVOICE. The address prints a size smaller. */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '2mm' }}>
-        <div style={{ flex: 1, fontSize: px(d.size === 'A5' ? 9 : 10), color: ink, lineHeight: 1.45, minWidth: 0 }}>{d.address}</div>
+        <div style={{ flex: 1, fontSize: px(d.size === 'A5' ? 9 : 10), color: ink, lineHeight: 1.45, minWidth: 0, whiteSpace: 'pre-line' }}>{d.address}</div>
         <div style={{ textAlign: 'center', flexShrink: 0 }}>
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: px(z.titleKh), fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
           <div style={{ fontSize: px(z.titleEn), fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
         </div>
         {/* Several numbers stack, one per line, as on the paper book. */}
         <div style={{ flex: 1, textAlign: 'right', fontSize: text, fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
-          {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
+          {(d.phone ?? '').split(/\s*[\/,;\n]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
         </div>
       </div>
 

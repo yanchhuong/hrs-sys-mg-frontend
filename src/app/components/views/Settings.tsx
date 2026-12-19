@@ -402,12 +402,18 @@ function CompanyInformationCard() {
 
           <div className="space-y-2">
             <Label htmlFor="ci-phone">Phone</Label>
-            <Input
+            {/* v-company-phone-text — free text, one number per line (or
+                "010 80 60 67 / 012 503 133"); the Book invoice prints each
+                on its own line. 64 = the company_info.phone column. */}
+            <Textarea
               id="ci-phone"
               value={info.phone ?? ''}
               onChange={(e) => patch({ phone: e.target.value })}
-              placeholder="+855-23-000-0000"
+              placeholder={'010 80 60 67\n012 503 133'}
               disabled={loading}
+              rows={2}
+              maxLength={64}
+              className="min-h-[56px] resize-y"
             />
           </div>
 
