@@ -19,12 +19,18 @@
 import type { CSSProperties } from 'react';
 
 export interface BookInvoiceData {
+  /** The template's paper: 'A5' prints the compact book sizes, 'A4' the
+   *  standard ones (BOOK_SIZES). */
+  size: 'A4' | 'A5';
   /** Company logo, centred above the shop name; omitted → no logo.
    *  size is CSS px (the template's logo size), grown in print by
    *  --logo-scale like the standard layout's logo. */
   logo?: { src: string; size: number; shape: 'circle' | 'square' | 'rectangle' };
-  /** Large centred name, in Moul. */
+  /** Centred name: Moul when it is Khmer, bold body type otherwise. */
   shopName: string;
+  /** The company's legal name, under the shop name (skipped when it is
+   *  the same text). */
+  legalName?: string;
   /** One line under the name: what the shop sells. */
   tagline?: string;
   /** Ink colour of the printed form: rules, labels, the name. */
@@ -50,28 +56,47 @@ export interface BookInvoiceData {
   showSeller: boolean;
 }
 
-/** Numbered rows on the sheet: the book's page, the lines written in
- *  first. More lines than this run on to the next sheet. A logo above
- *  the shop name takes the height of BOOK_ROWS_LOGO_LESS rows. */
-export const BOOK_ROWS = 25;
-const BOOK_ROWS_LOGO_LESS = 3;
+/**
+ * Sizes per paper. A5 is the compact book (the paper book's 25 rows);
+ * A4 uses the Standard layout's sizes. Both lay out on the same A4
+ * column the print root gives — A5 prints it scaled to the sheet — so
+ * rows are counted to fill one sheet of each, the logo taking
+ * rowsLessWithLogo of them. Font px are CSS px before the print's text
+ * enlargement (Invoices.tsx / lib/print.web.ts largerText): sizes in its
+ * list (9, 10, 11, 12, 14, 15, 18, 20) print 1.69x; 16 does not.
+ */
+export const BOOK_SIZES = {
+  A5: {
+    name: 16, titleKh: 16, titleEn: 12, text: 9, caption: 9, table: 9, headKh: 9, headKhLine: 12,
+    legalEn: 9, legalKh: 10, qr: '19.5mm', qrSlot: '30mm', row: '6.4mm', rows: 25, rowsLessWithLogo: 4,
+  },
+  A4: {
+    name: 20, titleKh: 20, titleEn: 14, text: 11, caption: 10, table: 11, headKh: 11, headKhLine: 15,
+    legalEn: 11, legalKh: 12, qr: '26mm', qrSlot: '34mm', row: '7.6mm', rows: 17, rowsLessWithLogo: 2,
+  },
+} as const;
 
 const MOUL = "'Khmer OS Muol Light', 'Moul', 'Battambang', 'Noto Sans Khmer', serif";
+const BODY = "'Battambang', 'Noto Sans Khmer', system-ui, sans-serif";
+const KHMER = /[\u1780-\u17FF\u19E0-\u19FF]/;
 /** Even-width digits. Not fontVariantNumeric 'tabular-nums': the print and
  *  preview styles shrink any element styled with that (the VAT TIN boxes). */
 const NUM: CSSProperties = { fontFeatureSettings: '"tnum" 1', whiteSpace: 'nowrap' };
+const px = (n: number) => `${n}px`;
 
-function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; accent: string; align: 'left' | 'right' }) {
+function QrSlot({ q, accent, align, z }: {
+  q?: { src: string; caption?: string }; accent: string; align: 'left' | 'right'; z: typeof BOOK_SIZES[keyof typeof BOOK_SIZES];
+}) {
   return (
-    <div style={{ width: '30mm', flexShrink: 0, textAlign: align }}>
+    <div style={{ width: z.qrSlot, flexShrink: 0, textAlign: align }}>
       {q && (
         <>
           {q.caption && (
-            <div style={{ fontSize: '9px', color: accent, fontWeight: 600, lineHeight: '13px', marginBottom: '2px', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: px(z.caption), color: accent, fontWeight: 600, lineHeight: '12px', marginBottom: '1px', whiteSpace: 'nowrap' }}>
               {q.caption}
             </div>
           )}
-          <img src={q.src} alt="QR" style={{ width: '19.5mm', height: '19.5mm', objectFit: 'contain', display: 'inline-block' }} />
+          <img src={q.src} alt="QR" style={{ width: z.qr, height: z.qr, objectFit: 'contain', display: 'inline-block' }} />
         </>
       )}
     </div>
@@ -79,11 +104,17 @@ function QrSlot({ q, accent, align }: { q?: { src: string; caption?: string }; a
 }
 
 export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
+  const z = BOOK_SIZES[d.size] ?? BOOK_SIZES.A4;
   const ink = d.accent;
   const line = `1px solid ${ink}`;
-  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: '6.4mm', fontSize: '9px', verticalAlign: 'middle' };
+  const text = px(z.text);
+  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: z.row, fontSize: px(z.table), verticalAlign: 'middle' };
   const head: CSSProperties = { ...cell, height: 'auto', padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
-  const rows = Math.max(d.logo ? BOOK_ROWS - BOOK_ROWS_LOGO_LESS : BOOK_ROWS, d.lines.length);
+  const rows = Math.max(d.logo ? z.rows - z.rowsLessWithLogo : z.rows, d.lines.length);
+  const nameKh = KHMER.test(d.shopName);
+  const legal = (d.legalName ?? '').trim();
+  const showLegal = !!legal && legal !== d.shopName.trim();
+  const legalKh = KHMER.test(legal);
   const cols: { kh: string; en: string; width: string }[] = [
     { kh: 'ល.រ', en: 'Nº', width: '8%' },
     { kh: 'ឈ្មោះទំនិញ', en: 'Name of Goods', width: '44%' },
@@ -94,9 +125,9 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
 
   return (
     <div className="book-invoice" style={{ display: 'block' }}>
-      {/* Header: QR · shop name + tagline · QR */}
+      {/* Header: QR · logo, shop name, legal name, tagline · QR */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '4mm' }}>
-        <QrSlot q={d.qrs[0]} accent={ink} align="left" />
+        <QrSlot q={d.qrs[0]} accent={ink} align="left" z={z} />
         <div style={{ flex: 1, textAlign: 'center', minWidth: 0 }}>
           {d.logo && (() => {
             const sized = (n: number) => `calc(${n}px * var(--logo-scale, 1))`;
@@ -106,41 +137,43 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               : { width: 'auto', height: sized(size), maxWidth: sized(Math.round(size * 90 / 40)), borderRadius: 4 };
             return <img src={d.logo.src} alt="" style={{ ...box, objectFit: 'contain', display: 'block', margin: '0 auto 2mm' }} />;
           })()}
-          {/* 16px bold, one line. */}
-          {/* A flex row centres even a name wider than its column: it spills
-              evenly to both sides instead of only to the right. */}
+          {/* Bold, one line; Moul for a Khmer name. A flex row centres even
+              a name wider than its column: it spills evenly to both sides. */}
           <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <div className="kh-title" style={{
-              fontFamily: MOUL, fontSize: '16px', fontWeight: 700, color: ink,
+            <div className={nameKh ? 'kh-title' : undefined} style={{
+              fontFamily: nameKh ? MOUL : BODY, fontSize: px(z.name), fontWeight: 700, color: ink,
               lineHeight: 1.45, whiteSpace: 'nowrap', flexShrink: 0,
             }}>
               {d.shopName}
             </div>
           </div>
+          {showLegal && (
+            <div style={{ fontFamily: BODY, fontSize: px(legalKh ? z.legalKh : z.legalEn), color: ink, lineHeight: 1.4 }}>{legal}</div>
+          )}
           {!!d.tagline && (
-            <div style={{ fontSize: '9px', color: ink, lineHeight: '15px', marginTop: '2px' }}>{d.tagline}</div>
+            <div style={{ fontSize: text, color: ink, lineHeight: '15px', marginTop: '2px' }}>{d.tagline}</div>
           )}
         </div>
-        <QrSlot q={d.qrs[1]} accent={ink} align="right" />
+        <QrSlot q={d.qrs[1]} accent={ink} align="right" z={z} />
       </div>
 
       {/* The title row: the shop's address on the left, the title in the
           middle, its phones on the right — both sides centred on
-          វិក្កយបត្រ / INVOICE. */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '3mm' }}>
-        <div style={{ flex: 1, fontSize: '9px', color: ink, lineHeight: 1.45, minWidth: 0 }}>{d.address}</div>
+          វិក្កយបត្រ / INVOICE. The address prints a size smaller. */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '2mm' }}>
+        <div style={{ flex: 1, fontSize: px(d.size === 'A5' ? 9 : 10), color: ink, lineHeight: 1.45, minWidth: 0 }}>{d.address}</div>
         <div style={{ textAlign: 'center', flexShrink: 0 }}>
-          <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '16px', fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
-          <div style={{ fontSize: '12px', fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
+          <div className="kh-title" style={{ fontFamily: MOUL, fontSize: px(z.titleKh), fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
+          <div style={{ fontSize: px(z.titleEn), fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
         </div>
         {/* Several numbers stack, one per line, as on the paper book. */}
-        <div style={{ flex: 1, textAlign: 'right', fontSize: '9px', fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
+        <div style={{ flex: 1, textAlign: 'right', fontSize: text, fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
           {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
         </div>
       </div>
 
       {/* Number · date */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4mm', margin: '3mm 0 2mm', fontSize: '9px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4mm', margin: '2mm 0 1.5mm', fontSize: text }}>
         <div style={{ whiteSpace: 'nowrap' }}>
           <span style={{ color: ink }}>លេខ / No: </span><span style={{ fontWeight: 600, fontFamily: 'monospace' }}>{d.docNo}</span>
         </div>
@@ -156,7 +189,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           <tr>
             {cols.map(c => (
               <th key={c.en} style={head}>
-                <div style={{ fontSize: '9px', lineHeight: '12px', fontWeight: 600 }}>{c.kh}</div>
+                <div style={{ fontSize: px(z.headKh), lineHeight: px(z.headKhLine), fontWeight: 600 }}>{c.kh}</div>
                 <div style={{ fontSize: '9px', lineHeight: '12px', fontWeight: 400 }}>{c.en}</div>
               </th>
             ))}
@@ -179,17 +212,17 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
       </table>
 
       {/* Date line + totals: the foot of the book's page. */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6mm', marginTop: '3mm', breakInside: 'avoid' }}>
-        <div style={{ fontSize: '9px', color: ink, paddingTop: '4px', whiteSpace: 'nowrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6mm', marginTop: '2mm', breakInside: 'avoid' }}>
+        <div style={{ fontSize: text, color: ink, paddingTop: '4px', whiteSpace: 'nowrap' }}>
           ថ្ងៃទី <b style={{ color: '#000', ...NUM }}>{d.dateParts.d}</b> ខែ <b style={{ color: '#000', ...NUM }}>{d.dateParts.m}</b> ឆ្នាំ <b style={{ color: '#000', ...NUM }}>{d.dateParts.y}</b>
         </div>
         <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '45%' }}>
           <tbody>
             {d.totals.map((t, i) => (
               <tr key={i}>
-                <td style={{ fontSize: '9px', fontWeight: t.bold ? 700 : 400, color: ink, textAlign: 'right', padding: '2px 8px', whiteSpace: 'nowrap' }}>{t.label}</td>
+                <td style={{ fontSize: text, fontWeight: t.bold ? 700 : 400, color: ink, textAlign: 'right', padding: '2px 8px', whiteSpace: 'nowrap' }}>{t.label}</td>
                 <td style={{
-                  fontSize: '9px', fontWeight: t.bold ? 700 : 400, textAlign: 'right', padding: '3px 6px',
+                  fontSize: text, fontWeight: t.bold ? 700 : 400, textAlign: 'right', padding: '3px 6px',
                   border: line, borderTop: i === 0 ? line : 'none', minWidth: '30mm', ...NUM,
                 }}>{t.value}</td>
               </tr>
@@ -199,19 +232,19 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
       </div>
 
       {(d.showBuyer || d.showSeller || !!d.customer) && (
-        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '3mm', fontSize: '9px', color: ink, breakInside: 'avoid' }}>
+        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '2mm', fontSize: text, color: ink, breakInside: 'avoid' }}>
           {/* The customer is written in under Buyer, as on the paper book. */}
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showBuyer && <div>អ្នកទិញ / Buyer</div>}
             {!!d.customer && (
-              <div style={{ color: '#000', fontSize: '9px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
+              <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.customer}</div>
             )}
             {d.showBuyer && (<><div style={{ height: d.customer ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showSeller && <div>អ្នកលក់ / Seller</div>}
             {d.showSeller && !!d.seller && (
-              <div style={{ color: '#000', fontSize: '9px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
+              <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
             )}
             {d.showSeller && (<><div style={{ height: d.seller ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>

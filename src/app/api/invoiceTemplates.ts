@@ -55,6 +55,9 @@ export interface TemplateConfig {
     shopName?: string;
     /** v-template-book — the line under the shop name (what it sells). */
     tagline?: string;
+    /** v-template-book — the company's legal name under the shop name.
+     *  Default true. */
+    showLegalName?: boolean;
     /** Print company name / address / tax id block. */
     showCompanyBlock?: boolean;
     /** Overrides for the printed doc title (default: 'Invoice'). */

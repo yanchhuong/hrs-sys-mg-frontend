@@ -5135,7 +5135,9 @@ export function PrintTaxInvoice({
       logo: cfgHeader.showLogo && company?.logoUrl
         ? { src: company.logoUrl, size: Math.min(160, Math.max(24, cfgHeader.logoSize ?? 60)), shape: cfgHeader.logoShape ?? 'rectangle' }
         : undefined,
+      size: cfg.paperSize === 'A5' ? 'A5' : 'A4',
       shopName: (cfgHeader.shopName ?? '').trim() || companyKh || companyEn,
+      legalName: cfgHeader.showLegalName === false ? undefined : (company?.legalName?.trim() || undefined),
       tagline: (cfgHeader.tagline ?? '').trim() || undefined,
       accent,
       qrs: cfgFooter.showBanking === false ? [] : banks.filter(b => !!b.qrDataUrl).slice(0, 2)

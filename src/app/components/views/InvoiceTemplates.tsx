@@ -999,6 +999,9 @@ function TemplateEditorDialog({
                     <Label className="text-xs">Tagline</Label>
                     <Input value={config.header?.tagline ?? ''} placeholder="What the shop sells" onChange={e => patchHeader({ tagline: e.target.value })} />
                   </div>
+                  <div className="col-span-2">
+                    <SwitchRow label="Show legal name under the shop name" checked={config.header?.showLegalName !== false} onChange={v => patchHeader({ showLegalName: v })} />
+                  </div>
                 </div>
               )}
               <div className="flex flex-wrap gap-3">
@@ -1454,7 +1457,9 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
     logo: h.showLogo
       ? { src: companyLogo || logoPlaceholder(h.logoShape ?? 'rectangle'), size: Math.min(160, Math.max(24, h.logoSize ?? 60)), shape: h.logoShape ?? 'rectangle' }
       : undefined,
+    size: config.paperSize === 'A5' ? 'A5' : 'A4',
     shopName: (h.shopName ?? '').trim() || company?.legalName?.trim() || company?.name || 'ឈ្មោះហាង',
+    legalName: h.showLegalName === false ? undefined : (company?.legalName?.trim() || 'Sample Legal Name Co., Ltd.'),
     tagline: (h.tagline ?? '').trim() || undefined,
     accent: h.accentColor ?? '#2563eb',
     qrs,
