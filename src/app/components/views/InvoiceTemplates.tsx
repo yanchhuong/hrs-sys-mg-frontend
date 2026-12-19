@@ -1458,7 +1458,7 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
       ? { src: companyLogo || logoPlaceholder(h.logoShape ?? 'rectangle'), size: Math.min(160, Math.max(24, h.logoSize ?? 60)), shape: h.logoShape ?? 'rectangle' }
       : undefined,
     size: config.paperSize === 'A5' ? 'A5' : 'A4',
-    shopName: (h.shopName ?? '').trim() || company?.legalName?.trim() || company?.name || 'ឈ្មោះហាង',
+    shopName: (h.shopName ?? '').trim() || company?.name?.trim() || company?.legalName?.trim() || 'ឈ្មោះហាង',
     legalName: h.showLegalName === false ? undefined : (company?.legalName?.trim() || 'Sample Legal Name Co., Ltd.'),
     tagline: (h.tagline ?? '').trim() || undefined,
     accent: h.accentColor ?? '#2563eb',

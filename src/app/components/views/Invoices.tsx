@@ -4649,7 +4649,7 @@ function InvoiceDetailDialog({
                 @page { margin: 0; size: ${printPaper ?? templatePaper}; }
               }
             `}</style>
-            <PrintTaxInvoice invoice={invoice} customer={customer} company={companyInfo} paid={isPaid} received={ledger.received} balance={arInv} currencySettings={currencySettings} template={invoiceTemplate} skuById={skuById} imageById={imageById} />
+            <PrintTaxInvoice invoice={invoice} customer={customer} company={companyInfo} paid={isPaid} received={ledger.received} balance={arInv} currencySettings={currencySettings} template={invoiceTemplate} skuById={skuById} imageById={imageById} paper={printPaper ?? templatePaper} />
           </>
         )}
 
@@ -4952,8 +4952,11 @@ function BiLabel({ kh, en, wrapEn = false }: { kh: string; en: string; wrapEn?: 
 }
 
 export function PrintTaxInvoice({
-  invoice, customer, company, paid, received, balance, currencySettings, template, skuById = {}, imageById = {}, title, partyLabel,
+  invoice, customer, company, paid, received, balance, currencySettings, template, skuById = {}, imageById = {}, title, partyLabel, paper,
 }: {
+  /** v-template-book — the paper picked for this print (the chooser's A4 /
+   *  A5). The Book layout sizes itself to it; omitted → the template's. */
+  paper?: 'A4' | 'A5';
   invoice: invoicesApi.Invoice;
   customer?: customersApi.Customer;
   company: settingsApi.CompanyInfo | null;
@@ -5135,8 +5138,9 @@ export function PrintTaxInvoice({
       logo: cfgHeader.showLogo && company?.logoUrl
         ? { src: company.logoUrl, size: Math.min(160, Math.max(24, cfgHeader.logoSize ?? 60)), shape: cfgHeader.logoShape ?? 'rectangle' }
         : undefined,
-      size: cfg.paperSize === 'A5' ? 'A5' : 'A4',
-      shopName: (cfgHeader.shopName ?? '').trim() || companyKh || companyEn,
+      size: paper ?? (cfg.paperSize === 'A5' ? 'A5' : 'A4'),
+      // The company's own name; its legal name prints on the line under it.
+      shopName: (cfgHeader.shopName ?? '').trim() || companyEn || companyKh,
       legalName: cfgHeader.showLegalName === false ? undefined : (company?.legalName?.trim() || undefined),
       tagline: (cfgHeader.tagline ?? '').trim() || undefined,
       accent,
