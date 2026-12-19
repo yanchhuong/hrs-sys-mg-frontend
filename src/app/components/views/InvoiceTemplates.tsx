@@ -1407,6 +1407,11 @@ function TemplatePreview({ config, kind = 'invoice' }: { config: TemplateConfig;
   return <FitToPage><A4InvoicePreview config={config} /></FitToPage>;
 }
 
+/** The preview's stand-in for a logo when the company has none uploaded
+ *  (Settings → Company): a dashed LOGO box, as the standard preview draws. */
+const LOGO_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 40"><rect x="1" y="1" width="88" height="38" rx="4" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/><text x="45" y="24" font-size="11" text-anchor="middle" fill="#9ca3af" font-family="sans-serif" font-weight="600">LOGO</text></svg>');
+
 /** A stand-in for a corner QR in the preview when no payment QR is set up. */
 const QR_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="2" y="2" width="96" height="96" fill="none" stroke="#94a3b8" stroke-width="3" stroke-dasharray="8 6"/><text x="50" y="58" font-size="22" text-anchor="middle" fill="#94a3b8" font-family="sans-serif">QR</text></svg>');
@@ -1439,8 +1444,8 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const d: BookInvoiceData = {
-    logo: h.showLogo && companyLogo
-      ? { src: companyLogo, size: Math.min(160, Math.max(24, h.logoSize ?? 60)), shape: h.logoShape ?? 'rectangle' }
+    logo: h.showLogo
+      ? { src: companyLogo || LOGO_PLACEHOLDER, size: Math.min(160, Math.max(24, h.logoSize ?? 60)), shape: h.logoShape ?? 'rectangle' }
       : undefined,
     shopName: (h.shopName ?? '').trim() || company?.legalName?.trim() || company?.name || 'ឈ្មោះហាង',
     tagline: (h.tagline ?? '').trim() || undefined,
