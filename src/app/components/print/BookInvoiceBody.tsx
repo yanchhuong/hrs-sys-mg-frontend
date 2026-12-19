@@ -234,22 +234,29 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
       {/* Buyer and Seller: the label and the name print whenever there is a
           name (the customer; who made the invoice); the template's
           signature switches add the dotted line to sign on. */}
-      {(d.showBuyer || d.showSeller || !!d.customer || !!d.seller) && (
+      {/* A walk-in sale (no customer, or POS's "Walk-in" customer) leaves
+          the Buyer name blank, to be written in by hand. */}
+      {(() => {
+        const walkIn = !d.customer || /^walk[\s-]?in$/i.test(d.customer.trim());
+        const people = [
+          { label: 'អ្នកទិញ / Buyer', name: walkIn ? undefined : d.customer, show: d.showBuyer || !!d.customer, sign: d.showBuyer },
+          { label: 'អ្នកលក់ / Seller', name: d.seller, show: d.showSeller || !!d.seller, sign: d.showSeller },
+        ];
+        return people.some(p => p.show) && (
         <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '2mm', fontSize: text, color: ink, breakInside: 'avoid' }}>
-          {([
-            { label: 'អ្នកទិញ / Buyer', name: d.customer, sign: d.showBuyer },
-            { label: 'អ្នកលក់ / Seller', name: d.seller, sign: d.showSeller },
-          ]).map(p => (
+          {people.map(p => (
             <div key={p.label} style={{ width: '40%', textAlign: 'center' }}>
-              {(p.sign || !!p.name) && <div>{p.label}</div>}
-              {!!p.name && (
-                <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{p.name}</div>
+              {p.show && <div>{p.label}</div>}
+              {p.show && (
+                // Blank keeps the line's height, so Buyer and Seller stay level.
+                <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm', minHeight: '1.4em' }}>{p.name ?? ''}</div>
               )}
-              {p.sign && (<><div style={{ height: p.name ? '7mm' : '12mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
+              {p.sign && (<><div style={{ height: '7mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
             </div>
           ))}
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
