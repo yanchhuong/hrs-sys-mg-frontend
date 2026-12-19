@@ -4782,7 +4782,9 @@ const TIN_TEXT_SCALE = 1.3;
 const PRINT_LOGO_SCALE = 1.5;
 const scaled = (px: number) => `${+(px * PRINT_TEXT_SCALE).toFixed(1)}px`;
 const largerText = (root: string) => [
-  `${root} { font-size: ${scaled(12)} !important; --logo-scale: ${PRINT_LOGO_SCALE}; }`,
+  // --book-text-scale: the Book layout's company name grows by it, the same
+  // 1.69x as the listed sizes, whatever its px (24 is not in the list).
+  `${root} { font-size: ${scaled(12)} !important; --logo-scale: ${PRINT_LOGO_SCALE}; --book-text-scale: ${PRINT_TEXT_SCALE}; }`,
   ...[9, 10, 11, 12, 14, 15, 18, 20].map(px =>
     `${root} [style*="font-size: ${px}px"] { font-size: ${scaled(px)} !important; }`),
   ...[12, 15].map(px => `${root} [style*="line-height: ${px}px"] { line-height: ${scaled(px)} !important; }`),

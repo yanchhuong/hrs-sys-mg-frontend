@@ -1512,6 +1512,8 @@ const PREVIEW_TEXT_CSS = [
   ...[8, 9, 10, 11, 12, 13, 18].map(px =>
     `.tpl-a4-page [style*="font-size: ${px}px"] { font-size: ${+(px * PREVIEW_TEXT_BOOST).toFixed(1)}px !important; }`),
   '.tpl-a4-page [style*="tabular-nums"] { font-size: 9px !important; }',
+  // The Book layout's company name grows by this, as the boosted sizes do.
+  `.tpl-a4-page { --book-text-scale: ${PREVIEW_TEXT_BOOST}; }`,
 ].join('\n');
 
 /** Lays `children` out PREVIEW_PAGE_W wide and zooms them to fill the width given. */

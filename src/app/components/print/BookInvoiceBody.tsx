@@ -63,15 +63,17 @@ export interface BookInvoiceData {
  * rows are counted to fill one sheet of each, the logo taking
  * rowsLessWithLogo of them. Font px are CSS px before the print's text
  * enlargement (Invoices.tsx / lib/print.web.ts largerText): sizes in its
- * list (9, 10, 11, 12, 14, 15, 18, 20) print 1.69x; 16 does not.
+ * list (9, 10, 11, 12, 14, 15, 18, 20) print 1.69x; 16 does not. The
+ * company name (nameEn / nameKh) grows by --book-text-scale instead, the
+ * same 1.69x for any px, so 18 (English) and 24 (Khmer) keep their ratio.
  */
 export const BOOK_SIZES = {
   A5: {
-    name: 14, titleKh: 16, titleEn: 12, text: 9, caption: 9, table: 9, headKh: 9, headKhLine: 12,
+    nameEn: 18, nameKh: 24, titleKh: 16, titleEn: 12, text: 9, caption: 9, table: 9, headKh: 9, headKhLine: 12,
     legalEn: 9, legalKh: 10, qr: '21.5mm', qrSlot: '30mm', row: '6.4mm', rows: 25, rowsLessWithLogo: 3,
   },
   A4: {
-    name: 18, titleKh: 20, titleEn: 14, text: 10, caption: 9, table: 10, headKh: 10, headKhLine: 15,
+    nameEn: 18, nameKh: 24, titleKh: 20, titleEn: 14, text: 10, caption: 9, table: 10, headKh: 10, headKhLine: 15,
     legalEn: 10, legalKh: 11, qr: '24mm', qrSlot: '32mm', row: '6.4mm', rows: 20, rowsLessWithLogo: 3,
   },
 } as const;
@@ -141,7 +143,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               a name wider than its column: it spills evenly to both sides. */}
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <div className={nameKh ? 'kh-title' : undefined} style={{
-              fontFamily: nameKh ? MOUL : BODY, fontSize: px(z.name), fontWeight: 700, color: ink,
+              fontFamily: nameKh ? MOUL : BODY, fontSize: `calc(${nameKh ? z.nameKh : z.nameEn}px * var(--book-text-scale, 1))`, fontWeight: 700, color: ink,
               lineHeight: 1.45, whiteSpace: 'nowrap', flexShrink: 0,
             }}>
               {d.shopName}
