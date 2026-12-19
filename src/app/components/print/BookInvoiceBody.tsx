@@ -231,16 +231,15 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         </table>
       </div>
 
-      {/* Buyer and Seller: the label and the name print whenever there is a
-          name (the customer; who made the invoice); the template's
-          signature switches add the dotted line to sign on. */}
-      {/* A walk-in sale (no customer, or POS's "Walk-in" customer) leaves
-          the Buyer name blank, to be written in by hand. */}
+      {/* Buyer and Seller: label and name (the customer; who made the
+          invoice), no signing line. Each shows when it has a name or its
+          template signature switch is on. A walk-in sale (no customer, or
+          POS's "Walk-in" customer) leaves the Buyer name blank. */}
       {(() => {
         const walkIn = !d.customer || /^walk[\s-]?in$/i.test(d.customer.trim());
         const people = [
-          { label: 'អ្នកទិញ / Buyer', name: walkIn ? undefined : d.customer, show: d.showBuyer || !!d.customer, sign: d.showBuyer },
-          { label: 'អ្នកលក់ / Seller', name: d.seller, show: d.showSeller || !!d.seller, sign: d.showSeller },
+          { label: 'អ្នកទិញ / Buyer', name: walkIn ? undefined : d.customer, show: d.showBuyer || !!d.customer },
+          { label: 'អ្នកលក់ / Seller', name: d.seller, show: d.showSeller || !!d.seller },
         ];
         return people.some(p => p.show) && (
         <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '2mm', fontSize: text, color: ink, breakInside: 'avoid' }}>
@@ -251,7 +250,6 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
                 // Blank keeps the line's height, so Buyer and Seller stay level.
                 <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm', minHeight: '1.4em' }}>{p.name ?? ''}</div>
               )}
-              {p.sign && (<><div style={{ height: '7mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
             </div>
           ))}
         </div>
