@@ -103,7 +103,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               : { width: 'auto', height: sized(size), maxWidth: sized(Math.round(size * 90 / 40)), borderRadius: 4 };
             return <img src={d.logo.src} alt="" style={{ ...box, objectFit: 'contain', display: 'block', margin: '0 auto 2mm' }} />;
           })()}
-          <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '52px', fontWeight: 400, color: ink, lineHeight: 1.45 }}>
+          <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '40px', fontWeight: 400, color: ink, lineHeight: 1.45 }}>
             {d.shopName}
           </div>
           {!!d.tagline && (
@@ -113,8 +113,9 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         <QrSlot q={d.qrs[1]} accent={ink} align="right" />
       </div>
 
-      {/* Address · title · phone */}
-      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: '4mm', marginTop: '3mm' }}>
+      {/* Address · title · phone — the sides centred on the title, so the
+          address reads on the same row as វិក្កយបត្រ / INVOICE. */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '3mm' }}>
         <div style={{ flex: 1, fontSize: '11px', color: ink, lineHeight: '16px', minWidth: 0 }}>{d.address}</div>
         <div style={{ textAlign: 'center', flexShrink: 0 }}>
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '16px', fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
