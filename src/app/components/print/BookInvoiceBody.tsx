@@ -115,30 +115,18 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         <QrSlot q={d.qrs[1]} accent={ink} align="right" />
       </div>
 
-      {/* The title row: the shop's address and phones on the left, the
-          title in the middle, the customer on the right — both sides
-          centred on វិក្កយបត្រ / INVOICE. */}
+      {/* The title row: the shop's address on the left, the title in the
+          middle, its phones on the right — both sides centred on
+          វិក្កយបត្រ / INVOICE. */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4mm', marginTop: '3mm' }}>
-        <div style={{ flex: 1, fontSize: '11px', color: ink, lineHeight: 1.45, minWidth: 0 }}>
-          {!!d.address && <div>{d.address}</div>}
-          {/* Several numbers stack, one per line, as on the paper book. */}
-          {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, i) => (
-            <div key={i} style={{ fontSize: '12px', fontWeight: 700, ...NUM }}>{n}</div>
-          ))}
-        </div>
+        <div style={{ flex: 1, fontSize: '11px', color: ink, lineHeight: 1.45, minWidth: 0 }}>{d.address}</div>
         <div style={{ textAlign: 'center', flexShrink: 0 }}>
           <div className="kh-title" style={{ fontFamily: MOUL, fontSize: '16px', fontWeight: 400, color: ink, lineHeight: 1.5 }}>{d.title.kh}</div>
           <div style={{ fontSize: '12px', fontWeight: 600, color: ink, letterSpacing: '1px' }}>{d.title.en}</div>
         </div>
-        <div style={{ flex: 1, textAlign: 'right', fontSize: '11px', lineHeight: 1.45, minWidth: 0 }}>
-          {!!d.customer && (
-            <>
-              <div style={{ color: ink }}>អតិថិជន / Customer</div>
-              <div style={{ fontSize: '12px', fontWeight: 700 }}>{d.customer}</div>
-              {!!d.customerPhone && <div style={NUM}>{d.customerPhone}</div>}
-              {!!d.customerAddress && <div>{d.customerAddress}</div>}
-            </>
-          )}
+        {/* Several numbers stack, one per line, as on the paper book. */}
+        <div style={{ flex: 1, textAlign: 'right', fontSize: '12px', fontWeight: 700, color: ink, lineHeight: 1.35, minWidth: 0 }}>
+          {(d.phone ?? '').split(/\s*[\/,;]\s*/).filter(Boolean).map((n, k) => <div key={k} style={NUM}>{n}</div>)}
         </div>
       </div>
 
@@ -201,10 +189,19 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         </table>
       </div>
 
-      {(d.showBuyer || d.showSeller) && (
-        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6mm', fontSize: '12px', color: ink, breakInside: 'avoid' }}>
+      {(d.showBuyer || d.showSeller || !!d.customer) && (
+        <div className="book-signatures" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '6mm', fontSize: '12px', color: ink, breakInside: 'avoid' }}>
+          {/* The customer is written in under Buyer, as on the paper book. */}
           <div style={{ width: '40%', textAlign: 'center' }}>
-            {d.showBuyer && (<><div>អ្នកទិញ / Buyer</div><div style={{ height: '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
+            {d.showBuyer && <div>អ្នកទិញ / Buyer</div>}
+            {!!d.customer && (
+              <div style={{ color: '#000', fontSize: '11px', lineHeight: 1.4, marginTop: '1mm' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700 }}>{d.customer}</div>
+                {!!d.customerPhone && <div style={NUM}>{d.customerPhone}</div>}
+                {!!d.customerAddress && <div>{d.customerAddress}</div>}
+              </div>
+            )}
+            {d.showBuyer && (<><div style={{ height: d.customer ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
           <div style={{ width: '40%', textAlign: 'center' }}>
             {d.showSeller && (<><div>អ្នកលក់ / Seller</div><div style={{ height: '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
