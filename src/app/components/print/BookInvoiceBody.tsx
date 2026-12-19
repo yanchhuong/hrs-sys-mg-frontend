@@ -39,6 +39,8 @@ export interface BookInvoiceData {
   dateText: string;
   /** Written in under Buyer, by name only. */
   customer?: string;
+  /** Who made the invoice — written in under Seller. */
+  seller?: string;
   lines: { name: string; qty: string; unitPrice: string; amount: string }[];
   /** Right-aligned under the grid; the last bold row is the total. */
   totals: { label: string; value: string; bold?: boolean }[];
@@ -113,11 +115,15 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
           })()}
           {/* One line, never cut: a longer name prints smaller (40px up to
               ~10 letters, down to 20px). */}
-          <div className="kh-title" style={{
-            fontFamily: MOUL, fontSize: `${shopNameSize(d.shopName)}px`, fontWeight: 400, color: ink,
-            lineHeight: 1.45, whiteSpace: 'nowrap',
-          }}>
-            {d.shopName}
+          {/* A flex row centres even a name wider than its column: it spills
+              evenly to both sides instead of only to the right. */}
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <div className="kh-title" style={{
+              fontFamily: MOUL, fontSize: `${shopNameSize(d.shopName)}px`, fontWeight: 400, color: ink,
+              lineHeight: 1.45, whiteSpace: 'nowrap', flexShrink: 0,
+            }}>
+              {d.shopName}
+            </div>
           </div>
           {!!d.tagline && (
             <div style={{ fontSize: '13px', color: ink, lineHeight: '20px', marginTop: '2px' }}>{d.tagline}</div>
@@ -211,7 +217,11 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
             {d.showBuyer && (<><div style={{ height: d.customer ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
           <div style={{ width: '40%', textAlign: 'center' }}>
-            {d.showSeller && (<><div>អ្នកលក់ / Seller</div><div style={{ height: '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
+            {d.showSeller && <div>អ្នកលក់ / Seller</div>}
+            {d.showSeller && !!d.seller && (
+              <div style={{ color: '#000', fontSize: '12px', fontWeight: 700, lineHeight: 1.4, marginTop: '1mm' }}>{d.seller}</div>
+            )}
+            {d.showSeller && (<><div style={{ height: d.seller ? '8mm' : '14mm' }} /><div style={{ borderTop: `1px dotted ${ink}` }} /></>)}
           </div>
         </div>
       )}

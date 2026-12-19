@@ -1458,12 +1458,15 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
     tagline: (h.tagline ?? '').trim() || undefined,
     accent: h.accentColor ?? '#2563eb',
     qrs,
-    address: company?.address || undefined,
-    phone: company?.phone || undefined,
+    // Samples until the company fills its own in (Settings → Company), so
+    // the preview shows where they print.
+    address: company?.address || 'ផ្ទះលេខ ១២ ផ្លូវ ២៧១, ភ្នំពេញ (sample address)',
+    phone: company?.phone || '012 345 678 / 098 765 432',
     title: { kh: 'វិក្កយបត្រ', en: ((h.title ?? '').trim() || 'INVOICE').toUpperCase() },
     docNo: 'INV-0001',
     dateText: `${dd}-${mm}-${now.getFullYear()}`,
     customer: 'Sample Customer',
+    seller: 'Sample Seller',
     lines: sample.map(x => ({ name: x.name, qty: String(x.qty), unitPrice: money(x.unit), amount: money(x.qty * x.unit) })),
     totals: [{ label: 'សរុប Total:', value: money(total), bold: true }],
     dateParts: { d: dd, m: mm, y: String(now.getFullYear()) },

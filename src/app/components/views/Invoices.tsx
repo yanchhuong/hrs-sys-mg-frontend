@@ -5146,6 +5146,7 @@ export function PrintTaxInvoice({
       docNo: invoice.invoiceNo,
       dateText: fmtDate(invoice.issueDate),
       customer: String(customer?.name ?? '').trim() || undefined,
+      seller: String(invoice.createdByName ?? '').trim() || undefined,
       lines: invoice.items.map(it => ({
         name: [it.stockItemId ? skuById[it.stockItemId] : '', it.name].filter(Boolean).join(' '),
         qty: [it.quantity, it.unit].filter(v => v != null && v !== '').join(' '),
