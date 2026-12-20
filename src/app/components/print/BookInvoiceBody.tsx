@@ -54,14 +54,18 @@ export interface BookInvoiceData {
   dateParts: { d: string; m: string; y: string };
   showBuyer: boolean;
   showSeller: boolean;
+  /** Draw the empty numbered rows down to the paper's row count (the
+   *  template preview). The print leaves it off: only the invoice's own
+   *  lines are listed, so it stays on one sheet up to that count. */
+  fillRows?: boolean;
 }
 
 /**
- * Sizes per paper. A5 is the compact book (the paper book's 25 rows);
+ * Sizes per paper. A5 is the compact book (17 rows), A4 the long one (25);
  * A4 uses the Standard layout's sizes. Both lay out on the same A4
  * column the print root gives — A5 prints it scaled to the sheet — so
- * rows are counted to fill one sheet of each, the logo taking
- * rowsLessWithLogo of them. Font px are CSS px before the print's text
+ * row heights are set to fill one sheet of each. The row count stays the
+ * same with a logo; the rows get shorter instead (rowWithLogo). Font px are CSS px before the print's text
  * enlargement (Invoices.tsx / lib/print.web.ts largerText): sizes in its
  * list (9, 10, 11, 12, 14, 15, 18, 20) print 1.69x; 16 does not. The
  * company name (nameEn / nameKh) grows by --book-text-scale instead, the
@@ -70,11 +74,11 @@ export interface BookInvoiceData {
 export const BOOK_SIZES = {
   A5: {
     nameEn: 18, nameKh: 24, titleKh: 16, titleEn: 12, text: 9, caption: 9, table: 9, headKh: 9, headKhLine: 12,
-    legalEn: 9, legalKh: 10, qr: '25.8mm', qrSlot: '30mm', row: '6.4mm', rows: 25, rowsLessWithLogo: 3,
+    legalEn: 9, legalKh: 10, qr: '25.8mm', qrSlot: '30mm', row: '9.4mm', rowWithLogo: '8.4mm', rows: 17,
   },
   A4: {
     nameEn: 18, nameKh: 24, titleKh: 20, titleEn: 14, text: 10, caption: 9, table: 10, headKh: 10, headKhLine: 15,
-    legalEn: 10, legalKh: 11, qr: '28.8mm', qrSlot: '32mm', row: '6.4mm', rows: 20, rowsLessWithLogo: 3,
+    legalEn: 10, legalKh: 11, qr: '28.8mm', qrSlot: '32mm', row: '5.6mm', rowWithLogo: '4.8mm', rows: 25,
   },
 } as const;
 
@@ -112,9 +116,9 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
   const ink = d.accent;
   const line = `1px solid ${ink}`;
   const text = px(z.text);
-  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: z.row, fontSize: px(z.table), verticalAlign: 'middle' };
-  const head: CSSProperties = { ...cell, height: 'auto', padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
-  const rows = Math.max(d.logo ? z.rows - z.rowsLessWithLogo : z.rows, d.lines.length);
+  const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: d.logo ? z.rowWithLogo : z.row, fontSize: px(z.table), lineHeight: 1.05, verticalAlign: 'middle' };
+  const head: CSSProperties = { ...cell, height: 'auto', lineHeight: undefined, padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
+  const rows = d.fillRows ? Math.max(z.rows, d.lines.length) : d.lines.length;
   const nameKh = KHMER.test(d.shopName);
   const legal = (d.legalName ?? '').trim();
   const showLegal = !!legal && legal !== d.shopName.trim();
@@ -186,7 +190,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         </div>
       </div>
 
-      {/* The book's grid — this invoice's lines, then empty numbered rows. */}
+      {/* The book's grid — this invoice's lines (then, in the preview, empty numbered rows). */}
       <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', borderRight: line, borderBottom: line }}>
         <colgroup>{cols.map(c => <col key={c.en} style={{ width: c.width }} />)}</colgroup>
         <thead>

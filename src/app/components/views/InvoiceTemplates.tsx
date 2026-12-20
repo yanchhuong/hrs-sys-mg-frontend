@@ -1484,6 +1484,7 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
     dateParts: { d: dd, m: mm, y: String(now.getFullYear()) },
     showBuyer: f.showCustomerSignature !== false,
     showSeller: f.showSellerSignature !== false,
+    fillRows: true,
   };
   return (
     <div className="border rounded-md bg-white overflow-clip" style={{
