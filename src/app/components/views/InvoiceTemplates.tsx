@@ -1423,6 +1423,8 @@ const logoPlaceholder = (shape: 'circle' | 'square' | 'rectangle') => {
 };
 
 /** A stand-in for a corner QR in the preview when no payment QR is set up. */
+/** Under a QR in the Book preview until the bank's own name is there. */
+const BANK_NAME_PLACEHOLDER = 'Bank name';
 const QR_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="2" y="2" width="96" height="96" fill="none" stroke="#94a3b8" stroke-width="3" stroke-dasharray="8 6"/><text x="50" y="58" font-size="22" text-anchor="middle" fill="#94a3b8" font-family="sans-serif">QR</text></svg>');
 
@@ -1447,9 +1449,14 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
   ];
   const total = sample.reduce((s, x) => s + x.qty * x.unit, 0);
   const banks = f.showBanking === false ? [] : loadBankAccounts('sale').filter(b => !!b.qrDataUrl).slice(0, 2);
+  // Each QR carries its bank's name (else the card's account name) under
+  // it; until a bank KHQR with a name is added the preview shows "Bank name".
   const qrs = banks.length > 0
-    ? banks.map(b => ({ src: b.qrDataUrl as string, caption: b.bankName || undefined }))
-    : f.showBanking === false ? [] : [{ src: QR_PLACEHOLDER }, { src: QR_PLACEHOLDER }];
+    ? banks.map(b => ({ src: b.qrDataUrl as string, caption: b.bankName?.trim() || b.accountName?.trim() || BANK_NAME_PLACEHOLDER }))
+    : f.showBanking === false ? [] : [
+        { src: QR_PLACEHOLDER, caption: BANK_NAME_PLACEHOLDER },
+        { src: QR_PLACEHOLDER, caption: BANK_NAME_PLACEHOLDER },
+      ];
   const now = new Date();
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');

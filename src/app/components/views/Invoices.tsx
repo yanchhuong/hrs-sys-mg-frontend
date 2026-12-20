@@ -5147,7 +5147,8 @@ export function PrintTaxInvoice({
       tagline: (cfgHeader.tagline ?? '').trim() || undefined,
       accent,
       qrs: cfgFooter.showBanking === false ? [] : banks.filter(b => !!b.qrDataUrl).slice(0, 2)
-        .map(b => ({ src: b.qrDataUrl as string, caption: b.bankName || undefined })),
+        // Under each QR: the bank's name, else the account name on the card.
+        .map(b => ({ src: b.qrDataUrl as string, caption: b.bankName?.trim() || b.accountName?.trim() || undefined })),
       address: company?.address || undefined,
       phone: company?.phone || undefined,
       title: kindTitle,

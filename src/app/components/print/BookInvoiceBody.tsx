@@ -92,14 +92,16 @@ function QrSlot({ q, accent, align, z }: {
   return (
     <div style={{ width: z.qrSlot, flexShrink: 0, textAlign: align }}>
       {q && (
-        <>
+        // The QR and the bank's name centred under it, as one block that
+        // keeps to its corner.
+        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', verticalAlign: 'top' }}>
+          <img src={q.src} alt="QR" style={{ width: z.qr, height: z.qr, objectFit: 'contain', display: 'block' }} />
           {q.caption && (
-            <div style={{ fontSize: px(z.caption), color: accent, fontWeight: 600, lineHeight: '12px', marginBottom: '1px', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: px(z.caption), color: accent, fontWeight: 600, lineHeight: '12px', marginTop: '1px', whiteSpace: 'nowrap', textAlign: 'center' }}>
               {q.caption}
             </div>
           )}
-          <img src={q.src} alt="QR" style={{ width: z.qr, height: z.qr, objectFit: 'contain', display: 'inline-block' }} />
-        </>
+        </div>
       )}
     </div>
   );
@@ -233,8 +235,8 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
         </table>
       </div>
 
-      {/* Buyer and Seller: label and name (the customer; who made the
-          invoice), no signing line. Each shows when it has a name or its
+      {/* Buyer and Seller: label, name (the customer; who made the
+          invoice) and a dotted line under it. Each shows when it has a name or its
           template signature switch is on. A walk-in sale (no customer, or
           POS's "Walk-in" customer) leaves the Buyer name blank. */}
       {(() => {
@@ -251,6 +253,12 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
               {p.show && (
                 // Blank keeps the line's height, so Buyer and Seller stay level.
                 <div style={{ color: '#000', fontSize: text, fontWeight: 700, lineHeight: 1.4, marginTop: '1mm', minHeight: '1.4em' }}>{p.name ?? ''}</div>
+              )}
+              {/* A dotted line under the name, as in a paper invoice book. */}
+              {p.show && (
+                <div aria-hidden style={{ lineHeight: 1, letterSpacing: '1px', whiteSpace: 'nowrap', overflow: 'hidden' }}>
+                  ...........................................
+                </div>
               )}
             </div>
           ))}
