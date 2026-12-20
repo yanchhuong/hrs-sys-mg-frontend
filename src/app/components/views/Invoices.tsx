@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBankAccounts } from '../../hooks/useBankAccounts';
 import { createPortal, flushSync } from 'react-dom';
 import { Card, CardContent, CardHeader } from '../ui/card';
 import { Button } from '../ui/button';
@@ -41,7 +42,7 @@ import * as customersApi from '../../api/customers';
 import * as accountingSettingsApi from '../../api/accountingSettings';
 import * as settingsApi from '../../api/settings';
 import * as itemsApi from '../../api/items';
-import { loadBankAccounts, MAX_BANK_ACCOUNTS_ON_INVOICE } from '../../utils/bankAccount';
+import { MAX_BANK_ACCOUNTS_ON_INVOICE } from '../../utils/bankAccount';
 import { addRecentLineItems, getRecentLineItems } from '../../utils/recentLineItems';
 import { StockItemPicker } from '../common/StockItemPicker';
 import { printWithKhmerFonts } from '../../utils/printFonts';
@@ -5090,7 +5091,7 @@ export function PrintTaxInvoice({
   // invoice" — the printed footer only has room for two cards side by
   // side. If nothing is ticked yet (legacy data, pre-V112 setup) we
   // fall back to the first MAX so HR's existing setup keeps printing.
-  const filledBanks = loadBankAccounts('sale').filter(
+  const filledBanks = useBankAccounts('sale').filter(
     b => b.bankName || b.accountName || b.accountNumber || b.notes || b.qrDataUrl,
   );
   const ticked = filledBanks.filter(b => b.showOnInvoice);

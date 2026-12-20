@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useBankAccounts } from '../../hooks/useBankAccounts';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button, PlainButton } from '../ui/button';
@@ -30,7 +31,6 @@ import { ListError } from '../common/ListStates';
 import { hexToRgb, toBandTint } from '../../utils/logoColor';
 import { useCompanyLogo, useCompanyInfo } from '../../hooks/useCompanyLogo';
 import { BookInvoiceBody, type BookInvoiceData } from '../print/BookInvoiceBody';
-import { loadBankAccounts } from '../../utils/bankAccount';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { convertAmount } from '../../utils/currencyMath';
 import { formatCurrencyAmount } from '../../utils/format';
@@ -1448,7 +1448,8 @@ function BookTemplatePreview({ config: stored }: { config: TemplateConfig }) {
     { name: 'ចានជ័រ (12)', qty: 3, unit: 2.0 },
   ];
   const total = sample.reduce((s, x) => s + x.qty * x.unit, 0);
-  const banks = f.showBanking === false ? [] : loadBankAccounts('sale').filter(b => !!b.qrDataUrl).slice(0, 2);
+  const saleBanks = useBankAccounts('sale');
+  const banks = f.showBanking === false ? [] : saleBanks.filter(b => !!b.qrDataUrl).slice(0, 2);
   // Each QR carries its bank's name (else the card's account name) under
   // it; until a bank KHQR with a name is added the preview shows "Bank name".
   const qrs = banks.length > 0

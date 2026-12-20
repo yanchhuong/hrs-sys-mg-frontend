@@ -16,7 +16,7 @@ import * as settingsApi from '../../api/accountingSettings';
 import * as currencyApi from '../../api/currencySettings';
 import { resolveVideoEmbed } from '../../utils/posCustomerDisplay';
 import {
-  loadBankAccounts, loadBankAccountsForEdit, saveBankAccountsSynced, newBankAccountId,
+  loadBankAccounts, loadBankAccountsForEdit, saveBankAccountsSynced, newBankAccountId, isServerScope,
   currentTenant, SWITCHED_TENANT,
   EMPTY_BANK_ACCOUNT, MAX_BANK_ACCOUNTS_ON_INVOICE, type BankAccount,
 } from '../../utils/bankAccount';
@@ -329,12 +329,12 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
     // browser's possibly stale copy for saving.
     setBanks(loadBankAccounts(scope));
     setBanksDirty(false);
-    setBanksReady(scope !== 'pos');
+    setBanksReady(!isServerScope(scope));
     // Nothing set aside from an earlier opening survives into this one.
     setPendingBanks([]);
     setPendingIds([]);
     setOpenedFor(currentTenant());
-    if (scope === 'pos') {
+    if (isServerScope(scope)) {
       void loadBankAccountsForEdit(scope).then(r => {
         if (cancelled || r === null) return;
         setBanks(r.accounts);
@@ -352,7 +352,7 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
     try {
       // Opened for one company, another signed in since (another tab):
       // saving would write this company's settings and cards into that one.
-      if (scope === 'pos' && openedFor && currentTenant() !== openedFor) {
+      if (isServerScope(scope) && openedFor && currentTenant() !== openedFor) {
         toast.error(SWITCHED_TENANT);
         return;
       }
@@ -364,12 +364,13 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
       }
       const saved = await settingsApi.update(scope, draft);
       setDraft(saved); // pick up server-stamped updatedAt + updatedByEmail
-      // Bank cards save with the same click: to the server for POS
-      // (v-shop-khqr-proof), this browser only for the other scopes.
+      // Bank cards save with the same click: to the server for POS and
+      // the document scopes (v-shop-khqr-proof, V451), this browser only
+      // for the rest.
       // POS: only when edited, from the server's list, by an owner — an
       // unrelated settings Save must never write the payment cards.
-      if (scope !== 'pos' || (banksReady && banksDirty && canEditBanks)) {
-        await saveBankAccountsSynced(scope, banks, scope === 'pos' ? openedFor : null, scope === 'pos' ? pendingBanks : []);
+      if (!isServerScope(scope) || (banksReady && banksDirty && canEditBanks)) {
+        await saveBankAccountsSynced(scope, banks, isServerScope(scope) ? openedFor : null, isServerScope(scope) ? pendingBanks : []);
         setBanksDirty(false);
       }
       toast.success(`${sideLabel} settings saved`);
@@ -1233,7 +1234,7 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
                     const disableShowOnInvoice = !checked && atCap;
                     // Found only on this browser while the server held a
                     // list: Save keeps it for every till, Delete drops it.
-                    const unsaved = scope === 'pos' && pendingIds.includes(b.id);
+                    const unsaved = isServerScope(scope) && pendingIds.includes(b.id);
                     return (
                     <div key={b.id} className={`border rounded-lg p-2 bg-white space-y-1.5 relative ${
                       checked ? 'ring-2 ring-blue-200 border-blue-300' : unsaved ? 'border-amber-300' : ''
@@ -1241,7 +1242,7 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
                       {unsaved && (
                         <span
                           className="absolute -top-2 left-2 z-10 inline-flex items-center px-1.5 py-px rounded-full border border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-800"
-                          title="Found only on this browser. Save to keep it for every till, or delete it."
+                          title={scope === 'pos' ? 'Found only on this browser. Save to keep it for every till, or delete it.' : 'Found only on this browser. Save to keep it on every device, or delete it.'}
                         >
                           Not saved
                         </span>
@@ -1393,9 +1394,9 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
                   })}
                 </div>
 
-                {/* POS cards live on the server (every till, the shop
-                    page); the other scopes' are still this browser's. */}
-                {scope !== 'pos' && (
+                {/* POS and the document scopes live on the server (V451);
+                    any other scope is still this browser's. */}
+                {!isServerScope(scope) && (
                   <p className="text-[11px] text-gray-500">
                     Stored in your browser for now — set them once on the machine that prints invoices.
                   </p>

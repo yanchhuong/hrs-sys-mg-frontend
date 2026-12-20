@@ -144,6 +144,12 @@ export function saveBankAccounts(scope: Scope, accounts: BankAccount[]): void {
 //  - Once reconciled (a per-tenant marker), the server's list wins.
 
 const SERVER_SCOPE: Scope = 'pos';
+/** V451 (v-bank-cards-everywhere) — the document scopes live on the
+ *  server too, with the same rules as POS below, so a card added on the
+ *  phone prints on the web (and back). Payroll / payment plans keep no
+ *  bank cards. */
+const SERVER_SCOPES: ReadonlySet<Scope> = new Set<Scope>(['pos', 'sale', 'purchase', 'receipt', 'quotation', 'voucher', 'hospital']);
+export const isServerScope = (scope: Scope): boolean => SERVER_SCOPES.has(scope);
 /** The server's limit on one list. */
 const MAX_SERVER_CARDS = 10;
 
@@ -171,30 +177,30 @@ function fromServer(rows: Partial<BankAccount>[] | null | undefined): BankAccoun
 // — in this tab, or another: tabs share localStorage — while a request is
 // out must never land one tenant's cards in another's keys, or on its
 // server list.
-const posKey = (tenant: string): string => keyFor(tenant, SERVER_SCOPE);
+const cardsKey = (tenant: string, scope: Scope): string => keyFor(tenant, scope);
 /** Set once this browser's cards are reconciled with the server's list;
  *  from then on the server's list wins. */
-const syncedKey = (tenant: string): string => `${posKey(tenant)}:synced`;
+const syncedKey = (tenant: string, scope: Scope): string => `${cardsKey(tenant, scope)}:synced`;
 /** Cards set aside for an owner's review (see above). */
-const pendingKey = (tenant: string): string => `${posKey(tenant)}:pending`;
-function isSynced(tenant: string): boolean {
-  try { return localStorage.getItem(syncedKey(tenant)) === '1'; } catch { return false; }
+const pendingKey = (tenant: string, scope: Scope): string => `${cardsKey(tenant, scope)}:pending`;
+function isSynced(tenant: string, scope: Scope): boolean {
+  try { return localStorage.getItem(syncedKey(tenant, scope)) === '1'; } catch { return false; }
 }
-function markSynced(tenant: string): void {
-  try { localStorage.setItem(syncedKey(tenant), '1'); } catch { /* best effort */ }
+function markSynced(tenant: string, scope: Scope): void {
+  try { localStorage.setItem(syncedKey(tenant, scope), '1'); } catch { /* best effort */ }
 }
-function readPending(tenant: string): BankAccount[] {
+function readPending(tenant: string, scope: Scope): BankAccount[] {
   try {
-    const raw = localStorage.getItem(pendingKey(tenant));
+    const raw = localStorage.getItem(pendingKey(tenant, scope));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch { return []; }
 }
 /** False when the browser refused it (quota). */
-function writePending(tenant: string, list: BankAccount[]): boolean {
+function writePending(tenant: string, scope: Scope, list: BankAccount[]): boolean {
   try {
-    if (list.length === 0) localStorage.removeItem(pendingKey(tenant));
-    else localStorage.setItem(pendingKey(tenant), JSON.stringify(list));
+    if (list.length === 0) localStorage.removeItem(pendingKey(tenant, scope));
+    else localStorage.setItem(pendingKey(tenant, scope), JSON.stringify(list));
     return true;
   } catch { return false; }
 }
@@ -202,9 +208,9 @@ function writePending(tenant: string, list: BankAccount[]): boolean {
  *  the new one does not fit (quota), the copy is removed instead, so an
  *  offline till shows no KHQR rather than a card the owner removed or one
  *  set aside for review. */
-function writeCache(tenant: string, list: BankAccount[]): boolean {
-  try { localStorage.setItem(posKey(tenant), JSON.stringify(list)); return true; } catch {
-    try { localStorage.removeItem(posKey(tenant)); } catch { /* nothing more to do */ }
+function writeCache(tenant: string, scope: Scope, list: BankAccount[]): boolean {
+  try { localStorage.setItem(cardsKey(tenant, scope), JSON.stringify(list)); return true; } catch {
+    try { localStorage.removeItem(cardsKey(tenant, scope)); } catch { /* nothing more to do */ }
     return false;
   }
 }
@@ -217,7 +223,7 @@ const sameSession = (s: Session): boolean => currentTenant() === s.tenant && get
 /** The sign-in (token) that was refused the upload — no settings:update.
  *  A different sign-in tries again; a page-wide flag blocked the owner
  *  who signs in after a cashier on the same tab. */
-let refusedFor: string | null = null;
+const refusedFor = new Set<string>();   // `${scope}|${token}`
 
 /** Cards this browser holds that the server's list does not (by id). */
 export function cardsOnlyHere(local: BankAccount[], server: BankAccount[]): BankAccount[] {
@@ -238,16 +244,16 @@ export function nextPending(stored: BankAccount[], server: BankAccount[], found:
 /** Store the set-aside list after a load and return it. Refused (quota):
  *  those cards cannot be kept aside here; they go with the old copy,
  *  never left where an offline till would show them. */
-function settlePending(tenant: string, server: BankAccount[], found: BankAccount[]): BankAccount[] {
-  const before = readPending(tenant);
+function settlePending(tenant: string, scope: Scope, server: BankAccount[], found: BankAccount[]): BankAccount[] {
+  const before = readPending(tenant, scope);
   const next = nextPending(before, server, found);
   const changed = next.length !== before.length || next.some((c, i) => c.id !== before[i].id);
-  if (changed && !writePending(tenant, next)) return cardsOnlyHere(before, server);
+  if (changed && !writePending(tenant, scope, next)) return cardsOnlyHere(before, server);
   return next;
 }
 
-async function putServer(accounts: BankAccount[]): Promise<BankAccount[]> {
-  const r = await apiJson<StoredAccounts>(`/api/v1/bank-accounts/${SERVER_SCOPE}`, { method: 'PUT', json: accounts });
+async function putServer(scope: Scope, accounts: BankAccount[]): Promise<BankAccount[]> {
+  const r = await apiJson<StoredAccounts>(`/api/v1/bank-accounts/${scope}`, { method: 'PUT', json: accounts });
   return fromServer(r.accounts);
 }
 
@@ -258,13 +264,13 @@ interface Synced { show: BankAccount[]; pending: BankAccount[]; tenant: string }
 /** The till's list and the cards set aside for an owner, reconciled with
  *  the server; null when the server could not be asked, or the sign-in
  *  changed while it was. */
-async function syncPos(): Promise<Synced | null> {
+async function syncScope(scope: Scope): Promise<Synced | null> {
   const session = sessionNow();
   const { tenant } = session;
-  const local = readCards(posKey(tenant));
+  const local = readCards(cardsKey(tenant, scope));
   let stored: StoredAccounts;
   try {
-    stored = await apiJson<StoredAccounts>(`/api/v1/bank-accounts/${SERVER_SCOPE}`);
+    stored = await apiJson<StoredAccounts>(`/api/v1/bank-accounts/${scope}`);
   } catch {
     return null;   // offline, an API from before V418, or no pos:view
   }
@@ -272,43 +278,43 @@ async function syncPos(): Promise<Synced | null> {
   // answer is not the current tenant's. Touch nothing.
   if (!sameSession(session)) return null;
   const server = fromServer(stored.accounts);
-  if (isSynced(tenant)) {
-    writeCache(tenant, server);
-    return { show: server, pending: settlePending(tenant, server, []), tenant };
+  if (isSynced(tenant, scope)) {
+    writeCache(tenant, scope, server);
+    return { show: server, pending: settlePending(tenant, scope, server, []), tenant };
   }
   if (!stored.saved) {
     // Nothing stored yet: this browser's cards are the shop's.
-    if (local.length === 0) { markSynced(tenant); return { show: server, pending: readPending(tenant), tenant }; }
-    if (refusedFor !== session.token) {
+    if (local.length === 0) { markSynced(tenant, scope); return { show: server, pending: readPending(tenant, scope), tenant }; }
+    if (!refusedFor.has(`${scope}|${session.token}`)) {
       try {
-        const moved = await putServer(local.slice(0, MAX_SERVER_CARDS));
+        const moved = await putServer(scope, local.slice(0, MAX_SERVER_CARDS));
         if (!sameSession(session)) return null;
-        writeCache(tenant, moved);
+        writeCache(tenant, scope, moved);
         // Deliberately NOT marked in step: if another till moved its own
         // cards up at the same moment and won, the next load finds a saved
         // list without this browser's cards and sets them aside, instead
         // of the server's list silently replacing them.
-        return { show: moved, pending: readPending(tenant), tenant };
+        return { show: moved, pending: readPending(tenant, scope), tenant };
       } catch (e) {
-        if (e instanceof ApiError && e.status === 403) refusedFor = session.token;
+        if (e instanceof ApiError && e.status === 403) refusedFor.add(`${scope}|${session.token}`);
         else console.warn('[bank-accounts] could not move this browser\'s cards to the server', e);
       }
     }
     // Not moved up from this sign-in: keep using this browser's cards
     // (the server has none) until someone allowed opens POS here.
-    return { show: local, pending: readPending(tenant), tenant };
+    return { show: local, pending: readPending(tenant, scope), tenant };
   }
   // A saved list wins. Cards only here are set aside for an owner.
-  const pending = settlePending(tenant, server, cardsOnlyHere(local, server));
-  if (writeCache(tenant, server)) markSynced(tenant);
+  const pending = settlePending(tenant, scope, server, cardsOnlyHere(local, server));
+  if (writeCache(tenant, scope, server)) markSynced(tenant, scope);
   return { show: server, pending, tenant };
 }
 
 /** The cards for `scope` as the till should use them, or null when the
  *  server could not be asked. */
 export async function loadBankAccountsFromServer(scope: Scope): Promise<BankAccount[] | null> {
-  if (scope !== SERVER_SCOPE) return loadBankAccounts(scope);
-  return (await syncPos())?.show ?? null;
+  if (!isServerScope(scope)) return loadBankAccounts(scope);
+  return (await syncScope(scope))?.show ?? null;
 }
 
 /** POS Settings: the list to edit, plus cards only this browser had (to
@@ -318,8 +324,8 @@ export async function loadBankAccountsFromServer(scope: Scope): Promise<BankAcco
 export async function loadBankAccountsForEdit(
   scope: Scope,
 ): Promise<{ accounts: BankAccount[]; pending: BankAccount[]; tenant: string } | null> {
-  if (scope !== SERVER_SCOPE) return { accounts: loadBankAccounts(scope), pending: [], tenant: currentTenant() };
-  const r = await syncPos();
+  if (!isServerScope(scope)) return { accounts: loadBankAccounts(scope), pending: [], tenant: currentTenant() };
+  const r = await syncScope(scope);
   return r ? { accounts: r.show, pending: r.pending, tenant: r.tenant } : null;
 }
 
@@ -348,23 +354,28 @@ export async function saveBankAccountsSynced(
    *  ABA PayWay tab's): they stay set aside. The rest were reviewed. */
   unreviewed: BankAccount[] = [],
 ): Promise<void> {
-  if (scope !== SERVER_SCOPE) { saveBankAccounts(scope, accounts); return; }
+  if (!isServerScope(scope)) { saveBankAccounts(scope, accounts); return; }
   const session = sessionNow();
   if (tenant && tenant !== session.tenant) throw new Error(SWITCHED_TENANT);
   try {
-    const saved = await putServer(accounts);
+    const saved = await putServer(scope, accounts);
     if (!sameSession(session)) return;
-    writeCache(session.tenant, saved);
-    markSynced(session.tenant);
+    writeCache(session.tenant, scope, saved);
+    markSynced(session.tenant, scope);
     // The owner reviewed what they were shown: kept cards are stored now,
     // dropped ones are gone. Only cards never shown stay set aside.
-    writePending(session.tenant, cardsOnlyHere(unreviewed, saved));
+    writePending(session.tenant, scope, cardsOnlyHere(unreviewed, saved));
   } catch (e) {
     // An API from before V418 has no /bank-accounts endpoint (the web app
     // deploys on push, the API by hand): keep this browser's copy, as
     // before, rather than fail the whole Save. Anything else — a refused
     // image, no permission — still reaches Save's error toast.
     if (e instanceof ApiError && e.status === 404) { saveBankAccounts(scope, accounts); return; }
+    // An API from before V451 serves 'pos' only and refuses other scopes
+    // as unknown (400): those stay in this browser, as before.
+    if (scope !== SERVER_SCOPE && e instanceof ApiError && e.status === 400 && /scope/i.test(e.message)) {
+      saveBankAccounts(scope, accounts); return;
+    }
     throw e;
   }
 }

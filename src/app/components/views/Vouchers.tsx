@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useBankAccounts } from '../../hooks/useBankAccounts';
 import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
 import { Card, CardContent, CardHeader } from '../ui/card';
@@ -57,7 +58,6 @@ import * as settingsApi from '../../api/settings';
 import * as currencyApi from '../../api/currencySettings';
 import { convertAmount, itemPriceInDoc, otherCompanyCurrency, primaryFirst } from '../../utils/currencyMath';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
-import { loadBankAccounts } from '../../utils/bankAccount';
 import { printWithKhmerFonts } from '../../utils/printFonts';
 import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '../../context/DateFormatContext';
@@ -1920,7 +1920,7 @@ function PrintVoucher({
   };
   const companyKh = company?.legalName?.trim() || company?.name || '';
   const companyEn = company?.name || '';
-  const banks = loadBankAccounts('sale').filter(
+  const banks = useBankAccounts('sale').filter(
     b => b.bankName || b.accountName || b.accountNumber || b.notes || b.qrDataUrl,
   );
   const showBank = banks.length > 0;

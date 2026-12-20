@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lazyWithReload } from './utils/lazyWithReload';
 import { readLastView, rememberView } from './utils/lastView';
+import { loadBankAccountsSynced } from './utils/bankAccount';
 // Side-effect import — monkey-patches sonner's toast.error to swallow
 // module-disabled messages so a tenant with an uninstalled module sees
 // the page render empty instead of a red toast on every fetch.
@@ -206,6 +207,13 @@ function AppContent() {
   // user becomes known again, so it is where the remembered page is
   // restored. Nothing is trusted: an unknown or no-longer-permitted id
   // still falls through to the first-allowed redirect below.
+  // V451 — the Invoice bank / KHQR cards live on the server (the phone
+  // edits the same list): refresh this browser's copy once per sign-in so
+  // a print opened straight away already has them.
+  useEffect(() => {
+    if (currentUser?.id) void loadBankAccountsSynced('sale');
+  }, [currentUser?.id]);
+
   useEffect(() => {
     setCurrentView(readLastView(currentUser?.id) ?? 'dashboard');
     // Reset the login-vs-landing flag on EVERY user transition (login
