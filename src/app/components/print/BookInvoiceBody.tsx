@@ -63,7 +63,7 @@ export interface BookInvoiceData {
 /**
  * Sizes per paper. A5 is the compact book (17 rows; with a logo the rows
  * get shorter, rowWithLogo). A4 uses the Standard layout's 12px, which
- * sets its row height, so a logo takes rows instead: 23, or 21 with one.
+ * sets its row height, so a logo takes rows instead: 22, or 20 with one.
  * Both lay out on the same A4 column the print root gives (A5 prints it
  * scaled to the sheet), each filling one sheet. Font px are CSS px before
  * the print's text enlargement (Invoices.tsx / lib/print.web.ts largerText): sizes in its
@@ -74,11 +74,11 @@ export interface BookInvoiceData {
 export const BOOK_SIZES = {
   A5: {
     nameEn: 18, nameKh: 24, titleKh: 16, titleEn: 12, text: 10, caption: 10, table: 10, headKh: 10, headKhLine: 15,
-    legalEn: 10, legalKh: 11, qr: '28mm', qrSlot: '30mm', row: '9.2mm', rowWithLogo: '8.2mm', rows: 17, rowsWithLogo: 17,
+    legalEn: 10, legalKh: 11, qr: '36.4mm', qrSlot: '39mm', row: '8.8mm', rowWithLogo: '8mm', rows: 17, rowsWithLogo: 17,
   },
   A4: {
     nameEn: 18, nameKh: 24, titleKh: 20, titleEn: 14, text: 12, caption: 12, table: 12, headKh: 12, headKhLine: 15,
-    legalEn: 12, legalKh: 14, qr: '31.2mm', qrSlot: '34mm', row: '5.6mm', rowWithLogo: '5.6mm', rows: 23, rowsWithLogo: 21,
+    legalEn: 12, legalKh: 14, qr: '40.6mm', qrSlot: '43mm', row: '5.6mm', rowWithLogo: '5.6mm', rows: 22, rowsWithLogo: 20,
   },
 } as const;
 
