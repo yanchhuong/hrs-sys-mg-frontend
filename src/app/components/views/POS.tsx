@@ -194,7 +194,7 @@ async function fetchAllActiveItems(): Promise<itemsApi.Item[]> {
  * </ol></p>
  */
 export function POS() {
-  const { canCreate, canUpdate, canDelete } = useAuth();
+  const { canView, canCreate, canUpdate, canDelete } = useAuth();
   const [usageOk, setUsageOk] = useState<boolean | null>(null);
   /** V302 phase 2 — barcode feature gate. Off = camera button + all
    *  barcode/SKU search behaviour hide. */
@@ -830,11 +830,11 @@ export function POS() {
   };
 
   /* ----- cart actions ----- */
-  // Merging rules (V134): a tap on an existing SKU only stacks into a
-  // prior line if that line has NO note. Once a line carries a
-  // modifier ("Sugar 50%, Size M"), subsequent taps on the same SKU
-  // create a fresh note-less line — so two customisations of the
-  // same drink stay on their own rows.
+  // Merging rules (V134, v-pos-line-options): a tap on an existing SKU
+  // only stacks into a prior line if that line has NO note. Options
+  // ("Sugar 50%, Size M") stack only onto a line of the same item with
+  // exactly the same options and price; different options of the same
+  // drink stay on their own rows.
   /** v-pos-cart-stock-cap — max total quantity the cart is allowed
    *  to hold across ALL lines of a given stockItemId. Returns Infinity
    *  when the item isn't deduction-tracked (services / drinks that
@@ -979,10 +979,10 @@ export function POS() {
     }
   };
 
-  /** Commit a modifier-configured selection as its own cart line.
-   *  Always creates a new row (no merge) so two customisations of
-   *  the same drink stay distinct — the price delta + note string
-   *  travel with the line. */
+  /** Commit a modifier-configured selection. v-pos-line-options — the
+   *  same item with the same options (note string) and price adds to
+   *  that line; other options make a row of their own, so Ice Latte ·
+   *  Sugar 30% and Ice Latte · Sugar 0% are listed separately. */
   const addItemWithModifiers = (it: itemsApi.Item, priceDelta: number, noteText: string) => {
     // v-pos-cart-currency — base + options are in the item's currency;
     // the line is in the cart's. No rate: refused (see addItem).
@@ -994,18 +994,30 @@ export function POS() {
       paidClearTimerRef.current = null;
     }
     if (!currentOrder) setCartCurrencyLock(l => l ?? cartCurrency);
-    setAdded(a => ({ n: a.n + 1, line: cart.length, name: it.name, at: Date.now() }));
-    setCart(prev => recomputeLines([
-      ...prev,
-      {
-        id: null, stockItemId: it.id, itemId: null, name: it.name,
-        quantity: 1, unit: it.unit ?? null,
-        unitPrice,
-        lineTotal: unitPrice,
-        lineNo: prev.length + 1,
-        notes: noteText.length ? noteText : null,
-      },
-    ]));
+    const notes = noteText.length ? noteText : null;
+    const sameLine = (l: PosOrderItem) =>
+      l.stockItemId === it.id && (l.notes ?? null) === notes && l.unitPrice === unitPrice;
+    const mergeAt = cart.findIndex(sameLine);
+    setAdded(a => ({ n: a.n + 1, line: mergeAt >= 0 ? mergeAt : cart.length, name: it.name, at: Date.now() }));
+    setCart(prev => {
+      const at = prev.findIndex(sameLine);
+      if (at >= 0) {
+        const next = [...prev];
+        next[at] = { ...next[at], quantity: next[at].quantity + 1 };
+        return recomputeLines(next);
+      }
+      return recomputeLines([
+        ...prev,
+        {
+          id: null, stockItemId: it.id, itemId: null, name: it.name,
+          quantity: 1, unit: it.unit ?? null,
+          unitPrice,
+          lineTotal: unitPrice,
+          lineNo: prev.length + 1,
+          notes,
+        },
+      ]);
+    });
     setModifierTarget(null);
   };
 
@@ -1699,10 +1711,13 @@ export function POS() {
           {/* Share menu — public /shop/{code} link a customer can scan
               or visit to browse the menu read-only. Mints the code on
               first open; rotate is a click in the dialog. */}
+          {/* Every call behind Share is pos:view. */}
+          {canView('pos') && (
           <Button variant="outline" size="sm" onClick={() => setShareOpen(true)} title="Share public menu link">
             <Share2 className="h-4 w-4 mr-1.5" />
             Share
           </Button>
+          )}
           <Button
             variant="outline"
             size="sm"

@@ -46,6 +46,8 @@ export function ShopSpinSection() {
   const { canUpdate } = useAuth();
   const canEdit = canUpdate('pos');
   const [settings, setSettings] = useState<shopApi.SpinSettings | null>(null);
+  /** Load failed — a message + Retry instead of an endless spinner. */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftSlice[]>([]);
   // Drag a row by its grip to change the order on the wheel.
   const drag = useDragReorder(setDraft);
@@ -60,10 +62,15 @@ export function ShopSpinSection() {
   const loadSummary = () =>
     shopApi.listSpinWinners({ size: 1 }).then(p => setSummary(p.summary)).catch(() => setSummary(null));
 
-  useEffect(() => {
-    shopApi.getSpinSettings()
+  const loadSettings = () => {
+    setLoadError(null);
+    return shopApi.getSpinSettings()
       .then(s => { setSettings(s); setDraft(withKeys(s.slices)); })
-      .catch(e => toast.error(e instanceof Error ? e.message : 'Failed to load Spin & Win'));
+      .catch(e => setLoadError(e instanceof Error && e.message ? e.message : 'Please try again.'));
+  };
+
+  useEffect(() => {
+    void loadSettings();
     void loadSummary();
   }, []);
 
@@ -192,6 +199,14 @@ export function ShopSpinSection() {
     }
   };
 
+  if (!settings && loadError) {
+    return (
+      <div className="rounded-md border bg-white p-3 text-xs text-gray-500 flex items-center gap-2">
+        <span className="flex-1 min-w-0">Couldn't load Spin &amp; Win — {loadError}</span>
+        <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={loadSettings}>Retry</Button>
+      </div>
+    );
+  }
   if (!settings) {
     return (
       <div className="rounded-md border bg-white p-3 text-xs text-gray-500 flex items-center gap-2">

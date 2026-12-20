@@ -7,7 +7,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Copy, ExternalLink, RefreshCw, Loader2, Share2, Info, Eye, ShoppingCart, Utensils, Image as ImageIcon } from 'lucide-react';
+import { Copy, ExternalLink, RefreshCw, Loader2, Share2, Info, Eye, AlertCircle, ShoppingCart, Utensils, Image as ImageIcon } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import * as shopApi from '../../api/shop';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -37,6 +37,10 @@ export function ShareShopDialog({ open, onOpenChange }: Props) {
   const canManageLink = canUpdate('pos');
   const [info, setInfo] = useState<shopApi.ShopLinkInfo | null>(null);
   const [loading, setLoading] = useState(false);
+  /** Why the link didn't load — shown in the dialog with a Retry,
+   *  instead of an empty dialog behind a toast. */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [rotating, setRotating] = useState(false);
   /** v-shop-ordering-toggle — busy flag for the Order Available
    *  switch so the operator can't spam-flip while the request is
@@ -63,17 +67,18 @@ export function ShareShopDialog({ open, onOpenChange }: Props) {
     let cancelled = false;
     (async () => {
       setLoading(true);
+      setLoadError(null);
       try {
         const r = await shopApi.getMyShopLink();
         if (!cancelled) setInfo(r);
       } catch (e) {
-        if (!cancelled) toast.error(e instanceof Error ? e.message : 'Failed to load shop link');
+        if (!cancelled) setLoadError(e instanceof Error && e.message ? e.message : 'Please try again.');
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, reloadTick]);
 
   // Repaint the QR whenever the composed URL changes — and whenever a
   // fresh canvas appears: the canvas is swapped for a spinner while the
@@ -152,6 +157,16 @@ export function ShareShopDialog({ open, onOpenChange }: Props) {
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading…
           </div>
+        ) : loadError && !info ? (
+          <div className="py-8 flex flex-col items-center gap-2 text-center">
+            <AlertCircle className="h-6 w-6 text-red-500" />
+            <div className="text-sm font-medium text-gray-800">Couldn't load the shop link</div>
+            <div className="text-xs text-gray-500">{loadError}</div>
+            <Button variant="outline" size="sm" className="mt-1" onClick={() => setReloadTick(t => t + 1)}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              Retry
+            </Button>
+          </div>
         ) : info ? (
           <div className="space-y-4">
             {/* QR card */}
@@ -208,6 +223,15 @@ export function ShareShopDialog({ open, onOpenChange }: Props) {
                 </p>
               )}
             </div>
+
+            {/* Read-only roles: the switches below are greyed out,
+                which otherwise reads as "still loading". */}
+            {!canManageLink && (
+              <div className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 inline-flex items-center gap-1.5 w-full">
+                <Eye className="h-3.5 w-3.5 shrink-0" />
+                View only — ask an admin to change these settings.
+              </div>
+            )}
 
             {/* v-shop-ordering-toggle — Order Available switch.
                 When off the public /shop/{code} page still renders
