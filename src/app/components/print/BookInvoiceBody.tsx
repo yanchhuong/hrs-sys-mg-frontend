@@ -73,8 +73,8 @@ export interface BookInvoiceData {
  */
 export const BOOK_SIZES = {
   A5: {
-    nameEn: 18, nameKh: 24, titleKh: 16, titleEn: 12, text: 9, caption: 9, table: 9, headKh: 9, headKhLine: 12,
-    legalEn: 9, legalKh: 10, qr: '28mm', qrSlot: '30mm', row: '9.4mm', rowWithLogo: '8.4mm', rows: 17,
+    nameEn: 18, nameKh: 24, titleKh: 16, titleEn: 12, text: 10, caption: 10, table: 10, headKh: 10, headKhLine: 15,
+    legalEn: 10, legalKh: 11, qr: '28mm', qrSlot: '30mm', row: '9.2mm', rowWithLogo: '8.2mm', rows: 17,
   },
   A4: {
     nameEn: 18, nameKh: 24, titleKh: 20, titleEn: 14, text: 10, caption: 9, table: 10, headKh: 10, headKhLine: 15,
