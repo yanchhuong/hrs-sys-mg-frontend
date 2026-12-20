@@ -61,12 +61,12 @@ export interface BookInvoiceData {
 }
 
 /**
- * Sizes per paper. A5 is the compact book (17 rows), A4 the long one (25);
- * A4 uses the Standard layout's sizes. Both lay out on the same A4
- * column the print root gives — A5 prints it scaled to the sheet — so
- * row heights are set to fill one sheet of each. The row count stays the
- * same with a logo; the rows get shorter instead (rowWithLogo). Font px are CSS px before the print's text
- * enlargement (Invoices.tsx / lib/print.web.ts largerText): sizes in its
+ * Sizes per paper. A5 is the compact book (17 rows; with a logo the rows
+ * get shorter, rowWithLogo). A4 uses the Standard layout's 12px, which
+ * sets its row height, so a logo takes rows instead: 23, or 21 with one.
+ * Both lay out on the same A4 column the print root gives (A5 prints it
+ * scaled to the sheet), each filling one sheet. Font px are CSS px before
+ * the print's text enlargement (Invoices.tsx / lib/print.web.ts largerText): sizes in its
  * list (9, 10, 11, 12, 14, 15, 18, 20) print 1.69x; 16 does not. The
  * company name (nameEn / nameKh) grows by --book-text-scale instead, the
  * same 1.69x for any px, so 18 (English) and 24 (Khmer) keep their ratio.
@@ -74,11 +74,11 @@ export interface BookInvoiceData {
 export const BOOK_SIZES = {
   A5: {
     nameEn: 18, nameKh: 24, titleKh: 16, titleEn: 12, text: 10, caption: 10, table: 10, headKh: 10, headKhLine: 15,
-    legalEn: 10, legalKh: 11, qr: '28mm', qrSlot: '30mm', row: '9.2mm', rowWithLogo: '8.2mm', rows: 17,
+    legalEn: 10, legalKh: 11, qr: '28mm', qrSlot: '30mm', row: '9.2mm', rowWithLogo: '8.2mm', rows: 17, rowsWithLogo: 17,
   },
   A4: {
-    nameEn: 18, nameKh: 24, titleKh: 20, titleEn: 14, text: 10, caption: 9, table: 10, headKh: 10, headKhLine: 15,
-    legalEn: 10, legalKh: 11, qr: '31.2mm', qrSlot: '34mm', row: '5.6mm', rowWithLogo: '4.8mm', rows: 25,
+    nameEn: 18, nameKh: 24, titleKh: 20, titleEn: 14, text: 12, caption: 12, table: 12, headKh: 12, headKhLine: 15,
+    legalEn: 12, legalKh: 14, qr: '31.2mm', qrSlot: '34mm', row: '5.6mm', rowWithLogo: '5.6mm', rows: 23, rowsWithLogo: 21,
   },
 } as const;
 
@@ -118,7 +118,7 @@ export function BookInvoiceBody({ d }: { d: BookInvoiceData }) {
   const text = px(z.text);
   const cell: CSSProperties = { borderTop: line, borderLeft: line, padding: '0 6px', height: d.logo ? z.rowWithLogo : z.row, fontSize: px(z.table), lineHeight: 1.05, verticalAlign: 'middle' };
   const head: CSSProperties = { ...cell, height: 'auto', lineHeight: undefined, padding: '4px 4px', textAlign: 'center', color: ink, verticalAlign: 'middle' };
-  const rows = d.fillRows ? Math.max(z.rows, d.lines.length) : d.lines.length;
+  const rows = d.fillRows ? Math.max(d.logo ? z.rowsWithLogo : z.rows, d.lines.length) : d.lines.length;
   const nameKh = KHMER.test(d.shopName);
   const legal = (d.legalName ?? '').trim();
   const showLegal = !!legal && legal !== d.shopName.trim();
