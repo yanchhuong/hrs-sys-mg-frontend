@@ -165,6 +165,7 @@ const MODULES: ModuleDef[] = [
   { key: 'quotation',         label: 'Quotation',         description: 'Sale quotes sent to customers (convert to Invoice)',          parent: 'sales' },
   { key: 'invoice',           label: 'Invoice',           description: 'Commercial / Tax invoices + Credit / Debit notes',            parent: 'sales' },
   { key: 'pos',               label: 'POS',               description: 'Counter checkout — orders, queue, draft, checkout',           parent: 'sales' },
+  { key: 'order_queue',       label: 'Order Queue',       description: 'Kitchen queue — Update = Start, Progress, Ready, Served',       parent: 'sales' },
   { key: 'voucher',           label: 'Voucher',           description: 'Free-of-charge giveaways (charity, donation, sponsorship)',   parent: 'sales' },
   { key: 'commission',        label: 'Commission',        description: 'Per-seller commission plans + accrued report + settlement payouts', parent: 'sales' },
   { key: 'invoice_template',  label: 'Templates',         description: 'Custom invoice / receipt layouts — set one as default per doc type', parent: 'sales' },

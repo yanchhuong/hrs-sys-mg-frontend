@@ -117,6 +117,7 @@ export const dict: Dict = {
   'nav.quotations':           { en: 'Quotation',            km: 'សម្រង់តម្លៃ',         zh: '报价单' },
   'nav.invoices':             { en: 'Invoice',              km: 'វិក្កយបត្រ',           zh: '发票' },
   'nav.pos':                  { en: 'POS',                  km: 'POS',                  zh: 'POS' },
+  'nav.order_queue':          { en: 'Order Queue',          km: 'ជួរការកុម្ម៉ង់',          zh: '订单队列' },
   'nav.vouchers':             { en: 'Voucher',              km: 'ប័ណ្ណផ្តល់',            zh: '凭单' },
   'nav.loyalty':              { en: 'Loyalty',              km: 'ភាពស្មោះត្រង់',        zh: '会员积分' },
   'nav.commission':           { en: 'Commission',           km: 'កម្រៃជើងសា',          zh: '销售佣金' },

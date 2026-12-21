@@ -24,7 +24,7 @@ import {
   FileText, UserCheck, ShoppingCart, ReceiptText, ShoppingBag, FileMinus,
   Package, Boxes, Megaphone, History, ClipboardEdit, Wallet, ArrowLeftRight, Banknote,
   Handshake,
-  ClipboardCheck, Stethoscope, HeartPulse, CalendarClock,
+  ClipboardCheck, ChefHat, Stethoscope, HeartPulse, CalendarClock,
   GraduationCap, FileSpreadsheet, Percent,
   CreditCard, Home, Ticket, ArrowDownLeft,
   UserSquare2, Activity,
@@ -71,6 +71,7 @@ const Customers              = lazyView(() => import('../components/views/Custom
 const Vendors                = lazyView(() => import('../components/views/Vendors'),                'Vendors');
 const Invoices               = lazyView(() => import('../components/views/Invoices'),               'Invoices');
 const POS                    = lazyView(() => import('../components/views/POS'),                    'POS');
+const OrderQueue             = lazyView(() => import('../components/views/OrderQueue'),             'OrderQueue');
 const Quotations             = lazyView(() => import('../components/views/Quotations'),             'Quotations');
 const Vouchers               = lazyView(() => import('../components/views/Vouchers'),               'Vouchers');
 // Loyalty is not registered as a sidebar leaf — its component is
@@ -210,6 +211,9 @@ export const NAV_LEAVES: NavLeaf[] = [
   // jump between counter sales and the invoice ledger without
   // switching context.
   { id: 'pos',               labelKey: 'nav.pos',                    icon: ShoppingCart,    module: 'pos',                component: POS,                      group: 'sales-group' },
+  // v-order-queue (V452) — the kitchen's own app: paid orders as receipt
+  // cards, Start → Progress → Ready → Served. Own module, apart from POS.
+  { id: 'order-queue',       labelKey: 'nav.order_queue',            icon: ChefHat,         module: 'order_queue',        component: OrderQueue,               group: 'sales-group' },
   { id: 'vouchers',          labelKey: 'nav.vouchers',               icon: FileText,        module: 'voucher',            component: Vouchers,                 group: 'sales-group' },
   // v-commission-mvp — sales-commission REPORT (accrued per seller +
   // Settlement tab). The Commission Plans configuration lives in POS

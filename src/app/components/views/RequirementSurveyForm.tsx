@@ -14,7 +14,7 @@ import {
   // sees the same iconography from the survey to the running product.
   Users, Clock, TimerIcon, AlertCircle, Megaphone,
   DollarSign, Calculator, TrendingUp, Minus,
-  UserCheck, ReceiptText, ShoppingCart,
+  UserCheck, ReceiptText, ShoppingCart, ChefHat,
   FileMinus,
   Package, History, ClipboardEdit, ClipboardCheck,
   ArrowLeftRight, Banknote,
@@ -108,6 +108,7 @@ const APP_GROUPS: {
       { code: 'quotation',  label: 'Quotations',  icon: FileText,     tone: T_EMERALD },
       { code: 'invoice',    label: 'Invoices',    icon: ReceiptText,  tone: T_EMERALD },
       { code: 'pos',        label: 'POS',         icon: ShoppingCart, tone: T_TEAL    },
+      { code: 'order_queue', label: 'Order Queue', icon: ChefHat,      tone: T_TEAL    },
       { code: 'voucher',    label: 'Vouchers',    icon: FileText,     tone: T_SLATE   },
     ],
   },

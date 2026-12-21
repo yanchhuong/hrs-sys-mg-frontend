@@ -160,6 +160,7 @@ const INSTALL_GROUPS: Array<{ label: string; modules: Array<{ key: string; label
     { key: 'quotation',  label: 'Quotations' },
     { key: 'invoice',    label: 'Invoices' },
     { key: 'pos',        label: 'POS' },
+    { key: 'order_queue', label: 'Order Queue' },
     { key: 'voucher',    label: 'Vouchers' },
     { key: 'commission', label: 'Commission' },
   ] },

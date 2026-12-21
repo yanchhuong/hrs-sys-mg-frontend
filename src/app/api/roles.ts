@@ -24,7 +24,7 @@ export type PermissionModule =
   | 'reports' | 'attendance-report' | 'payroll-report' | 'compliance'
   | 'contracts' | 'settings' | 'user-management' | 'telegram' | 'office'
   // Sale + Purchase
-  | 'customer' | 'quotation' | 'invoice' | 'pos' | 'voucher' | 'payment'
+  | 'customer' | 'quotation' | 'invoice' | 'pos' | 'order_queue' | 'voucher' | 'payment'
   | 'vendor' | 'bill' | 'receipt' | 'expenses' | 'sales'
   // Stock (V150)
   | 'stock' | 'movement' | 'adjustment' | 'stock_count'
