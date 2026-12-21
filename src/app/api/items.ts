@@ -561,3 +561,18 @@ export async function getUsageSettings(): Promise<UsageSettings> {
 export async function putUsageSettings(req: UsageSettings): Promise<UsageSettings> {
   return apiJson('/api/v1/stock-items/usage-settings', { method: 'PUT', json: req });
 }
+
+/**
+ * v-stock-value-rule — does this item count toward Stock Value? Only when
+ * it is active, Stock +/- is on and it has stock on hand, and then a
+ * fixed-price item needs a price above 0 and a Market Price item a weight
+ * above 0. With Stock +/- off it is worth 0, even when active. Same rule
+ * as the server (StockItemRepository summary, StockValueService).
+ */
+export function countsForStockValue(i: {
+  active?: boolean | null; deductionEnabled?: boolean | null; stockQty?: number | string | null;
+  unitPrice?: number | string | null; goldTitle?: string | null; weightChi?: number | string | null;
+}): boolean {
+  if (!i.active || !i.deductionEnabled || !(Number(i.stockQty ?? 0) > 0)) return false;
+  return i.goldTitle ? Number(i.weightChi ?? 0) > 0 : Number(i.unitPrice ?? 0) > 0;
+}

@@ -1435,16 +1435,19 @@ export function Items() {
       // v-not-tracked — stock figures count tracked items only, as the
       // server's do: an untracked item's number isn't kept up to date.
       const q = r.deductionEnabled ? Number(r.stockQty ?? 0) : 0;
+      // v-stock-value-rule — the price (stock value) tile counts only what
+      // countsForStockValue allows, as the server's total does.
+      const pv = itemsApi.countsForStockValue(r) ? q * Number(r.unitPrice ?? 0) : 0;
       // v-item-currency — riel and won items are summed apart, never into dollars.
       if (r.currency === 'KHR') {
         costKhr  += q * Number(r.unitCost  ?? 0);
-        priceKhr += q * Number(r.unitPrice ?? 0);
+        priceKhr += pv;
       } else if (r.currency === 'KRW') {
         costKrw  += q * Number(r.unitCost  ?? 0);
-        priceKrw += q * Number(r.unitPrice ?? 0);
+        priceKrw += pv;
       } else {
         cost  += q * Number(r.unitCost  ?? 0);
-        price += q * Number(r.unitPrice ?? 0);
+        price += pv;
       }
       qty   += q;
       if (r.active) active += 1;
