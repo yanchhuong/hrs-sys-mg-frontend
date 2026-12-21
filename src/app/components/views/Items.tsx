@@ -443,6 +443,9 @@ function ReceiveStockPopover({
 /* row's sky paper-plane icon, which only shows while a channel is connected  */
 /* (Items → Settings → Telegram). Same centred dialog shape as Increase       */
 /* Stock. The dialog IS the confirmation: nothing goes out until Post.        */
+/* v-item-telegram-no-ask — with one chat connected there is nothing to       */
+/* choose: the dialog names it and offers "Don't show this again"; once       */
+/* ticked, the row icon posts at once and only a failure opens the dialog.    */
 /* Declared before Items() for the Fast Refresh reason noted above.           */
 /* -------------------------------------------------------------------------- */
 
@@ -469,13 +472,20 @@ function ItemTelegramPostDialog({
    *  can't be sent the same post again today, only the ones that failed. */
   const [sent, setSent] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const open = !!item;
+  /** "Don't show this again", ticked in this dialog. */
+  const [dontAsk, setDontAsk] = useState(false);
+  /** Posting without the dialog: it stays closed unless the post fails. */
+  const [quiet, setQuiet] = useState(false);
+  const open = !!item && !quiet;
 
   useEffect(() => {
     if (!item) return;
     setChannels(null);
     setErrors({});
     setSent(new Set());
+    setDontAsk(false);
+    // Stay closed while loading only if this browser may skip the dialog.
+    setQuiet(itemTelegramApi.hasNoAskChoice());
     let cancelled = false;
     itemTelegramApi.listChannels()
       .then(d => {
@@ -484,9 +494,15 @@ function ItemTelegramPostDialog({
         setChannels(linked);
         setPicked(new Set(linked.map(c => c.id)));
         onLinkedCount(linked.length);
+        if (linked.length === 1 && itemTelegramApi.postsWithoutAsking(linked[0].id)) {
+          void post([linked[0].id], linked);
+        } else {
+          setQuiet(false);
+        }
       })
       .catch(e => {
         if (cancelled) return;
+        setQuiet(false);
         setChannels([]);
         toast.error(e instanceof Error ? e.message : 'Failed to load Telegram channels');
       });
@@ -501,23 +517,24 @@ function ItemTelegramPostDialog({
       return next;
     });
 
-  const post = async () => {
-    if (!item || picked.size === 0) return;
+  const post = async (ids: string[] = [...picked], list = channels) => {
+    if (!item || ids.length === 0) return;
+    if (dontAsk && ids.length === 1) itemTelegramApi.setPostWithoutAsking(ids[0]);
     setBusy(true);
     setErrors({});
     try {
-      const r = await itemTelegramApi.postItem(item.id, [...picked]);
+      const r = await itemTelegramApi.postItem(item.id, ids);
       if (r.sent > 0) {
         onPosted?.(item.id, r.timesPosted, r.nextPostAt);
         const failedIds = new Set(r.failed.map(f => f.channelId));
-        setSent(prev => new Set([...prev, ...[...picked].filter(id => !failedIds.has(id))]));
+        setSent(prev => new Set([...prev, ...ids.filter(id => !failedIds.has(id))]));
       }
       if (r.failed.length === 0) {
         // The list rows carry no photo list, so the count comes back from
         // the post itself.
         const photos = r.photos === 0 ? '' : r.photos === 1 ? ' with 1 photo' : ` with ${r.photos} photos`;
         toast.success(r.sent === 1
-          ? `Posted to «${channels?.find(c => picked.has(c.id))?.title ?? 'Telegram'}»${photos}`
+          ? `Posted to «${list?.find(c => ids.includes(c.id))?.title ?? 'Telegram'}»${photos}`
           : `Posted to ${r.sent} chats${photos}`);
         onClose();
         return;
@@ -527,8 +544,10 @@ function ItemTelegramPostDialog({
       else toast.error('Not posted');
       // Leave only the ones that failed ticked, ready to try again.
       setPicked(new Set(r.failed.map(f => f.channelId)));
+      setQuiet(false);   // a quiet post that failed shows why
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Post failed');
+      setQuiet(false);
     } finally {
       setBusy(false);
     }
@@ -578,7 +597,27 @@ function ItemTelegramPostDialog({
               <p className="text-sm text-gray-500">
                 No channel connected. Connect one in Item settings → Telegram.
               </p>
-            ) : (
+            ) : channels.length === 1 ? (() => {
+              // One chat: nothing to choose, so no checkbox list.
+              const c = channels[0];
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-md border px-3 py-2 text-sm" data-itg-target={c.id}>
+                    <div className="truncate">
+                      To <span className="font-medium">«{c.title ?? 'Telegram chat'}»</span>
+                      <span className="text-[11px] text-gray-400"> · {itemTelegramApi.chatKindLabel(c.chatType)}</span>
+                      {sent.has(c.id) && <span className="text-[11px] text-emerald-600"> · Sent</span>}
+                    </div>
+                    {errors[c.id] && <div className="text-xs text-red-600 mt-0.5">{errors[c.id]}</div>}
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
+                    <Checkbox checked={dontAsk} onCheckedChange={v => setDontAsk(v === true)} disabled={busy}
+                      data-itg-dont-ask="" />
+                    Don't show this again
+                  </label>
+                </div>
+              );
+            })() : (
               <div className="border rounded-md divide-y">
                 {channels.map(c => (
                   <label key={c.id} className="flex items-start gap-2.5 px-3 py-2 cursor-pointer">
@@ -605,7 +644,7 @@ function ItemTelegramPostDialog({
         )}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="button" onClick={post}
+          <Button type="button" onClick={() => void post()}
             disabled={busy || !channels || channels.length === 0 || picked.size === 0}
             className="bg-sky-600 hover:bg-sky-700">
             {busy ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Send className="h-4 w-4 mr-1.5" />}

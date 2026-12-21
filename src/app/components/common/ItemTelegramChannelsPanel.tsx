@@ -126,6 +126,12 @@ export function ItemTelegramChannelsPanel({ active, canUpdate, canSetUpBot = fal
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportText, setSupportText] = useState(SUPPORT_MESSAGE);
   const [sendingSupport, setSendingSupport] = useState(false);
+  /** v-item-telegram-no-ask — the chat this browser posts to without asking. */
+  const [noAsk, setNoAsk] = useState<string | null>(null);
+  useEffect(() => {
+    const ids = (data?.channels ?? []).map(c => c.id);
+    setNoAsk(ids.find(id => api.postsWithoutAsking(id)) ?? null);
+  }, [data]);
 
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -528,6 +534,16 @@ export function ItemTelegramChannelsPanel({ active, canUpdate, canSetUpBot = fal
             </Button>
           )}
         </div>
+        {/* v-item-telegram-no-ask — the way back from "Don't show this again". */}
+        {noAsk === c.id && (
+          <div className="mt-1 text-[11px] text-gray-500">
+            Posts without asking ·{' '}
+            <button type="button" className="text-sky-700 hover:underline" data-itg-ask-again=""
+              onClick={() => { api.setPostWithoutAsking(null); setNoAsk(null); }}>
+              Ask before posting
+            </button>
+          </div>
+        )}
       </div>
     );
   };

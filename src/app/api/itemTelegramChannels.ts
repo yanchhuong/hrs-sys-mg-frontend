@@ -125,6 +125,30 @@ export async function listPostCounts(): Promise<Record<string, ItemTelegramPostC
 }
 
 /** "Channel" / "Group" for a connected chat. */
+/**
+ * v-item-telegram-no-ask — "Don't show this again" on the Post dialog.
+ * Holds the one chat this browser posts to without asking. Kept per chat:
+ * connect a different one (or a second) and the dialog asks again.
+ */
+const NO_ASK_KEY = 'itemTelegram.postWithoutAsking';
+
+/** True when Post goes straight to `chatId` without the dialog. */
+export function postsWithoutAsking(chatId: string): boolean {
+  try { return localStorage.getItem(NO_ASK_KEY) === chatId; } catch { return false; }
+}
+
+/** Whether any chat skips the dialog here (before the list has loaded). */
+export function hasNoAskChoice(): boolean {
+  try { return !!localStorage.getItem(NO_ASK_KEY); } catch { return false; }
+}
+
+/** Post to `chatId` without asking from now on; null asks again. */
+export function setPostWithoutAsking(chatId: string | null): void {
+  try {
+    if (chatId) localStorage.setItem(NO_ASK_KEY, chatId); else localStorage.removeItem(NO_ASK_KEY);
+  } catch { /* private mode: the dialog keeps asking */ }
+}
+
 export function chatKindLabel(t: ItemTelegramChannel['chatType']): string {
   return t === 'channel' ? 'Channel' : t ? 'Group' : 'Telegram';
 }
