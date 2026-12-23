@@ -1705,7 +1705,10 @@ export function POS() {
           <ChevronsDown className="h-3.5 w-3.5" />
         </button>
         {/* v-pos-total-row — "Total" and the items (number × unit, per unit)
-            at 12px; the amount in red. */}
+            at 12px; the amount in red. v-pos-checkout-total — with a
+            Checkout button the amount rides on it instead, so this row only
+            shows for someone who cannot check out. */}
+        {!canCheckout && (
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 text-xs text-gray-500">
             <span className="font-semibold uppercase tracking-wide">Total</span>
@@ -1713,10 +1716,11 @@ export function POS() {
           </div>
           <span className="shrink-0 text-lg font-bold tabular-nums text-red-600">{formatCurrencyAmount(total, cartCurrency)}</span>
         </div>
+        )}
 
         {/* v-pos-cart-pay-later — two rows: three buttons in one ran past a
             narrow cart panel. Secondary pair on top, Checkout full width. */}
-        <div className="flex gap-2 pt-2">
+        <div className="flex gap-2 pt-1">
           {canSaveOrder && (
             <Button variant="outline" className="flex-1 min-w-0" onClick={saveDraft} disabled={saving || cart.length === 0}>
               {saving && !checkoutOpen ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <FileText className="h-4 w-4 mr-1.5" />}
@@ -1733,12 +1737,16 @@ export function POS() {
         {canCheckout && (
           <div className="flex">
             <Button
-              className="flex-1 min-w-0 bg-emerald-600 hover:bg-emerald-700"
+              className="relative flex-1 min-w-0 bg-emerald-600 hover:bg-emerald-700"
               onClick={() => { setMobileCartOpen(false); setCheckoutOpen(true); }}
               disabled={cart.length === 0}
             >
               <CreditCard className="h-4 w-4 mr-1.5" />
-              Checkout
+              Pay now
+              {/* v-pos-checkout-total — the amount, no label, at the right end. */}
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-base font-bold tabular-nums" data-pos-checkout-total>
+                {formatCurrencyAmount(total, cartCurrency)}
+              </span>
             </Button>
           </div>
         )}
@@ -3409,7 +3417,7 @@ function PosCheckoutDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Checkout</DialogTitle>
+          <DialogTitle>Pay now</DialogTitle>
           <DialogDescription className="sr-only">Pick payment method and confirm.</DialogDescription>
         </DialogHeader>
 
