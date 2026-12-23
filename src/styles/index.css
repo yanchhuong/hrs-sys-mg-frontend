@@ -623,3 +623,23 @@ html { scroll-behavior: smooth; }
     transition: none;
   }
 }
+
+/* v-pos-compact-type — the POS page (and its phone cart sheet) one step
+   smaller, as the user asked: 14px text (text-sm, and inputs' md:text-sm)
+   reads 12px. Unlayered, so it beats the utilities; scoped to .pos-compact,
+   so dialogs (portalled out) and every other page keep 14px. */
+.pos-compact .text-sm { font-size: 0.75rem; line-height: 1rem; }
+@media (min-width: 48rem) {
+  .pos-compact .md\:text-sm { font-size: 0.75rem; line-height: 1rem; }
+}
+
+/* v-pos-customer-signal — customer box glows green while the cart
+   has items (same signal as the footer's bouncing arrow). */
+.pos-attn-ring { box-shadow: 0 0 0 2px rgb(16 185 129 / 0.25); }
+@media (prefers-reduced-motion: no-preference) {
+  .pos-attn-ring { animation: pos-attn-ring 1.6s ease-in-out infinite; }
+}
+@keyframes pos-attn-ring {
+  0%, 100% { box-shadow: 0 0 0 2px rgb(16 185 129 / 0.25); }
+  50% { box-shadow: 0 0 0 4px rgb(16 185 129 / 0.10); }
+}

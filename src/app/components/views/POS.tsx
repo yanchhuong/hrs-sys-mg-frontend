@@ -6,7 +6,7 @@ import {
   Package, Settings as SettingsIcon, StickyNote, Check, MonitorPlay, Share2,
   ClipboardList, Gift, Star, Stamp as StampIcon, Trash2, ChefHat,
   Maximize2, Minimize2, Warehouse as WarehouseIcon,
-  ChevronRight, ScanBarcode, Ticket, Paperclip, UserPlus, Clock,
+  ChevronRight, ScanBarcode, Ticket, Paperclip, UserPlus, Clock, ChevronsUp, ChevronsDown,
 } from 'lucide-react';
 import * as attachmentsApi from '../../api/attachments';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
@@ -492,6 +492,35 @@ export function POS() {
     try { localStorage.setItem(CART_COLLAPSED_KEY, cartCollapsed ? '1' : '0'); }
     catch { /* private-mode / disabled storage — silent no-op. */ }
   }, [cartCollapsed]);
+
+  // v-pos-toolbar-fold — the whole POS header folds up out of the way (more
+  // room for the grid and the cart) and a tab at the top brings it back.
+  // Remembered per browser, like the cart's fold.
+  const TOOLBAR_FOLDED_KEY = 'hrms:pos:toolbarFolded';
+  const [toolbarFolded, setToolbarFolded] = useState<boolean>(() => {
+    // Folded unless this browser chose to open it: the header is out of
+    // the way by default and comes back from the tab (user, 2026-12-23).
+    try { return localStorage.getItem(TOOLBAR_FOLDED_KEY) !== '0'; }
+    catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(TOOLBAR_FOLDED_KEY, toolbarFolded ? '1' : '0'); }
+    catch { /* silent */ }
+  }, [toolbarFolded]);
+
+  // v-pos-cart-footer-fold — the cart's Total + Draft / Pay later /
+  // Checkout fold down to one slim bar (total still showing) and come back
+  // from it. Folded by default (user, 2026-12-23) unless this browser
+  // opened it; remembered per browser.
+  const FOOTER_FOLDED_KEY = 'hrms:pos:cartFooterFolded';
+  const [footerFolded, setFooterFolded] = useState<boolean>(() => {
+    try { return localStorage.getItem(FOOTER_FOLDED_KEY) !== '0'; }
+    catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(FOOTER_FOLDED_KEY, footerFolded ? '1' : '0'); }
+    catch { /* silent */ }
+  }, [footerFolded]);
 
   // Customer-display "mirror screen" plumbing. We keep a single
   // BroadcastChannel open for the page's lifetime; every relevant
@@ -1103,6 +1132,19 @@ export function POS() {
   const canAddCustomer = canCreate('customer') || canCreate('encounter') || canCreate('enrollment');
   const canCheckout = canSaveOrder && canUpdate('pos');
 
+  /** v-pos-total-row — the cart's quantity per unit: "3 × pcs · 1 × cup". */
+  const cartUnits = useMemo(() => {
+    const byUnit = new Map<string, number>();
+    for (const l of cart) {
+      const u = (l.unit || 'pcs').trim() || 'pcs';
+      byUnit.set(u, (byUnit.get(u) ?? 0) + (Number(l.quantity) || 0));
+    }
+    return [...byUnit.entries()]
+      .filter(([, n]) => n > 0)
+      .map(([u, n]) => `${Number.isInteger(n) ? n : Number(n.toFixed(2))} × ${u}`)
+      .join(' · ');
+  }, [cart]);
+
   const saveDraft = async (): Promise<PosOrder | null> => {
     if (cart.length === 0) {
       toast.error('Add at least one item before saving.');
@@ -1466,16 +1508,15 @@ export function POS() {
 
   const cartBody = (
     <>
-      <div className="p-3 border-b bg-white shrink-0">
-        <Label className="text-xs text-gray-500">Customer</Label>
-        <div className="mt-1 flex items-center gap-1.5">
+      <div className={`p-3 border-b bg-white shrink-0${toolbarFolded ? ' pt-8' : ''}`}>
+        <div className="flex items-center gap-1.5">
         {/* v-pos-customer-searchable — search-as-you-type customer
             picker with an inline "+ Create '<name>'" item that
             opens a Name + Phone dialog. Replaces the plain Select
             so a busy cashier can add a walk-in-turned-repeat in
             one flow without navigating away. */}
         <SearchablePicker
-          className="h-8 flex-1 min-w-0"
+          className={`h-8 flex-1 min-w-0${cart.length > 0 ? ' border-emerald-500 pos-attn-ring' : ''}`}
           placeholder="Walk-in"
           searchPlaceholder="Search name / phone…"
           emptyResultsLabel={canAddCustomer ? 'No customer matches — type a name to create.' : 'No customer matches.'}
@@ -1567,7 +1608,8 @@ export function POS() {
             Tap an item to add it to the cart.
           </div>
         ) : (
-          <ul className="divide-y bg-white">
+          // v-pos-cart-cards — each line a card on the grey panel.
+          <ul className="space-y-2 p-2">
             {cart.map((l, idx) => {
               // Per-line stock cap so the +/- controls can grey out
               // once the merged sum (this line + siblings for the
@@ -1630,9 +1672,46 @@ export function POS() {
         }}
       />
 
-      <div className="border-t bg-white p-3 space-y-2 text-sm shrink-0">
-        <div className="flex justify-between text-lg font-bold">
-          <span>Total</span><span>{formatCurrencyAmount(total, cartCurrency)}</span>
+      {footerFolded ? (
+        // v-pos-cart-footer-fold — folded: one bar, tap to bring it back.
+        <button
+          type="button"
+          onClick={() => setFooterFolded(false)}
+          title="Show total and checkout"
+          aria-label="Show total and checkout"
+          className="shrink-0 border-t bg-white px-3 h-10 flex items-center justify-between gap-2 hover:bg-gray-50"
+        >
+          <span className="min-w-0 truncate text-xs text-gray-500">
+            <span className="font-semibold uppercase tracking-wide">Total</span>
+            {cartUnits && <span className="ml-1.5 tabular-nums">· {cartUnits}</span>}
+          </span>
+          <span className="shrink-0 inline-flex items-center gap-1.5">
+            <span className="text-sm font-bold tabular-nums text-red-600">{formatCurrencyAmount(total, cartCurrency)}</span>
+            {/* Something to check out: the arrow turns green and bounces as a
+                signal; an empty cart keeps it grey and still. */}
+            <ChevronsUp className={`h-4 w-4 ${cart.length > 0 ? 'text-emerald-600 motion-safe:animate-bounce' : 'text-gray-400'}`} />
+          </span>
+        </button>
+      ) : (
+      <div className="relative border-t bg-white p-3 space-y-2 text-sm shrink-0">
+        {/* v-pos-cart-footer-fold — fold this section down. */}
+        <button
+          type="button"
+          onClick={() => setFooterFolded(true)}
+          title="Hide total and checkout"
+          aria-label="Hide total and checkout"
+          className="absolute -top-3 left-1/2 -translate-x-1/2 z-10 h-6 w-10 rounded-full bg-white border border-gray-200 shadow-sm text-gray-500 hover:text-emerald-700 hover:border-emerald-300 flex items-center justify-center"
+        >
+          <ChevronsDown className="h-3.5 w-3.5" />
+        </button>
+        {/* v-pos-total-row — "Total" and the items (number × unit, per unit)
+            at 12px; the amount in red. */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 text-xs text-gray-500">
+            <span className="font-semibold uppercase tracking-wide">Total</span>
+            {cartUnits && <span className="ml-1.5 tabular-nums" title="Items in the cart">· {cartUnits}</span>}
+          </div>
+          <span className="shrink-0 text-lg font-bold tabular-nums text-red-600">{formatCurrencyAmount(total, cartCurrency)}</span>
         </div>
 
         {/* v-pos-cart-pay-later — two rows: three buttons in one ran past a
@@ -1664,6 +1743,7 @@ export function POS() {
           </div>
         )}
       </div>
+      )}
     </>
   );
 
@@ -1673,18 +1753,42 @@ export function POS() {
     // and no negative margin — those triggered main's overflow-y-auto.
     // The inner flex-1 panels with min-h-0 carry the two scrollable
     // regions (items grid + cart rows).
-    <div className="flex flex-col h-full bg-white">
+    // v-pos-compact-type — pos-compact: 14px text reads 12px on this page
+    // (src/styles/index.css). Dialogs portal out and keep their sizes.
+    <div className="pos-compact relative flex flex-col h-full bg-white">
       {/* overflow-x-auto + shrink-0 on both groups: when the viewport
           is narrower than the total button strip (mobile in portrait
           Safari, screenshot from a small-tablet cashier device),
           nothing wraps and nothing clips out of reach — the header
           scrolls horizontally so a finger-swipe brings the trailing
           buttons (Share, drawer, etc.) into view. */}
-      <header className="flex items-center justify-between gap-2 px-4 py-3 border-b bg-white shrink-0 overflow-x-auto">
+      {/* v-pos-toolbar-fold — folded, the header is gone and this tab
+          (with the parked-ticket count) brings it back. */}
+      {toolbarFolded && (
+        <button
+          type="button"
+          onClick={() => setToolbarFolded(false)}
+          title="Show POS header"
+          aria-label="Show POS header"
+          className="absolute top-0 right-4 z-20 h-6 px-2.5 inline-flex items-center gap-1 rounded-b-lg border border-t-0 border-gray-200 bg-white text-gray-600 shadow-sm hover:text-emerald-700"
+        >
+          <ChevronsDown className="h-3.5 w-3.5" />
+          <span className="text-xs font-medium">POS</span>
+          {openOrders.length > 0 && (
+            <span className="min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold leading-4 text-center">{openOrders.length}</span>
+          )}
+        </button>
+      )}
+      <header
+        aria-hidden={toolbarFolded}
+        className={`flex items-center justify-between gap-2 px-4 bg-white shrink-0 overflow-x-auto transition-all duration-300 ease-out ${
+          toolbarFolded ? 'max-h-0 py-0 border-b-0 opacity-0 overflow-hidden pointer-events-none' : 'max-h-24 py-3 border-b opacity-100'
+        }`}
+      >
         <div className="flex items-center gap-2 shrink-0">
           {/* The common page title size (text-3xl bold), as on every page. */}
           <ShoppingCart className="h-7 w-7 text-emerald-600" />
-          <h1 className="text-3xl font-bold">POS</h1>
+          <h1 className="text-2xl font-bold">POS</h1>
           {/* Gear icon — opens the POS-scope AccountingSettingsDialog
               where the cashier can toggle PAID stamp, auto-print, SKU
               prefix, paper size, and the printed shop name. */}
@@ -1715,6 +1819,17 @@ export function POS() {
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {/* v-pos-toolbar-fold — fold the header up. */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setToolbarFolded(true)}
+            title="Hide POS header"
+            aria-label="Hide POS header"
+            className="shrink-0"
+          >
+            <ChevronsUp className="h-4 w-4" />
+          </Button>
           {/* v-pos-fullscreen — hides browser chrome so the cashier
               gets max screen real estate. Icon-only to keep the top
               strip compact on tablets; tooltip carries the label
@@ -1986,7 +2101,7 @@ export function POS() {
             the cart back via the floating FAB below (same shape as
             the mobile one, just gated on lg+ and cartCollapsed). */}
         {!cartCollapsed && (
-          <aside className="hidden lg:flex w-[380px] flex-col bg-gray-50 min-h-0 relative">
+          <aside className="hidden lg:flex w-[400px] xl:w-[440px] 2xl:w-[480px] shrink-0 flex-col bg-gray-50 min-h-0 relative">
             <button
               type="button"
               onClick={() => setCartCollapsed(true)}
@@ -2045,7 +2160,7 @@ export function POS() {
 
       {/* Mobile cart drawer — same content as the desktop aside. */}
       <Sheet open={mobileCartOpen} onOpenChange={setMobileCartOpen}>
-        <SheetContent side="bottom" className="h-[85vh] p-0 flex flex-col lg:hidden">
+        <SheetContent side="bottom" className="pos-compact h-[85vh] p-0 flex flex-col lg:hidden">
           <SheetHeader className="px-4 pt-4 pb-2 shrink-0">
             <SheetTitle className="text-base">Cart</SheetTitle>
             <SheetDescription className="sr-only">
@@ -2528,13 +2643,12 @@ function CartLineRow({
   useAddedPulse(rowRef, flash, flashAt, 'row');
 
   return (
-    <li ref={rowRef} className="p-3" data-cart-line={line.lineNo}>
-      <div className="flex items-start gap-2">
-        {/* Cover image thumbnail — matches the per-line image shown
-            on the customer-display mirror so cashier + customer see
-            the same product card. Graceful Package fallback when
-            the URL is missing or fails to load. */}
-        <div className="h-10 w-10 shrink-0 rounded border border-gray-200 bg-gray-50 overflow-hidden flex items-center justify-center mt-0.5">
+    <li ref={rowRef} className="rounded-xl border border-gray-100 bg-white p-2.5 shadow-sm" data-cart-line={line.lineNo}>
+      {/* v-pos-cart-cards — photo, the name on up to two lines with the
+          line total beside it; the price with Note, the stepper and remove
+          on its right. */}
+      <div className="flex items-start gap-3">
+        <div className="h-16 w-16 shrink-0 rounded-lg border border-gray-100 bg-gray-50 overflow-hidden flex items-center justify-center">
           {showImage ? (
             <ThumbnailImage
               src={imageUrl!}
@@ -2543,77 +2657,98 @@ function CartLineRow({
               onError={() => setImgBroken(true)}
             />
           ) : (
-            <Package className="h-5 w-5 text-gray-300" strokeWidth={1.25} />
+            <Package className="h-6 w-6 text-gray-300" strokeWidth={1.25} />
           )}
         </div>
         <div className="flex-1 min-w-0">
-          <div className="font-medium text-sm truncate">{line.name}</div>
+          <div className="flex items-start gap-2">
+            <div className="flex-1 min-w-0 font-semibold text-sm leading-snug line-clamp-2 break-words" title={line.name}>{line.name}</div>
+            <div className="shrink-0 font-semibold text-sm tabular-nums">{formatCurrencyAmount(line.lineTotal, currency)}</div>
+          </div>
           {/* Inline editable unit price — clicking the input updates
               the per-line price on blur. Different rows of the same
               SKU can carry different prices (Size M vs Size L). */}
-          <div className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
+          {/* Price on the left; Note, − qty + and remove on the right
+              (wrapping under it, still right-aligned, in a narrow cart). */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <div className="text-xs text-gray-500 flex items-center gap-1">
             <span>{moneySymbol(currency)}</span>
             <Input
               value={priceDraft}
               onChange={e => setPriceDraft(wholeUnits ? e.target.value.replace(/[^\d]/g, '') : e.target.value)}
               onBlur={commitPrice}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-              className="h-6 w-16 text-xs px-1 py-0"
+              className="h-7 w-20 text-xs px-1.5 py-0"
               inputMode={wholeUnits ? 'numeric' : 'decimal'}
+              aria-label="Unit price"
             />
             {line.unit && <span>/ {line.unit}</span>}
           </div>
-          {/* Note line — shown when set so the cashier sees the
-              modifier at a glance without opening the editor. */}
-          {line.notes && !noteOpen && (
-            <div className="text-xs italic text-emerald-700 mt-0.5 break-words">
-              · {line.notes}
-            </div>
-          )}
-          <div className="mt-1.5 flex items-center gap-1">
-            <Button size="sm" variant="outline" className="h-7 w-7 p-0" onClick={() => onQty(line.quantity - 1)}>
-              <Minus className="h-3 w-3" />
-            </Button>
-            <Input
-              value={line.quantity}
-              onChange={e => {
-                const n = parseFloat(e.target.value);
-                if (Number.isFinite(n) && n >= 0) onQty(n);
-              }}
-              className="h-7 w-14 text-center text-sm"
-              // Native attr also blocks the browser's built-in
-              // spinner from ticking past the cap on non-touch
-              // clients — belt-and-suspenders with the JS clamp.
-              max={Number.isFinite(maxQty) ? maxQty : undefined}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 w-7 p-0"
-              onClick={() => onQty(line.quantity + 1)}
-              disabled={line.quantity >= maxQty}
-              title={line.quantity >= maxQty ? `Reached stock limit (${maxQty})` : undefined}
-            >
-              <Plus className="h-3 w-3" />
-            </Button>
+          <div className="ml-auto flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setNoteOpen(v => !v)}
-              className={`ml-1 h-7 px-2 inline-flex items-center gap-1 rounded border text-xs ${
+              className={`h-8 px-2.5 inline-flex items-center gap-1 rounded-full border text-xs ${
                 line.notes ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
               }`}
               title={line.notes ? 'Edit note' : 'Add note'}
             >
-              <StickyNote className="h-3 w-3" />
+              <StickyNote className="h-3.5 w-3.5" />
               {line.notes ? 'Edit' : 'Note'}
             </button>
+            {/* One pill: − qty +. */}
+            <div className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50">
+              <button
+                type="button"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-full text-gray-600 hover:bg-white disabled:opacity-40"
+                onClick={() => onQty(line.quantity - 1)}
+                aria-label="One less"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <input
+                value={line.quantity}
+                onChange={e => {
+                  const n = parseFloat(e.target.value);
+                  if (Number.isFinite(n) && n >= 0) onQty(n);
+                }}
+                className="h-8 w-10 bg-transparent text-center text-sm font-semibold tabular-nums outline-none"
+                // Native attr also blocks the browser's built-in
+                // spinner from ticking past the cap on non-touch
+                // clients — belt-and-suspenders with the JS clamp.
+                max={Number.isFinite(maxQty) ? maxQty : undefined}
+                inputMode="decimal"
+                aria-label="Quantity"
+              />
+              <button
+                type="button"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-full text-gray-600 hover:bg-white disabled:opacity-40"
+                onClick={() => onQty(line.quantity + 1)}
+                disabled={line.quantity >= maxQty}
+                title={line.quantity >= maxQty ? `Reached stock limit (${maxQty})` : undefined}
+                aria-label="One more"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onRemove}
+              className="h-8 w-8 inline-flex items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-600"
+              title="Remove"
+              aria-label={`Remove ${line.name}`}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
           </div>
-        </div>
-        <div className="text-right">
-          <div className="font-semibold text-sm">{formatCurrencyAmount(line.lineTotal, currency)}</div>
-          <button onClick={onRemove} className="text-gray-400 hover:text-red-600 mt-1">
-            <X className="h-4 w-4" />
-          </button>
+          </div>
+          {/* Note line — shown when set so the cashier sees the
+              modifier at a glance without opening the editor. */}
+          {line.notes && !noteOpen && (
+            <div className="text-xs italic text-emerald-700 mt-1 break-words">
+              · {line.notes}
+            </div>
+          )}
         </div>
       </div>
 
