@@ -82,7 +82,7 @@ function TableBody({ spec, lang, a }: {
       <Toolbar tabs={spec.tabs} action={spec.action} lang={lang} a={a} />
       <table className="mt-2 w-full table-fixed border-collapse">
         <thead>
-          <tr className="text-[9px] uppercase tracking-wide text-slate-400">
+          <tr className="text-[9px] text-slate-400">
             {spec.columns.map((c, i) => (
               <th key={i} className={`py-1 pr-1 font-semibold ${align(i)} ${c.width ?? ''} ${hide(i)}`}>
                 <span className="block truncate">{tr(c.label, lang)}</span>

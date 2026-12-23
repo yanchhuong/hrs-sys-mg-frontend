@@ -201,7 +201,7 @@ export function IndustryPage({ page, lang }: { page: IndustryPageData; lang: MLa
             <p className="mt-3 max-w-xs text-sm text-slate-600">{t(UI.tagline)}</p>
           </div>
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{t(UI.alsoFor)}</p>
+            <p className="text-xs font-semibold text-slate-500">{t(UI.alsoFor)}</p>
             <ul className="mt-3 space-y-2 text-sm">
               {siblings.map(p => (
                 <li key={p.slug}>

@@ -76,7 +76,7 @@ export function ModulesGrid({ lang }: { lang?: Lang }) {
     <section id="modules" className="py-20 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-3xl text-center">
-          <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-medium tracking-wide uppercase text-slate-700">
+          <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
             {activeLang === 'km' ? 'មុខងារ' : activeLang === 'zh' ? '模块' : 'Modules'}
           </span>
           <h2 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">

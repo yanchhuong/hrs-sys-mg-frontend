@@ -441,7 +441,7 @@ function DemoDropdown({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        <DropdownMenuLabel className="text-[11px] font-semibold text-slate-500">
           {lang === 'en' ? 'Choose a demo tenant'
             : lang === 'km' ? 'ជ្រើសរើសមូលដ្ឋានសាកល្បង'
             : '选择演示账户'}
@@ -471,7 +471,7 @@ function DemoDropdown({
 /** Small eyebrow label above section titles. */
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-700">
+    <p className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700">
       <Sparkles className="h-3.5 w-3.5" />
       {children}
     </p>
@@ -660,7 +660,7 @@ function Hero({ lang, onSignIn, onDemo }: { lang: Lang; onSignIn: () => void; on
 
           {/* Industry chips — visual reinforcement of the "factory + company + all sizes" pitch. */}
           <div className="mt-8 flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-semibold uppercase tracking-wider text-blue-200">
+            <span className="text-xs font-semibold text-blue-200">
               {t(T.hero.chipsLabel, lang)}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm">
@@ -1543,7 +1543,7 @@ export function BenefitFormulas({ lang }: { lang: Lang }) {
 {c.formula}
                   </pre>
                   <div className="mt-5">
-                    <div className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">
+                    <div className="text-[11px] text-slate-500 font-semibold">
                       {lang === 'km' ? 'ឧទាហរណ៍' : lang === 'zh' ? '示例' : 'Worked example'}
                     </div>
                     <p className="mt-1 text-sm text-slate-700">{t(c.example.input, lang)}</p>
@@ -1661,7 +1661,7 @@ export function BenefitCalculatorsShowcase({ lang }: { lang: Lang }) {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-base font-semibold text-slate-900">{t(c.title, lang)}</h3>
-                        <span className={`inline-flex items-center text-[10px] uppercase tracking-wide font-semibold px-1.5 py-0.5 rounded border ${tn.chip}`}>
+                        <span className={`inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded border ${tn.chip}`}>
                           {c.kind === 'earning' ? 'Earning' : 'Deduction'}
                         </span>
                       </div>
@@ -1910,7 +1910,7 @@ function LandingFooter({ lang }: { lang: Lang }) {
           </div>
 
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <h4 className="text-xs font-semibold text-slate-500">
               {t(T.footer.product, lang)}
             </h4>
             <ul className="mt-3 space-y-2 text-sm text-slate-600">
@@ -1930,7 +1930,7 @@ function LandingFooter({ lang }: { lang: Lang }) {
           </div>
 
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <h4 className="text-xs font-semibold text-slate-500">
               {t(T.footer.company, lang)}
             </h4>
             <ul className="mt-3 space-y-2 text-sm text-slate-600">
@@ -1941,7 +1941,7 @@ function LandingFooter({ lang }: { lang: Lang }) {
           </div>
 
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <h4 className="text-xs font-semibold text-slate-500">
               {t(T.footer.contact, lang)}
             </h4>
             <ul className="mt-3 space-y-2 text-sm text-slate-600">
@@ -1983,7 +1983,7 @@ function LandingFooter({ lang }: { lang: Lang }) {
             mirrors. Opens in a new tab; rel includes noreferrer because we
             don't need to leak our origin to the gov host. */}
         <div className="mt-10 border-t border-slate-200 pt-6">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <h4 className="text-xs font-semibold text-slate-500">
             {t(T.footer.references, lang)}
           </h4>
           <ul className="mt-3 space-y-2 text-sm text-slate-600">
