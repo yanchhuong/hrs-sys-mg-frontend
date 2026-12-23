@@ -4,7 +4,7 @@ import {
   Loader2, Search, MapPin, AlertCircle, Store, Package,
   ShoppingCart, Plus, Minus, X, CheckCircle2, StickyNote,
   Navigation, ExternalLink, Info, Truck, Hand, QrCode, Banknote,
-  Phone, Mail, ChevronLeft, ChevronRight, ArrowUp, Paperclip,
+  Phone, Mail, ChevronLeft, ChevronRight, ArrowUp, Paperclip, ChevronDown,
 } from 'lucide-react';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
@@ -294,6 +294,9 @@ export function PublicShopPage() {
   // Customer-typed fields. All optional; the server falls back to
   // "Walk-in (Online)" if name is blank.
   const [custName, setCustName] = useState('');
+  /** v-shop-checkout-fold — optional fields (item notes, the pickup
+   *  contact, the order note) stay folded until "More details". */
+  const [moreOpen, setMoreOpen] = useState(false);
   const [custPhone, setCustPhone] = useState('');
   const [custNote, setCustNote] = useState('');
   /** Google Maps-style URL for pickup / delivery — either captured
@@ -902,6 +905,7 @@ export function PublicShopPage() {
       setCustName('');
       setCustPhone('');
       setCustNote('');
+      setMoreOpen(false);
       setPickupLocation('');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t('shop.order_failed'));
@@ -1516,6 +1520,7 @@ export function PublicShopPage() {
                         note at the bottom. Keeps "no straw" tied to
                         the Ice Latte instead of bleeding onto every
                         line. Optional, capped at 200 chars. */}
+                    {(moreOpen || !!line.notes) && (
                     <div className="flex items-start gap-1.5 pl-15">
                       <StickyNote className="h-3 w-3 text-gray-400 mt-1.5 shrink-0" />
                       <Input
@@ -1526,6 +1531,7 @@ export function PublicShopPage() {
                         className="h-7 text-xs"
                       />
                     </div>
+                    )}
                   </li>
                   );
                 })}
@@ -1568,12 +1574,27 @@ export function PublicShopPage() {
                 the fulfilment mode — Pickup keeps everything optional;
                 Delivery marks Name / Phone / Location required so the
                 operator has what they need to fulfil the order. */}
-            <div className="space-y-2 pt-2">
-              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-                {orderMode === 'pickup'
-                  ? t('shop.contact_optional')
-                  : t('shop.delivery_details')}
+            {/* v-shop-checkout-fold — what is required shows; what is not
+                waits behind "More details". Delivery: name, phone and
+                location show, the note folds. Pickup: everything folds.
+                Flex order keeps one copy of each field. */}
+            <div className="flex flex-col gap-2 pt-2">
+              {orderMode === 'delivery' && (
+              <p className="order-0 text-xs font-medium uppercase tracking-wide text-gray-500">
+                {t('shop.delivery_details')}
               </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setMoreOpen(v => !v)}
+                aria-expanded={moreOpen}
+                className="order-2 flex items-center justify-between rounded-md px-1 py-1 text-xs font-medium uppercase tracking-wide text-gray-500 hover:text-gray-700"
+              >
+                <span>{orderMode === 'pickup' ? t('shop.contact_optional') : t('shop.more_details')}</span>
+                <ChevronDown className={moreOpen ? 'h-4 w-4 rotate-180 transition' : 'h-4 w-4 transition'} />
+              </button>
+              {(orderMode === 'delivery' || moreOpen) && (
+              <div className={orderMode === 'delivery' ? 'order-1 space-y-2' : 'order-3 space-y-2'}>
               <Input
                 value={custName}
                 onChange={e => setCustName(e.target.value)}
@@ -1665,13 +1686,18 @@ export function PublicShopPage() {
                   </div>
                 )}
               </div>
+              </div>
+              )}
 
+              {moreOpen && (
               <Input
                 value={custNote}
                 onChange={e => setCustNote(e.target.value)}
                 placeholder={t('shop.note')}
                 maxLength={240}
+                className="order-4"
               />
+              )}
             </div>
 
             {/* Payment method — surfaces only for Delivery. Pickup

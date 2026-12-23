@@ -4115,7 +4115,9 @@ function PosReceiptBody({
   datePart: string;
   timePart: string;
 }) {
-  const methodLabel = (order.paymentMethod ?? 'cash').toUpperCase();
+  // v-pos-pay-later — a sale checked out unpaid (V454): no PAID stamp.
+  const payLater = order.paymentMethod === 'later';
+  const methodLabel = payLater ? 'PAY LATER' : (order.paymentMethod ?? 'cash').toUpperCase();
   const received = order.paymentReceived ?? order.total;
   const change   = order.paymentChange ?? 0;
   const logoUrl  = (settings.posLogoUrl ?? '').trim() || null;
@@ -4272,7 +4274,7 @@ function PosReceiptBody({
           sample's red stamp in the bottom-right corner. */}
       <div className="flex items-center justify-between mt-6 min-h-[48px]">
         <span className="text-red-600 text-sm font-medium">{datePart}</span>
-        {settings.posShowPaidStamp && (
+        {settings.posShowPaidStamp && !payLater && (
           <span className="inline-block border-2 border-red-500 px-4 py-1 font-bold tracking-widest text-red-600 -rotate-6 text-base">
             PAID
           </span>

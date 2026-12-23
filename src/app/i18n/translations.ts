@@ -566,6 +566,7 @@ export const dict: Dict = {
   'shop.item_note': { en: 'Note for this item (optional)', km: 'កំណត់ចំណាំសម្រាប់មុខនេះ (ស្រេចចិត្ត)', zh: '此商品备注（选填）' },
   'shop.pickup': { en: 'Pickup', km: 'មកយកផ្ទាល់', zh: '自取' },
   'shop.delivery': { en: 'Delivery', km: 'ដឹកជញ្ជូន', zh: '外送' },
+  'shop.more_details': { en: 'More details (optional)', km: 'ព័ត៌មានបន្ថែម (ស្រេចចិត្ត)', zh: '更多信息（选填）' },
   'shop.contact_optional': { en: 'Contact (optional)', km: 'ទំនាក់ទំនង (ស្រេចចិត្ត)', zh: '联系方式（选填）' },
   'shop.delivery_details': { en: 'Delivery details (required)', km: 'ព័ត៌មានដឹកជញ្ជូន (ចាំបាច់)', zh: '配送信息（必填）' },
   'shop.your_name': { en: 'Your name', km: 'ឈ្មោះរបស់អ្នក', zh: '您的姓名' },
