@@ -1635,30 +1635,34 @@ export function POS() {
           <span>Total</span><span>{formatCurrencyAmount(total, cartCurrency)}</span>
         </div>
 
+        {/* v-pos-cart-pay-later — two rows: three buttons in one ran past a
+            narrow cart panel. Secondary pair on top, Checkout full width. */}
         <div className="flex gap-2 pt-2">
           {canSaveOrder && (
-            <Button variant="outline" className="flex-1" onClick={saveDraft} disabled={saving || cart.length === 0}>
+            <Button variant="outline" className="flex-1 min-w-0" onClick={saveDraft} disabled={saving || cart.length === 0}>
               {saving && !checkoutOpen ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <FileText className="h-4 w-4 mr-1.5" />}
-              Save Draft
+              Draft
             </Button>
           )}
           {canCheckout && (
-            <Button variant="outline" className="flex-1 text-blue-700 border-blue-200 hover:bg-blue-50" onClick={payLater} disabled={saving || cart.length === 0}>
+            <Button variant="outline" className="flex-1 min-w-0 text-blue-700 border-blue-200 hover:bg-blue-50" onClick={payLater} disabled={saving || cart.length === 0}>
               <Clock className="h-4 w-4 mr-1.5" />
               Pay later
             </Button>
           )}
-          {canCheckout && (
+        </div>
+        {canCheckout && (
+          <div className="flex">
             <Button
-              className="flex-1 bg-emerald-600 hover:bg-emerald-700"
+              className="flex-1 min-w-0 bg-emerald-600 hover:bg-emerald-700"
               onClick={() => { setMobileCartOpen(false); setCheckoutOpen(true); }}
               disabled={cart.length === 0}
             >
               <CreditCard className="h-4 w-4 mr-1.5" />
               Checkout
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </>
   );
