@@ -612,7 +612,7 @@ export function AttendanceSettings() {
                 </CardHeader>
                 <CardContent className="space-y-5">
                   <div>
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Basic Rule</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">Basic Rule</p>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label className="text-sm inline-flex items-center gap-1.5">
@@ -641,7 +641,7 @@ export function AttendanceSettings() {
                     </div>
                   </div>
                   <div className="border-t pt-4">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">OT Rate</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">OT Rate</p>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label className="text-sm">OT Multiplier</Label>
@@ -674,7 +674,7 @@ export function AttendanceSettings() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                    <p className="text-xs font-medium text-blue-800 uppercase tracking-wide mb-2">How It Works</p>
+                    <p className="text-xs font-medium text-blue-800 mb-2">How It Works</p>
                     <div className="tabular-nums text-xs space-y-1.5 text-blue-900">
                       <p>if check-out {'>'} {otSettings.workdayRule.otStartAfter}</p>
                       <p className="pl-4">→ OT = (check-out - {otSettings.workdayRule.otStartAfter}) × {otSettings.workdayRule.rate}</p>
@@ -682,7 +682,7 @@ export function AttendanceSettings() {
                     </div>
                   </div>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Example Scenario</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">Example Scenario</p>
                     {(() => {
                       const ex = workdayOtExample(otSettings.workdayRule.otStartAfter, otSettings.workdayRule.roundingMinutes);
                       const hrs = Number(ex.roundedHours.toFixed(2));
@@ -764,7 +764,7 @@ export function AttendanceSettings() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
-                    <p className="text-xs font-medium text-orange-800 uppercase tracking-wide mb-2">How It Works</p>
+                    <p className="text-xs font-medium text-orange-800 mb-2">How It Works</p>
                     <div className="tabular-nums text-xs space-y-1.5 text-orange-900">
                       <p>if working on {weekendLabel(generalSettings.weekendDays)}</p>
                       <p className="pl-4">→ All hours = OT × {otSettings.weekendRule.rate}</p>
@@ -772,7 +772,7 @@ export function AttendanceSettings() {
                     </div>
                   </div>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Example Scenario</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">Example Scenario</p>
                     <div className="space-y-2 text-sm">
                       <div className="flex justify-between"><span className="text-gray-600">Day</span><Badge className="bg-orange-100 text-orange-700 border-0">{generalSettings.weekendDays[0] ?? 'Weekend'}</Badge></div>
                       <div className="flex justify-between"><span className="text-gray-600">Work time</span><span className="font-medium">08:00 - 14:00</span></div>
@@ -859,7 +859,7 @@ export function AttendanceSettings() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                    <p className="text-xs font-medium text-red-800 uppercase tracking-wide mb-2">How It Works</p>
+                    <p className="text-xs font-medium text-red-800 mb-2">How It Works</p>
                     <div className="tabular-nums text-xs space-y-1.5 text-red-900">
                       <p>if date = Holiday (from calendar)</p>
                       <p className="pl-4">→ All work hours = OT × {otSettings.holidayRule.rate}</p>
@@ -867,7 +867,7 @@ export function AttendanceSettings() {
                     </div>
                   </div>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Example Scenario</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">Example Scenario</p>
                     <div className="space-y-2 text-sm">
                       <div className="flex justify-between"><span className="text-gray-600">Day</span><Badge className="bg-red-100 text-red-700 border-0">Khmer New Year</Badge></div>
                       <div className="flex justify-between"><span className="text-gray-600">Work time</span><span className="font-medium">08:00 - 13:00</span></div>
@@ -880,7 +880,7 @@ export function AttendanceSettings() {
                   </div>
                   <div className="bg-white border rounded-lg p-4">
                     <div className="flex items-center justify-between mb-3">
-                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Linked Holidays ({holidays.length})</p>
+                      <p className="text-xs font-medium text-gray-500">Linked Holidays ({holidays.length})</p>
                       <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => setActiveTab('holiday')}>View All →</Button>
                     </div>
                     <div className="space-y-1.5">
@@ -921,7 +921,7 @@ export function AttendanceSettings() {
                   </div>
 
                   <div>
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Night Window</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">Night Window</p>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label className="text-sm inline-flex items-center gap-1.5">
@@ -953,7 +953,7 @@ export function AttendanceSettings() {
                   </div>
 
                   <div className="border-t pt-4">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Multiplier</p>
+                    <p className="text-xs font-medium text-gray-500 mb-3">Multiplier</p>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label className="text-sm inline-flex items-center gap-1.5">
@@ -1042,7 +1042,7 @@ export function AttendanceSettings() {
                     return (
                       <>
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-4">
-                          <p className="text-xs font-medium text-indigo-800 uppercase tracking-wide mb-2">How It Works</p>
+                          <p className="text-xs font-medium text-indigo-800 mb-2">How It Works</p>
                           <div className="tabular-nums text-xs space-y-1.5 text-indigo-900">
                             <p>if OT interval overlaps [{otSettings.nightRule.startTime}, {otSettings.nightRule.endTime})</p>
                             <p className="pl-4">{composeRuleLine} <span className="text-indigo-600">({composeNarrative})</span></p>
@@ -1054,7 +1054,7 @@ export function AttendanceSettings() {
                         </div>
 
                         <div className="bg-gray-50 rounded-lg p-4">
-                          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Example: Night shift 22:00 → 05:00 (cross-date, 7h)</p>
+                          <p className="text-xs font-medium text-gray-500 mb-3">Example: Night shift 22:00 → 05:00 (cross-date, 7h)</p>
                           <div className="space-y-2 text-sm">
                             <div className="flex justify-between"><span className="text-gray-600">Check-in</span><span className="font-medium">22:00 yesterday</span></div>
                             <div className="flex justify-between"><span className="text-gray-600">Check-out</span><span className="font-medium">05:00 today</span></div>
@@ -1069,7 +1069,7 @@ export function AttendanceSettings() {
                         </div>
 
                         <div className="bg-gray-50 rounded-lg p-4">
-                          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">Example: {generalSettings.weekendDays[0] ?? 'Weekend day'} 23:00 → next day 01:00 (cross-date, 2h)</p>
+                          <p className="text-xs font-medium text-gray-500 mb-3">Example: {generalSettings.weekendDays[0] ?? 'Weekend day'} 23:00 → next day 01:00 (cross-date, 2h)</p>
                           <div className="space-y-2 text-sm">
                             <div className="flex justify-between"><span className="text-gray-600">Day type ({generalSettings.weekendDays[0] ?? 'weekend'} start)</span><Badge className="bg-orange-100 text-orange-700 border-0">Weekend · {weekend}x</Badge></div>
                             <div className="flex justify-between"><span className="text-gray-600">In night window?</span><Badge className="bg-indigo-100 text-indigo-700 border-0">Yes · {night}x</Badge></div>
@@ -1198,7 +1198,7 @@ export function AttendanceSettings() {
                               const label = t === 'department' ? 'Departments'
                                 : t === 'group' ? 'Groups' : 'Teams';
                               return [
-                                <div key={`${t}-hdr`} className="px-2 py-1 text-[11px] uppercase tracking-wide text-gray-400">{label}</div>,
+                                <div key={`${t}-hdr`} className="px-2 py-1 text-[11px] text-gray-400">{label}</div>,
                                 ...bucket.map(d => (
                                   <SelectItem key={d.id} value={d.name}>{d.name}</SelectItem>
                                 )),
@@ -1669,7 +1669,7 @@ function ScanRulePreview({ rule }: { rule: ScanRule }) {
   return (
     <div className="h-full rounded-md border bg-gray-50 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-600">Preview</p>
+        <p className="text-xs font-semibold text-gray-600">Preview</p>
         {/* Derived, never typed — and it is what the engine compares
             worked hours against, so show it beside the scenarios. */}
         <span className="text-xs text-gray-600">

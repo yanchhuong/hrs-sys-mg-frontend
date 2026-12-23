@@ -98,7 +98,7 @@ export function BrowserPermissions() {
 
   return (
     <div className="rounded-md border p-3 space-y-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">This browser</div>
+      <div className="text-xs font-semibold text-gray-500">This browser</div>
       {rows.map(({ kind, state }) => {
         const Icon = kind === 'loc' ? MapPin : Bell;
         const label = kind === 'loc' ? 'Location' : 'Notifications';

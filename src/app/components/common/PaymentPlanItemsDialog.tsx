@@ -82,7 +82,7 @@ export function PaymentPlanItemsDialog({
           ) : (
             <div className="space-y-4">
               <div className="rounded-md border p-3 space-y-3">
-                <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">Before due</div>
+                <div className="text-xs text-gray-500 font-semibold">Before due</div>
                 <div className="flex items-center gap-3">
                   <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
                     <Switch
@@ -105,7 +105,7 @@ export function PaymentPlanItemsDialog({
               </div>
 
               <div className="rounded-md border p-3 space-y-3">
-                <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">After due</div>
+                <div className="text-xs text-gray-500 font-semibold">After due</div>
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <Switch
                     checked={settings.ppReminderAfterDueEnabled}
@@ -137,7 +137,7 @@ export function PaymentPlanItemsDialog({
               </div>
 
               <div className="rounded-md border p-3 space-y-2">
-                <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">Message template</div>
+                <div className="text-xs text-gray-500 font-semibold">Message template</div>
                 <p className="text-[11px] text-gray-500">
                   Placeholders: <code>{'{customerName}'}</code>, <code>{'{planNo}'}</code>, <code>{'{installmentNo}'}</code>, <code>{'{termsCount}'}</code>, <code>{'{amount}'}</code>, <code>{'{dueDate}'}</code>
                 </p>

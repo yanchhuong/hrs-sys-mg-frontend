@@ -656,7 +656,7 @@ export function Property() {
                       <TableRow key={`${r.id}-opts`} className="bg-gray-50/60">
                         <TableCell colSpan={7} className="py-2">
                           <div className="pl-14 space-y-2">
-                            <div className="text-[11px] text-gray-500 font-semibold uppercase tracking-wide">
+                            <div className="text-[11px] text-gray-500 font-semibold">
                               Options ({r.selectMode === 'multi' ? 'multi-select' : 'single-select'})
                             </div>
                             {/* v-property-list-expand — ungrouped
@@ -678,7 +678,7 @@ export function Property() {
                             )}
                             {(r.optionGroups ?? []).map(g => (
                               <div key={g.id} className="space-y-1">
-                                <div className="text-[10px] text-gray-500 uppercase tracking-wide">
+                                <div className="text-[10px] text-gray-500">
                                   {g.name}
                                   <span className="ml-1 text-gray-400 normal-case tracking-normal">
                                     ({(g.options ?? []).length})
@@ -804,7 +804,7 @@ export function Property() {
                 on the Manage Layout popup, not this dialog. */}
             <div className="sm:col-span-2 rounded-md border p-3 space-y-3 bg-gray-50/40">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <Label className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                <Label className="text-xs font-semibold text-gray-700">
                   Options
                   <span className="ml-1 text-[10px] font-normal text-gray-500 normal-case tracking-normal">
                     (organised into one or more groups
@@ -1139,7 +1139,7 @@ function ViewPropertyDialog({
           {/* Header row for the editor pane. `+ Add group` mirrors the
               Add-property dialog so the operator recognises the shape. */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+            <div className="text-xs font-semibold text-gray-700">
               Manage Layout
               <span className="ml-1 text-[10px] font-normal text-gray-500 normal-case tracking-normal">
                 — edit groups + seat placement. Bookings live on the Booking page.
@@ -1192,7 +1192,7 @@ function ViewPropertyDialog({
               group exists to draw on. */}
           {useCanvas && editGroups.length > 0 && (
             <div className="pt-3 border-t border-gray-100 space-y-1.5">
-              <div className="text-[10px] text-gray-500 uppercase tracking-wider">
+              <div className="text-[10px] text-gray-500">
                 {isTransport ? 'Vehicle Layout' : 'Cinema Screen'}
                 <span className="ml-1 text-gray-400 normal-case tracking-normal">
                   — one canvas for every group; drag to rearrange, click empty cells to add to the active group
@@ -1213,7 +1213,7 @@ function ViewPropertyDialog({
               gate the cinema/transport canvas uses above. */}
           {useAccommodationLayout && editGroups.length > 0 && (
             <div className="pt-3 border-t border-gray-100 space-y-1.5">
-              <div className="text-[10px] text-gray-500 uppercase tracking-wider">
+              <div className="text-[10px] text-gray-500">
                 Floor Layout
                 <span className="ml-1 text-gray-400 normal-case tracking-normal">
                   — group rooms by floor / tier; click a tile to rename, right-click to edit price
@@ -1432,7 +1432,7 @@ function GroupEditor({
           as before but scoped to this group's options list only. */}
       <div className="flex items-end gap-2 flex-wrap rounded-md border border-dashed border-gray-300 bg-gray-50/60 p-2">
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-gray-500 uppercase tracking-wide">Count</span>
+          <span className="text-[10px] text-gray-500">Count</span>
           <Input
             type="number" min="1" max="500"
             value={bulkCount}
@@ -1442,7 +1442,7 @@ function GroupEditor({
           />
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-gray-500 uppercase tracking-wide">Price each</span>
+          <span className="text-[10px] text-gray-500">Price each</span>
           <Input
             type="number" step="0.01" min="0"
             value={bulkPrice}
@@ -1453,7 +1453,7 @@ function GroupEditor({
           />
         </div>
         <div className="flex flex-col gap-0.5 flex-1 min-w-[100px]">
-          <span className="text-[10px] text-gray-500 uppercase tracking-wide">Prefix</span>
+          <span className="text-[10px] text-gray-500">Prefix</span>
           <Input
             value={bulkPrefix}
             onChange={e => setBulkPrefix(e.target.value)}

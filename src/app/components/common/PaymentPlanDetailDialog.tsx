@@ -560,7 +560,7 @@ function ScheduleReceiptDialog({
                 {outgoing ? '−' : ''}{money(schedule.balance || schedule.dueAmount)}{' '}
                 <span className="text-xs font-semibold text-gray-500 tracking-wide">{primaryCode}</span>
               </div>
-              <div className="text-xs uppercase tracking-widest text-gray-600 mt-1">
+              <div className="text-xs text-gray-600 mt-1">
                 {plan?.customerName ?? 'Customer'}
               </div>
             </div>

@@ -238,7 +238,7 @@ export function PlatformDashboard() {
       {/* Industry mix — one tile per Business Base + a Multi tile for
           tenants running >1 Base. V181 / v-business-base-picker. */}
       <div>
-        <div className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold mb-2">Industry Mix</div>
+        <div className="text-[11px] text-gray-500 font-semibold mb-2">Industry Mix</div>
         {firstLoad ? (
           <StatCardsSkeleton cards={5} className="stat-strip stat-cols-5" />
         ) : (

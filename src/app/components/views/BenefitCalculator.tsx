@@ -254,7 +254,7 @@ export function BenefitCalculator() {
         return (
           <div key={kind} className="space-y-3">
             <div className="flex items-center gap-2">
-              <span className={`inline-flex items-center text-[10px] uppercase tracking-wide font-semibold px-2 py-0.5 rounded border ${kindBadgeStyles[kind]}`}>
+              <span className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded border ${kindBadgeStyles[kind]}`}>
                 {kind === 'earning' ? 'Earnings' : 'Deductions'}
               </span>
               <span className="text-xs text-gray-500">
@@ -276,7 +276,7 @@ export function BenefitCalculator() {
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <CardTitle className="text-lg">{card.title}</CardTitle>
-                            <span className={`inline-flex items-center text-[10px] uppercase tracking-wide font-semibold px-1.5 py-0.5 rounded border ${kindBadgeStyles[card.kind]}`}>
+                            <span className={`inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded border ${kindBadgeStyles[card.kind]}`}>
                               {card.kind === 'earning' ? 'Earning' : 'Deduction'}
                             </span>
                           </div>

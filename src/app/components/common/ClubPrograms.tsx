@@ -312,7 +312,7 @@ export function MyClubsPanel() {
   return (
     <div className="space-y-5">
       <div className="space-y-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">My clubs</p>
+        <p className="text-xs font-semibold text-gray-500">My clubs</p>
         {mine.length === 0 ? (
           <p className="text-sm text-gray-400">{loading ? 'Loading…' : 'You have not joined any club yet.'}</p>
         ) : (
@@ -336,7 +336,7 @@ export function MyClubsPanel() {
       </div>
 
       <div className="space-y-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Programs open to join</p>
+        <p className="text-xs font-semibold text-gray-500">Programs open to join</p>
         {programs.length === 0 ? (
           <p className="text-sm text-gray-400">{loading ? 'Loading…' : 'No programs are taking requests right now.'}</p>
         ) : (

@@ -2533,11 +2533,11 @@ export function UserManagement() {
                               labels (matching those numbers) keep the
                               divider stroke vertically aligned with the
                               border between D and O in the row below. */}
-                          <div className="mt-1.5 flex justify-center gap-4 text-[9px] font-medium text-gray-500 uppercase tracking-wide">
+                          <div className="mt-1.5 flex justify-center gap-4 text-[9px] font-medium text-gray-500">
                             <div className="text-center" style={{ width: '9rem' }}>Menu Access</div>
                             <div className="text-center pl-2 ml-1 border-l border-gray-300" style={{ width: '6.5rem' }}>Data Access</div>
                           </div>
-                          <div className="flex justify-center gap-4 mt-1 text-[10px] font-normal text-gray-400 uppercase tracking-wide">
+                          <div className="flex justify-center gap-4 mt-1 text-[10px] font-normal text-gray-400">
                             {MENU_ACTIONS.map(a => (
                               <span key={a} className="w-6 text-center" title={ACTION_LABELS[a]}>{ACTION_SHORT[a]}</span>
                             ))}
@@ -2772,7 +2772,7 @@ const ModuleRow = memo(function ModuleRow({
     return (
       <TableRow className="bg-gray-50 hover:bg-gray-50">
         <TableCell colSpan={cols} className="py-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <p className="text-xs font-semibold text-gray-500">
             {mod.label}
           </p>
         </TableCell>

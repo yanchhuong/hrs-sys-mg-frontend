@@ -459,7 +459,7 @@ export function TaxCalculatorDialog({ open, onOpenChange, employees, taxSettings
                   <button
                     type="button"
                     onClick={() => setFxOverride('')}
-                    className="text-[10px] uppercase tracking-wide text-blue-600 hover:underline"
+                    className="text-[10px] text-blue-600 hover:underline"
                   >
                     reset
                   </button>

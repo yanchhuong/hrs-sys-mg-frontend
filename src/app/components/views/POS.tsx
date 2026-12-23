@@ -1682,7 +1682,7 @@ export function POS() {
           className="shrink-0 border-t bg-white px-3 h-10 flex items-center justify-between gap-2 hover:bg-gray-50"
         >
           <span className="min-w-0 truncate text-xs text-gray-500">
-            <span className="font-semibold uppercase tracking-wide">Total</span>
+            <span className="font-semibold">Total</span>
             {cartUnits && <span className="ml-1.5 tabular-nums">· {cartUnits}</span>}
           </span>
           <span className="shrink-0 inline-flex items-center gap-1.5">
@@ -1711,7 +1711,7 @@ export function POS() {
         {!canCheckout && (
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 text-xs text-gray-500">
-            <span className="font-semibold uppercase tracking-wide">Total</span>
+            <span className="font-semibold">Total</span>
             {cartUnits && <span className="ml-1.5 tabular-nums" title="Items in the cart">· {cartUnits}</span>}
           </div>
           <span className="shrink-0 text-lg font-bold tabular-nums text-red-600">{formatCurrencyAmount(total, cartCurrency)}</span>

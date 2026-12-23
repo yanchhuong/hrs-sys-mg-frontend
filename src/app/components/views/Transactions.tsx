@@ -409,7 +409,7 @@ export function Transactions() {
                     {isChild && <span className="text-gray-400 mr-1 ml-3">↳</span>}
                     {r.referenceNo ?? '—'}
                     {isExpandable && (
-                      <span className="ml-2 text-[10px] uppercase tracking-wide text-gray-400">
+                      <span className="ml-2 text-[10px] text-gray-400">
                         {entry.childCount} item{entry.childCount === 1 ? '' : 's'}
                       </span>
                     )}
@@ -442,7 +442,7 @@ export function Transactions() {
                     multiple currencies appear in the filtered set. */}
                 {totals.map(t => (
                   <TableRow key={t.currency} className="bg-slate-50">
-                    <TableCell colSpan={4} className="text-xs uppercase tracking-wide text-gray-500">
+                    <TableCell colSpan={4} className="text-xs text-gray-500">
                       Total
                     </TableCell>
                     <TableCell className="text-xs text-emerald-700 tabular-nums">
@@ -465,7 +465,7 @@ export function Transactions() {
                 ))}
                 {primaryTotals && (
                   <TableRow className="bg-slate-100">
-                    <TableCell colSpan={4} className="text-xs uppercase tracking-wide text-gray-600 font-medium">
+                    <TableCell colSpan={4} className="text-xs text-gray-600 font-medium">
                       Total in {company.primary}
                     </TableCell>
                     <TableCell className="text-xs text-emerald-700 tabular-nums">

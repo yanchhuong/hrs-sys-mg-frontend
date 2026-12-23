@@ -109,13 +109,13 @@ function RecipientsPopover({
         </button>
       </PopoverTrigger>
       <PopoverContent side={side} align="start" className="w-64 p-2">
-        <div className="text-[10px] uppercase tracking-wide text-gray-500 px-1 pb-1">
+        <div className="text-[10px] text-gray-500 px-1 pb-1">
           Recipients
         </div>
         <div className="space-y-1">
           {rows.map((r, i) => (
             <div key={i} className="rounded border bg-white px-2 py-1.5">
-              <div className="text-[9px] uppercase tracking-wide text-gray-400">{r.label}</div>
+              <div className="text-[9px] text-gray-400">{r.label}</div>
               {r.name && <div className="text-gray-800 text-xs">{r.name}</div>}
               {r.email && <div className="text-blue-700 tabular-nums text-[11px] break-all">{r.email}</div>}
               {r.phone && <div className="text-gray-600 text-[11px]">{r.phone}</div>}
@@ -1140,7 +1140,7 @@ function QuotationFormDialog({
                                   cleanly and that's what matters. */}
                               {focusedLineId === l.localId && !l.name && recentItems.length > 0 && (
                                 <div className="absolute top-full left-0 mt-1 w-72 z-20 bg-white border rounded-md shadow-lg max-h-64 overflow-y-auto">
-                                  <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-gray-400 border-b">
+                                  <div className="px-2 py-1 text-[10px] text-gray-400 border-b">
                                     Recent
                                   </div>
                                   {recentItems.map(r => (

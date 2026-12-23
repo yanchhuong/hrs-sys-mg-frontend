@@ -781,7 +781,7 @@ export function CrossTenantUsers() {
 
           <div className="space-y-4 py-2">
             <div>
-              <Label className="text-xs uppercase tracking-wide text-gray-500">Role</Label>
+              <Label className="text-xs text-gray-500">Role</Label>
               <div className="mt-1 grid grid-cols-3 gap-2">
                 {(['admin', 'manager', 'employee'] as const).map(r => (
                   <button
@@ -802,7 +802,7 @@ export function CrossTenantUsers() {
 
             {addRole === 'admin' && (
               <div>
-                <Label className="text-xs uppercase tracking-wide text-gray-500">Company</Label>
+                <Label className="text-xs text-gray-500">Company</Label>
                 <div className="mt-1 grid grid-cols-2 gap-2">
                   {([
                     ['new',      'Create new'],
@@ -828,7 +828,7 @@ export function CrossTenantUsers() {
             {addRole === 'admin' && addAdminMode === 'new' ? (
               <>
                 <div>
-                  <Label htmlFor="add-company-name" className="text-xs uppercase tracking-wide text-gray-500">
+                  <Label htmlFor="add-company-name" className="text-xs text-gray-500">
                     New Company Name
                   </Label>
                   <Input
@@ -846,7 +846,7 @@ export function CrossTenantUsers() {
                   />
                 </div>
                 <div>
-                  <Label htmlFor="add-company-slug" className="text-xs uppercase tracking-wide text-gray-500">
+                  <Label htmlFor="add-company-slug" className="text-xs text-gray-500">
                     Slug
                   </Label>
                   <Input
@@ -865,7 +865,7 @@ export function CrossTenantUsers() {
               // Existing-company picker: shared by manager / employee
               // and by admin when addAdminMode === 'existing'.
               <div>
-                <Label className="text-xs uppercase tracking-wide text-gray-500">
+                <Label className="text-xs text-gray-500">
                   {addRole === 'admin' ? 'Attach to Company' : 'Company'} <span className="text-red-500">*</span>
                 </Label>
                 <Select value={addTenantId} onValueChange={setAddTenantId}>
@@ -882,7 +882,7 @@ export function CrossTenantUsers() {
             )}
 
             <div>
-              <Label htmlFor="add-email" className="text-xs uppercase tracking-wide text-gray-500">Email</Label>
+              <Label htmlFor="add-email" className="text-xs text-gray-500">Email</Label>
               <Input
                 id="add-email"
                 type="email"
@@ -894,7 +894,7 @@ export function CrossTenantUsers() {
             </div>
 
             <div>
-              <Label htmlFor="add-password" className="text-xs uppercase tracking-wide text-gray-500">Password</Label>
+              <Label htmlFor="add-password" className="text-xs text-gray-500">Password</Label>
               <div className="relative mt-1">
                 <Input
                   id="add-password"

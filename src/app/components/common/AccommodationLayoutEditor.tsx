@@ -56,7 +56,7 @@ export function AccommodationLayoutEditor({ groups, onChange, disabled = false }
           cross-category consistency; ACCESSIBLE keeps the
           wheelchair symbol so rooms flagged in their description
           are visually recognisable. */}
-      <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] tracking-wide uppercase text-gray-600">
+      <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] text-gray-600">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-4 w-4 rounded bg-indigo-100 border border-indigo-200" /> Available
         </span>
@@ -182,14 +182,14 @@ function GroupTileSection({
               if (e.key === 'Enter') { onChange({ ...group, name: e.currentTarget.value }); setEditingName(false); }
               if (e.key === 'Escape') setEditingName(false);
             }}
-            className="h-7 text-sm font-semibold uppercase tracking-widest max-w-xs"
+            className="h-7 text-sm font-semibold max-w-xs"
           />
         ) : (
           <button
             type="button"
             onClick={disabled ? undefined : () => setEditingName(true)}
             disabled={disabled}
-            className="text-sm font-semibold uppercase tracking-widest text-gray-700 hover:text-indigo-600"
+            className="text-sm font-semibold text-gray-700 hover:text-indigo-600"
             title={disabled ? '' : 'Click to rename'}
           >
             {name}
@@ -215,7 +215,7 @@ function GroupTileSection({
           consistency; Prefix defaults to "Room" here. */}
       <div className="flex items-end gap-2 flex-wrap rounded-md border border-dashed border-gray-300 bg-gray-50/60 p-2">
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-gray-500 uppercase tracking-wide">Count</span>
+          <span className="text-[10px] text-gray-500">Count</span>
           <Input
             type="number" min="1" max="500"
             value={bulkCount}
@@ -225,7 +225,7 @@ function GroupTileSection({
           />
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-gray-500 uppercase tracking-wide">Price each</span>
+          <span className="text-[10px] text-gray-500">Price each</span>
           <Input
             type="number" step="0.01" min="0"
             value={bulkPrice}
@@ -236,7 +236,7 @@ function GroupTileSection({
           />
         </div>
         <div className="flex flex-col gap-0.5 flex-1 min-w-[100px]">
-          <span className="text-[10px] text-gray-500 uppercase tracking-wide">Prefix</span>
+          <span className="text-[10px] text-gray-500">Prefix</span>
           <Input
             value={bulkPrefix}
             onChange={e => setBulkPrefix(e.target.value)}

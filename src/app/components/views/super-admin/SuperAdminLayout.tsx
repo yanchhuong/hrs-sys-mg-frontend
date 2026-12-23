@@ -200,7 +200,7 @@ export function SuperAdminLayout({ children, currentView, onViewChange }: Props)
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-sm">{t('brand.platform')}</p>
-            <p className="text-[10px] uppercase tracking-wide text-amber-400">{t('header.super_admin')}</p>
+            <p className="text-[10px] text-amber-400">{t('header.super_admin')}</p>
           </div>
         </div>
 

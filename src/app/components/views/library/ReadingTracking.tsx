@@ -919,7 +919,7 @@ export function ReadingTracking() {
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className={`inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.tint}`}>
+            <span className={`inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${meta.tint}`}>
               <TypeIcon className="h-3 w-3 shrink-0" />
               <span className="truncate">{meta.label}</span>
             </span>
@@ -1875,7 +1875,7 @@ export function ReadingTracking() {
                     if (list.length === 0) return null;
                     return (
                       <div key={g.value} className="space-y-1.5">
-                        <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                        <div className="text-xs font-medium text-gray-500">
                           {g.label} · {list.length}
                         </div>
                         {list.map(p => (

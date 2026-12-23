@@ -299,7 +299,7 @@ function QueueCard({ order: o, nowMs, canMove, busy, onMove }: {
 
       {/* The receipt: every item, its quantity, and the cook's notes. */}
       <div className="flex-1 px-4 py-3">
-        <div className="grid grid-cols-[1fr_auto_auto] gap-x-4 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+        <div className="grid grid-cols-[1fr_auto_auto] gap-x-4 pb-1.5 text-[11px] font-medium text-gray-400">
           <span>Items</span><span className="text-center">Qty</span><span className="text-right">Price</span>
         </div>
         <ul className="space-y-2">
@@ -343,7 +343,7 @@ function QueueCard({ order: o, nowMs, canMove, busy, onMove }: {
           const state = i < stepIdx ? 'done' : i === stepIdx ? 'current' : 'todo';
           return (
             <li key={s.key} aria-current={state === 'current' ? 'step' : undefined}
-              className={`inline-flex h-6 min-w-0 items-center justify-center gap-0.5 truncate rounded-md px-1 text-[10px] font-semibold uppercase ${
+              className={`inline-flex h-6 min-w-0 items-center justify-center gap-0.5 truncate rounded-md px-1 text-[10px] font-semibold ${
                 state === 'current' ? `${tone.pill} ring-1`
                   : state === 'done' ? 'bg-gray-50 text-gray-500'
                   : 'border border-dashed border-gray-200 text-gray-300'}`}>

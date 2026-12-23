@@ -444,7 +444,7 @@ function FeaturedSlider({ state }: { state: DisplayState }) {
           <div className="w-full md:w-1/2 p-5 sm:p-8 flex flex-col gap-3 sm:gap-4 justify-center">
             <div className="flex items-center gap-3">
               <Star className="h-5 w-5 text-amber-500 fill-amber-500" />
-              <span className="font-bold text-xs uppercase tracking-widest text-slate-500">Featured</span>
+              <span className="font-bold text-xs text-slate-500">Featured</span>
             </div>
             {/* Per-slide headline + subtitle (added on top of the
                 V143 slideMedia shape). Fall back to the shop name +
@@ -549,7 +549,7 @@ function KhqrPayOverlay({ state }: { state: DisplayState }) {
 
       <main className="flex-1 flex flex-col items-center justify-center px-4 pb-6 sm:px-8 sm:pb-8">
         <div className="text-center mb-6">
-          <div className="text-base sm:text-xl uppercase tracking-[0.3em] text-emerald-400 font-semibold">Scan to Pay</div>
+          <div className="text-base sm:text-xl tracking-[0.3em] text-emerald-400 font-semibold">Scan to Pay</div>
           <div className="mt-3 text-4xl sm:text-6xl font-bold text-white tabular-nums tracking-tight [overflow-wrap:anywhere]">
             {fmtDisplayMoney(state.total, state.currency)}
           </div>

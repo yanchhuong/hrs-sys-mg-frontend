@@ -1062,7 +1062,7 @@ export function Announcements() {
                           const pos = idx === 0 ? 'First' : idx === 1 ? 'Middle' : 'Last';
                           return (
                             <div key={idx} className="space-y-1.5 rounded-md border bg-white/70 p-2">
-                              <div className="text-[10px] uppercase tracking-wider text-gray-400 tabular-nums">
+                              <div className="text-[10px] text-gray-400 tabular-nums">
                                 {pos}
                               </div>
                               <Input
@@ -1120,7 +1120,7 @@ export function Announcements() {
                       whenever the rich toggle is on so the capture
                       always sees the latest rendering. */}
                   <div className="lg:sticky lg:top-2 self-start">
-                    <div className="text-[10px] uppercase tracking-wider text-gray-400 mb-1 tabular-nums">
+                    <div className="text-[10px] text-gray-400 mb-1 tabular-nums">
                       Live preview
                     </div>
                     <AnnouncementPlate

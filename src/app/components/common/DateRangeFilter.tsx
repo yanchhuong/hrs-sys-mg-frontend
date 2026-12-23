@@ -93,7 +93,7 @@ export function DateRangeFilter({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-48">
-            <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-gray-500">
+            <DropdownMenuLabel className="text-[10px] text-gray-500">
               Quick ranges
             </DropdownMenuLabel>
             <DropdownMenuSeparator />

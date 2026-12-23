@@ -356,7 +356,7 @@ export function AppLauncher({ currentView, onSelect: _onSelect }: AppLauncherPro
           )}
           {tree.map(cat => (
             <div key={cat.key}>
-              <div className="px-1 pb-2 text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
+              <div className="px-1 pb-2 text-[11px] text-gray-500 font-semibold">
                 {/* Prefer the Super-Admin-set label from the Module
                     Categories page (Super Admin → Module Categories
                     → Edit). Falls through to the hardcoded i18n

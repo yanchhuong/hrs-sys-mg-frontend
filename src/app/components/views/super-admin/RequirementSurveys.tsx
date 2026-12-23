@@ -450,13 +450,13 @@ function SurveyDetailDialog({ survey, assigneeLabel, onClose }: {
               <div className="space-y-3">
                 {survey.businessRequirement && (
                   <div>
-                    <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">Business requirement</p>
+                    <p className="text-[11px] text-gray-500 mb-1">Business requirement</p>
                     <p className="text-sm whitespace-pre-wrap bg-gray-50 rounded-md border p-3">{survey.businessRequirement}</p>
                   </div>
                 )}
                 {survey.additionalNotes && (
                   <div>
-                    <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">Additional notes</p>
+                    <p className="text-[11px] text-gray-500 mb-1">Additional notes</p>
                     <p className="text-sm whitespace-pre-wrap bg-gray-50 rounded-md border p-3">{survey.additionalNotes}</p>
                   </div>
                 )}

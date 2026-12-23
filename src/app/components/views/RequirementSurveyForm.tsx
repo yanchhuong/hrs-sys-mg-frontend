@@ -478,7 +478,7 @@ export function RequirementSurveyForm({ onBack }: Props) {
                             tooltip inline with the title, so the
                             header stays a single compact line. */}
                         <div className="flex items-center justify-between mb-2">
-                          <p className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold inline-flex items-center gap-1.5">
+                          <p className="text-[11px] text-gray-500 font-semibold inline-flex items-center gap-1.5">
                             {group.section}
                             {group.hint && (
                               <TooltipProvider delayDuration={120}>

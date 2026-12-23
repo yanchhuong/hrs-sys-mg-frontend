@@ -797,7 +797,7 @@ function EntryHistory(
                   {/* Round 1 is the first count; 2+ are recounts. */}
                   <span className="w-14 shrink-0 text-gray-400">Round {e.round}</span>
                   {e.method === 'note' ? (
-                    <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-1 text-[10px] uppercase text-blue-700">
+                    <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-1 text-[10px] text-blue-700">
                       <StickyNote className="h-3 w-3" /> note
                     </span>
                   ) : (

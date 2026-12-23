@@ -809,7 +809,7 @@ function CreateBookingDialogContent({
         // sides.
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-4">
           <div className="space-y-2">
-            <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] tracking-wide uppercase text-gray-400 opacity-60">
+            <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] text-gray-400 opacity-60">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-4 w-4 rounded bg-indigo-100 border border-indigo-200" /> Available
               </span>
@@ -836,7 +836,7 @@ function CreateBookingDialogContent({
               </div>
             </div>
             <div className="rounded-xl border bg-white p-3">
-              <div className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 mb-2">Selected Seats</div>
+              <div className="text-[10px] font-semibold text-gray-500 mb-2">Selected Seats</div>
               <div className="text-xs italic text-gray-400 py-2 text-center">Pick a property first</div>
               <div className="border-t pt-2 mt-2 flex items-center justify-between text-xs">
                 <span className="text-gray-500">Total Amount</span>
@@ -920,7 +920,7 @@ function CreateBookingDialogContent({
         // work off the flat `pickedItemOptions` set.
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-4">
           <div className="space-y-3">
-            <Label className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+            <Label className="text-xs font-semibold text-gray-700">
               Options for {pickedItem.name}
               <span className="ml-1 text-[10px] font-normal text-gray-500 normal-case tracking-normal">
                 ({pickedItem.selectMode === 'multi' ? 'pick one or more' : 'pick one'})
@@ -945,7 +945,7 @@ function CreateBookingDialogContent({
             {pickedItemOptionsByGroup.groups.map(({ group, options }) => (
               <div key={group.id} className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-semibold text-gray-600 uppercase tracking-wide">
+                  <div className="text-[11px] font-semibold text-gray-600">
                     {group.name}
                     {group.description && (
                       <span className="ml-1 text-[10px] font-normal text-gray-500 normal-case tracking-normal">
@@ -978,7 +978,7 @@ function CreateBookingDialogContent({
             <div className="rounded-xl border bg-white p-3 space-y-3">
               <div className="border-t-0 pt-0 space-y-2">
                 <div className="flex items-center justify-between gap-3">
-                  <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 min-w-[64px]">Date</Label>
+                  <Label className="text-[10px] font-semibold text-gray-500 min-w-[64px]">Date</Label>
                   <div className="flex-1"><DateInput value={bookingDate} onChange={setBookingDate} /></div>
                 </div>
                 <PeriodInputs from={periodFrom} to={periodTo} nights={nights}
@@ -986,7 +986,7 @@ function CreateBookingDialogContent({
               </div>
             </div>
             <div className="rounded-xl border bg-white p-3">
-              <div className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 mb-2">Selected</div>
+              <div className="text-[10px] font-semibold text-gray-500 mb-2">Selected</div>
               {pickedOptionsList.length === 0 ? (
                 <div className="text-xs italic text-gray-400 py-2 text-center">No options selected yet</div>
               ) : (
@@ -1005,7 +1005,7 @@ function CreateBookingDialogContent({
                 </span>
               </div>
               <div className="space-y-2 mt-3 border-t pt-3">
-                <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500">Customer <span className="text-red-500">*</span></Label>
+                <Label className="text-[10px] font-semibold text-gray-500">Customer <span className="text-red-500">*</span></Label>
                 <SearchablePicker
                   value={customerId}
                   onChange={setCustomerId}
@@ -1150,7 +1150,7 @@ function SeatMapPanel({
           </div>
           <div className="border-t pt-2 space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 min-w-[64px]">Date</Label>
+              <Label className="text-[10px] font-semibold text-gray-500 min-w-[64px]">Date</Label>
               <div className="flex-1"><DateInput value={bookingDate} onChange={onDateChange} /></div>
             </div>
             {/* A session sets the time; a period is for bookings without one. */}
@@ -1178,7 +1178,7 @@ function SeatMapPanel({
               const pickedTrip = tripsForSchedule.find(t => t.id === tripId);
               return (
                 <div className="flex items-center justify-between gap-3">
-                  <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 min-w-[64px]">Session</Label>
+                  <Label className="text-[10px] font-semibold text-gray-500 min-w-[64px]">Session</Label>
                   <div className="flex-1">
                     <Select value={tripId || 'none'} onValueChange={v => onTripChange(v === 'none' ? '' : v)}>
                       <SelectTrigger className="h-9 text-sm">
@@ -1195,14 +1195,14 @@ function SeatMapPanel({
                         {future.map(t => (
                           <SelectItem key={t.id} value={t.id}>
                             <span className="tabular-nums">{formatDate(t.tripDate)} · {t.departureTime.slice(0, 5)}</span>
-                            <span className="ml-2 inline-flex items-center rounded-full bg-emerald-100 text-emerald-700 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5">
+                            <span className="ml-2 inline-flex items-center rounded-full bg-emerald-100 text-emerald-700 text-[9px] font-semibold px-1.5 py-0.5">
                               Active
                             </span>
                           </SelectItem>
                         ))}
                         {past.length > 0 && (
                           <div className="mt-1 pt-1 border-t border-gray-100">
-                            <div className="px-2 py-1 text-[10px] text-gray-400 uppercase tracking-wider">
+                            <div className="px-2 py-1 text-[10px] text-gray-400">
                               Past — view only, cannot book
                             </div>
                             {/* v-session-picker-past — selectable so
@@ -1213,7 +1213,7 @@ function SeatMapPanel({
                             {past.map(t => (
                               <SelectItem key={t.id} value={t.id}>
                                 <span className="tabular-nums">{formatDate(t.tripDate)} · {t.departureTime.slice(0, 5)}</span>
-                                <span className="ml-2 inline-flex items-center rounded-full bg-gray-100 text-gray-500 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5">
+                                <span className="ml-2 inline-flex items-center rounded-full bg-gray-100 text-gray-500 text-[9px] font-semibold px-1.5 py-0.5">
                                   Past
                                 </span>
                               </SelectItem>
@@ -1230,7 +1230,7 @@ function SeatMapPanel({
         </div>
 
         <div className="rounded-xl border bg-white p-3">
-          <div className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 mb-2">Selected Seats</div>
+          <div className="text-[10px] font-semibold text-gray-500 mb-2">Selected Seats</div>
           {pickedList.length === 0 ? (
             <div className="text-xs italic text-gray-400 py-2 text-center">No seats selected yet</div>
           ) : (
@@ -1249,7 +1249,7 @@ function SeatMapPanel({
             </span>
           </div>
           <div className="space-y-2 mt-3 border-t pt-3">
-            <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500">Customer <span className="text-red-500">*</span></Label>
+            <Label className="text-[10px] font-semibold text-gray-500">Customer <span className="text-red-500">*</span></Label>
             <SearchablePicker
               value={customerId}
               onChange={onCustomerChange}
@@ -1490,11 +1490,11 @@ function PeriodInputs({ from, to, nights, onChange }: {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3">
-        <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 min-w-[64px]">From</Label>
+        <Label className="text-[10px] font-semibold text-gray-500 min-w-[64px]">From</Label>
         <Input type="datetime-local" value={from} onChange={e => onChange(e.target.value, to)} className="h-8 flex-1" />
       </div>
       <div className="flex items-center justify-between gap-3">
-        <Label className="text-[10px] font-semibold tracking-wide uppercase text-gray-500 min-w-[64px]">To</Label>
+        <Label className="text-[10px] font-semibold text-gray-500 min-w-[64px]">To</Label>
         <Input type="datetime-local" value={to} onChange={e => onChange(from, e.target.value)}
           className={`h-8 flex-1 ${bad ? 'border-red-400' : ''}`} />
       </div>

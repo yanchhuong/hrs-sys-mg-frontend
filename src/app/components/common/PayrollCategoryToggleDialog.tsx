@@ -199,7 +199,7 @@ export function PayrollCategoryToggleDialog({ open, onOpenChange, onSaved, onSet
                 {r.label}
                 <span className="ml-1.5 text-[10px] text-gray-400 italic">{r.hint}</span>
               </div>
-              <span className="text-[10px] text-gray-400 uppercase tracking-wide">auto</span>
+              <span className="text-[10px] text-gray-400">auto</span>
             </div>
           ))}
           {rows.length === 0 && !extraInfoRows?.length && (

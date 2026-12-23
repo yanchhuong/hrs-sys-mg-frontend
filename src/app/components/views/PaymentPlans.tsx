@@ -902,7 +902,7 @@ function CreatePlanDialogContent({
         {pickedItem && pickedItemOptions.length > 0 && (
           <div className="col-span-2 space-y-2 rounded-md border p-3 bg-gray-50/40">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <Label className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+              <Label className="text-xs font-semibold text-gray-700">
                 Options for {pickedItem.name}
                 <span className="ml-1 text-[10px] font-normal text-gray-500 normal-case tracking-normal">
                   ({pickedItem.selectMode === 'multi' ? 'pick one or more' : 'pick one'})

@@ -676,7 +676,7 @@ function NumberingSection({
                 onChange={e => setPrefix(e.target.value.toUpperCase())}
                 maxLength={16}
                 placeholder="MED"
-                className="uppercase"
+                className=""
               />
               <p className="text-[10px] text-gray-500">
                 Leading token on every encounter no. Default {`"MED"`}.
@@ -717,7 +717,7 @@ function NumberingSection({
 
       <Card className="bg-gray-50">
         <CardContent className="pt-4">
-          <Label className="text-xs uppercase text-gray-500 mb-2 block">Next number preview</Label>
+          <Label className="text-xs text-gray-500 mb-2 block">Next number preview</Label>
           <div className="text-lg font-semibold tabular-nums text-center">{preview}</div>
           <p className="text-xs text-gray-500 mt-2 text-center">
             Live sample using today&rsquo;s date. The real sequence

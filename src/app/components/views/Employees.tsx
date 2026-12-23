@@ -101,7 +101,7 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2 pb-2 border-b border-gray-300">
       <span className="inline-block h-4 w-1 rounded-sm bg-blue-600" aria-hidden />
-      <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wide">{children}</h3>
+      <h3 className="text-sm font-bold text-gray-900">{children}</h3>
     </div>
   );
 }
@@ -433,7 +433,7 @@ function EmployeeDocuments({
             return (
               <li key={doc.id} className="flex items-center gap-3 p-3 hover:bg-gray-50">
                 <span
-                  className={`shrink-0 inline-flex items-center justify-center min-w-[2.25rem] h-9 px-1.5 rounded-md border text-[10px] font-semibold tracking-wide uppercase ${EXT_CHIP_CLASS[family]}`}
+                  className={`shrink-0 inline-flex items-center justify-center min-w-[2.25rem] h-9 px-1.5 rounded-md border text-[10px] font-semibold ${EXT_CHIP_CLASS[family]}`}
                   title={doc.mimeType}
                 >
                   {chipLabel}

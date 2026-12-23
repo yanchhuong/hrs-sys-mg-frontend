@@ -1036,7 +1036,7 @@ function VoucherFormDialog({
                     />
                     {focusedLineId === l.localId && !l.name && recentItems.length > 0 && (
                       <div className="absolute top-full left-0 mt-1 w-72 z-20 bg-white border rounded-md shadow-lg max-h-64 overflow-y-auto">
-                        <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-gray-400 border-b">
+                        <div className="px-2 py-1 text-[10px] text-gray-400 border-b">
                           Recent
                         </div>
                         {recentItems.map(r => (

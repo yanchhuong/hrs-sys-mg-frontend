@@ -190,7 +190,7 @@ export function NssfCalculatorDialog({ open, onOpenChange, onCreated }: Props) {
                   <button
                     type="button"
                     onClick={() => setFxOverride('')}
-                    className="text-[10px] uppercase tracking-wide text-emerald-700 hover:underline"
+                    className="text-[10px] text-emerald-700 hover:underline"
                   >
                     reset
                   </button>

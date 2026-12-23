@@ -266,7 +266,7 @@ export function PaymentCollections() {
               })}
               {!loading && filtered.length > 0 && (
                 <TableRow className="bg-gray-50/70 font-semibold">
-                  <TableCell colSpan={6} className="text-right text-xs uppercase tracking-wide text-gray-500">
+                  <TableCell colSpan={6} className="text-right text-xs text-gray-500">
                     Filtered total ({filtered.length} row{filtered.length === 1 ? '' : 's'})
                   </TableCell>
                   <TableCell className="text-right tabular-nums text-emerald-700 text-lg">

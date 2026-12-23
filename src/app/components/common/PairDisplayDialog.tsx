@@ -143,7 +143,7 @@ export function PairDisplayDialog({ open, onOpenChange, currentCode, onPaired, o
             <div className="rounded-md border bg-white p-4 flex flex-col items-center gap-2">
               <canvas ref={canvasRef} className="rounded" />
               <div className="text-center">
-                <div className="text-xs uppercase text-gray-500 tracking-wide">Pairing code</div>
+                <div className="text-xs text-gray-500">Pairing code</div>
                 <div className="text-2xl tabular-nums font-bold tracking-widest text-slate-900">
                   {currentCode}
                 </div>

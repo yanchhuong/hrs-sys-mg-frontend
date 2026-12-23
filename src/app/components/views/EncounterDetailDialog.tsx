@@ -292,7 +292,7 @@ export function EncounterDetailDialog({
                 already sits in the dialog title, so this stays
                 {@code hidden print:flex} to avoid duplication. */}
             <div className="hidden print:flex items-baseline gap-2">
-              <span className="text-xs uppercase text-gray-500">Encounter No.</span>
+              <span className="text-xs text-gray-500">Encounter No.</span>
               <span className="text-base font-semibold tabular-nums">{enc.invoiceNo}</span>
             </div>
 
@@ -352,7 +352,7 @@ export function EncounterDetailDialog({
             {enc.diagnosis && (
               <Card>
                 <CardContent className="pt-4">
-                  <div className="text-xs uppercase text-gray-500 mb-1">Diagnosis</div>
+                  <div className="text-xs text-gray-500 mb-1">Diagnosis</div>
                   <div className="whitespace-pre-wrap text-sm">{enc.diagnosis}</div>
                 </CardContent>
               </Card>
@@ -438,7 +438,7 @@ export function EncounterDetailDialog({
                 hidden on print — lab result PDFs / consent scans
                 aren't the point of the printed bill. */}
             <div className="print:hidden">
-              <div className="text-xs uppercase text-gray-500 mb-2">Attachments</div>
+              <div className="text-xs text-gray-500 mb-2">Attachments</div>
               <AttachmentsPanel docType="invoice" docId={enc.id} readOnly={enc.status === 'void'} />
             </div>
 
@@ -477,7 +477,7 @@ export function EncounterDetailDialog({
 function FactField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="text-xs uppercase text-gray-500 mb-0.5">{label}</div>
+      <div className="text-xs text-gray-500 mb-0.5">{label}</div>
       {children}
     </div>
   );
@@ -501,7 +501,7 @@ function PaymentsBlock({ encounter, payments, onChanged, fmtMoney, formatDate, r
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <div className="text-xs uppercase text-gray-500">Payments</div>
+        <div className="text-xs text-gray-500">Payments</div>
         {canRecord && !showForm && (
           <Button size="sm" variant="outline" onClick={() => setShowForm(true)} className="text-blue-600 hover:text-blue-700">
             <Plus className="h-3.5 w-3.5 mr-1" /> Record Payment

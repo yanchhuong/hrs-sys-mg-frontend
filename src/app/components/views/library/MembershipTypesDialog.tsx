@@ -183,7 +183,7 @@ export function MembershipTypesDialog({ open, onOpenChange, onChanged }: Props) 
           {/* Left — list of types */}
           <div className="rounded-md border overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 border-b bg-gray-50">
-              <div className="text-xs font-semibold uppercase text-gray-600">Existing types</div>
+              <div className="text-xs font-semibold text-gray-600">Existing types</div>
               <Button size="sm" variant="outline" onClick={() => load()} disabled={loading}>
                 <RefreshCcw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </Button>
@@ -235,7 +235,7 @@ export function MembershipTypesDialog({ open, onOpenChange, onChanged }: Props) 
 
           {/* Right — add/edit form */}
           <div className="space-y-3">
-            <div className="text-xs font-semibold uppercase text-gray-600">
+            <div className="text-xs font-semibold text-gray-600">
               {editingId ? 'Edit type' : 'New type'}
             </div>
             <div className="space-y-1.5">

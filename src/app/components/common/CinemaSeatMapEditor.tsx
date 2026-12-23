@@ -244,7 +244,7 @@ export function CinemaSeatMapEditor({ groups, onChange, disabled = false, varian
           activate; the active group receives new seats spawned by
           empty-cell clicks. */}
       <div className="flex items-center flex-wrap gap-1.5">
-        <span className="text-[10px] text-gray-500 uppercase tracking-wider mr-1">Adding to</span>
+        <span className="text-[10px] text-gray-500 mr-1">Adding to</span>
         {groups.length === 0 ? (
           <span className="text-[11px] italic text-gray-400">
             Add a group above to enable seat placement.
@@ -266,7 +266,7 @@ export function CinemaSeatMapEditor({ groups, onChange, disabled = false, varian
         {/* v-cols-override — grid width picker. Range clamps to the
             variant's [min, max]; can't be narrower than the furthest
             placed seat (that seat would fall off the canvas). */}
-        <div className="ml-auto inline-flex items-center gap-1.5 text-[10px] text-gray-500 uppercase tracking-wider">
+        <div className="ml-auto inline-flex items-center gap-1.5 text-[10px] text-gray-500">
           Cols
           <Input
             type="number"
@@ -293,7 +293,7 @@ export function CinemaSeatMapEditor({ groups, onChange, disabled = false, varian
         onDrop={onUnplacedDrop}
         className="rounded-md border border-dashed border-gray-300 bg-gray-50 p-2 min-h-[44px]"
       >
-        <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5">
+        <div className="text-[10px] text-gray-500 mb-1.5">
           Unplaced ({unplaced.length})
           <span className="ml-2 text-gray-400 normal-case tracking-normal">
             {disabled ? '' : '— drag onto the grid to place'}
@@ -351,7 +351,7 @@ export function CinemaSeatMapEditor({ groups, onChange, disabled = false, varian
                   const color = GROUP_COLORS[cur.groupIdx % GROUP_COLORS.length];
                   return (
                     <div
-                      className="text-center text-[10px] font-semibold tracking-widest uppercase pt-2 pb-1"
+                      className="text-center text-[10px] font-semibold pt-2 pb-1"
                       style={{ gridColumn: `1 / span ${cols + 1}` }}
                     >
                       <span className={`inline-flex items-center gap-1.5 ${color.text}`}>

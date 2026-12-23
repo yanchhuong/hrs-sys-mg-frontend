@@ -143,7 +143,7 @@ export function KdsOrderCard({ order: o, nowMs, onAdvance, canAdvance = true }: 
           <div className="text-lg font-bold tracking-tight tabular-nums">
             #{String(o.queueSeq).padStart(3, '0')}
           </div>
-          <div className="text-[10px] uppercase tracking-wide text-gray-500 truncate">
+          <div className="text-[10px] text-gray-500 truncate">
             {o.customerName ?? 'Walk-in'}
           </div>
         </div>
@@ -151,7 +151,7 @@ export function KdsOrderCard({ order: o, nowMs, onAdvance, canAdvance = true }: 
           <div className={`text-2xl font-bold tabular-nums leading-none ${step.clock}`}>
             {formatElapsed(o.createdAt, nowMs)}
           </div>
-          <div className="text-[9px] uppercase tracking-widest text-gray-400 mt-1">Elapsed</div>
+          <div className="text-[9px] text-gray-400 mt-1">Elapsed</div>
         </div>
       </div>
 
@@ -163,11 +163,7 @@ export function KdsOrderCard({ order: o, nowMs, onAdvance, canAdvance = true }: 
             <li
               key={s.key}
               aria-current={state === 'current' ? 'step' : undefined}
-              className={`relative h-7 min-w-0 rounded-md px-0.5 inline-flex items-center justify-center text-[10px] font-semibold uppercase whitespace-nowrap ${
-                state === 'current' ? s.current
-                  : state === 'done' ? 'bg-gray-50 text-gray-400'
-                  : 'bg-white text-gray-300 border border-dashed border-gray-200'
-              }`}
+              className={`relative h-7 min-w-0 rounded-md px-0.5 inline-flex items-center justify-center text-[10px] font-semibold whitespace-nowrap ${ state === 'current' ? s.current : state === 'done' ? 'bg-gray-50 text-gray-400' : 'bg-white text-gray-300 border border-dashed border-gray-200' }`}
             >
               {s.label}
               {/* Done: a tick on the corner, so it costs the label no width. */}
@@ -211,7 +207,7 @@ export function KdsOrderCard({ order: o, nowMs, onAdvance, canAdvance = true }: 
         <button
           type="button"
           onClick={() => onAdvance(o.id, nextStatus)}
-          className={`w-full h-9 rounded-md text-xs font-semibold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition ${action.className}`}
+          className={`w-full h-9 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-2 transition ${action.className}`}
         >
           {action.icon === 'hand'  && <Hand        className="h-3.5 w-3.5" />}
           {action.icon === 'flame' && <Flame       className="h-3.5 w-3.5" />}

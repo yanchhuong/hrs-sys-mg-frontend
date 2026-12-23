@@ -117,7 +117,7 @@ export function DayView({ items, customers, canWrite, onOpenBooking, onChanged }
           <div style={{ minWidth: 180 + HOUR_W * 24 }}>
             {/* hour ruler */}
             <div className="flex border-b bg-gray-50 sticky top-0">
-              <div className="w-[180px] shrink-0 px-3 py-1.5 text-[11px] font-semibold text-gray-500 uppercase">Unit</div>
+              <div className="w-[180px] shrink-0 px-3 py-1.5 text-[11px] font-semibold text-gray-500">Unit</div>
               {HOURS.map(h => (
                 <div key={h} style={{ width: HOUR_W }} className="shrink-0 border-l text-[10px] text-gray-500 px-1 py-1.5 tabular-nums">
                   {String(h).padStart(2, '0')}:00

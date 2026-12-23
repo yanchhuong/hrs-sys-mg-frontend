@@ -663,7 +663,7 @@ export function TenantModules() {
                     )}
                     {visibleMenus.map(m => (
                       <div key={m.key} className="border-t border-slate-100 px-3 pb-3 pt-2">
-                        <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{m.label}</p>
+                        <p className="px-2 pb-1 text-[11px] font-semibold text-slate-500">{m.label}</p>
                         <div className={GRID}>{m.tiles.map(renderTile)}</div>
                       </div>
                     ))}

@@ -691,7 +691,7 @@ export function InvoiceTemplates() {
               <>
                 {recommended.length > 0 && (
                   <>
-                    <div className="text-xs uppercase tracking-wide text-emerald-700 font-semibold mt-2 mb-1">
+                    <div className="text-xs text-emerald-700 font-semibold mt-2 mb-1">
                       Recommended defaults
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -701,7 +701,7 @@ export function InvoiceTemplates() {
                 )}
                 {others.length > 0 && (
                   <>
-                    <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold mt-5 mb-1">
+                    <div className="text-xs text-gray-500 font-semibold mt-5 mb-1">
                       More sample layouts
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -974,7 +974,7 @@ function TemplateEditorDialog({
             })()}
 
             <div className="border rounded-md p-3 space-y-3">
-              <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">Header</div>
+              <div className="text-xs text-gray-500 font-semibold">Header</div>
               {/* The bilingual print header doesn't use a dark bar,
                   so background/text-colour pickers have been removed
                   as no-ops. Accent still drives table header text +
@@ -1118,7 +1118,7 @@ function TemplateEditorDialog({
             </div>
 
             <div className="border rounded-md p-3 space-y-3">
-              <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">Line-item columns</div>
+              <div className="text-xs text-gray-500 font-semibold">Line-item columns</div>
               {/* Description merges name + specification onto two
                   lines inside a single column (matches the print).
                   Specification is no longer a standalone toggle.
@@ -1163,7 +1163,7 @@ function TemplateEditorDialog({
             </div>
 
             <div className="border rounded-md p-3 space-y-2">
-              <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">Footer</div>
+              <div className="text-xs text-gray-500 font-semibold">Footer</div>
               {/* Banking / terms / signatures don't fit on a thermal
                   receipt roll — the strip is too narrow and there's
                   no wet-ink workflow on POS. Toggles stay visible so
@@ -1355,7 +1355,7 @@ function TemplateEditorDialog({
 
           {/* Right — live preview */}
           <div className="space-y-2">
-            <div className="text-xs uppercase tracking-wide text-gray-500 font-semibold">Preview</div>
+            <div className="text-xs text-gray-500 font-semibold">Preview</div>
             <TemplatePreview config={config} kind={kind} />
           </div>
         </div>

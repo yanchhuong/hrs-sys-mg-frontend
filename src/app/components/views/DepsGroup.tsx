@@ -1084,7 +1084,7 @@ export function DepsGroup({ embedded = false, onChanged }: DepsGroupProps = {}) 
                   {/* Left — current members */}
                   <div className="flex flex-col min-w-0">
                     <div className="flex items-center justify-between mb-1.5 px-1">
-                      <Label className="text-xs uppercase tracking-wide text-gray-500">
+                      <Label className="text-xs text-gray-500">
                         Members of {addMemberFor.name}
                       </Label>
                       <Badge variant="outline" className="text-xs">
@@ -1105,7 +1105,7 @@ export function DepsGroup({ embedded = false, onChanged }: DepsGroupProps = {}) 
                   {/* Right — everyone else */}
                   <div className="flex flex-col min-w-0">
                     <div className="flex items-center justify-between mb-1.5 px-1">
-                      <Label className="text-xs uppercase tracking-wide text-gray-500">
+                      <Label className="text-xs text-gray-500">
                         Other employees
                       </Label>
                       <Badge variant="outline" className="text-xs">

@@ -76,7 +76,7 @@ const AUTO_NAV_IDS = new Set(['increase', 'deduction', 'overtime']);
 
 function AutoTag() {
   return (
-    <span className="ml-1.5 text-[10px] uppercase tracking-wide text-amber-500 font-semibold">
+    <span className="ml-1.5 text-[10px] text-amber-500 font-semibold">
       (Auto)
     </span>
   );
@@ -569,7 +569,8 @@ function prettyRoleLabel(roleKey: string | undefined, t: (k: string) => string):
   const translated = t(`role.${key}`);
   // i18n returns the raw key when no entry exists — that's our cue
   // to fall back to a humanised version of the slug.
-  if (translated && translated !== `role.${key}`) return translated.toUpperCase();
+  if (translated && translated !== `role.${key}`) return translated;
   const slug = key.startsWith('custom-') ? key.slice('custom-'.length) : key;
-  return slug.replace(/[-_]+/g, ' ').toUpperCase();
+  const words = slug.replace(/[-_]+/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

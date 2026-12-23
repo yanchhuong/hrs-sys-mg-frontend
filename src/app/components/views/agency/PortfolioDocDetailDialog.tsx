@@ -209,7 +209,7 @@ export function PortfolioDocDetailDialog({ seed, onClose }: Props) {
           {/* ---- Line items ---- */}
           {detail && detail.lines.length > 0 && (
             <div className="px-6 py-4 border-b">
-              <div className="text-xs font-medium text-gray-500 uppercase mb-2">Line items</div>
+              <div className="text-xs font-medium text-gray-500 mb-2">Line items</div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="text-gray-500">
@@ -278,13 +278,13 @@ export function PortfolioDocDetailDialog({ seed, onClose }: Props) {
                 <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   {detail.notes && (
                     <div>
-                      <div className="text-gray-500 uppercase font-medium mb-1">Notes</div>
+                      <div className="text-gray-500 font-medium mb-1">Notes</div>
                       <div className="text-gray-800 whitespace-pre-wrap">{detail.notes}</div>
                     </div>
                   )}
                   {detail.terms && (
                     <div>
-                      <div className="text-gray-500 uppercase font-medium mb-1">Terms</div>
+                      <div className="text-gray-500 font-medium mb-1">Terms</div>
                       <div className="text-gray-800 whitespace-pre-wrap">{detail.terms}</div>
                     </div>
                   )}
@@ -295,7 +295,7 @@ export function PortfolioDocDetailDialog({ seed, onClose }: Props) {
 
           {/* ---- Comments ---- */}
           <div className="px-6 py-4 space-y-3">
-            <div className="text-xs font-medium text-gray-500 uppercase inline-flex items-center gap-1.5">
+            <div className="text-xs font-medium text-gray-500 inline-flex items-center gap-1.5">
               <MessageCircle className="h-3.5 w-3.5" />
               Comments
               {comments.length > 0 && (
@@ -375,7 +375,7 @@ export function PortfolioDocDetailDialog({ seed, onClose }: Props) {
 function Field({ label, children, align = 'left' }: { label: string; children: React.ReactNode; align?: 'left' | 'right' }) {
   return (
     <div className={align === 'right' ? 'text-right' : ''}>
-      <div className="text-gray-500 uppercase text-[10px] font-medium">{label}</div>
+      <div className="text-gray-500 text-[10px] font-medium">{label}</div>
       <div className="text-sm text-gray-900 mt-0.5">{children}</div>
     </div>
   );

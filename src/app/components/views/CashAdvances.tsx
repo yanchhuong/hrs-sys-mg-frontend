@@ -328,7 +328,7 @@ export function CashAdvances() {
               <TableFooter className="sticky bottom-0 bg-slate-50 z-10 shadow-[0_-1px_0_rgba(0,0,0,0.08)]">
                 {totals.map(t => (
                   <TableRow key={t.currency} className="bg-slate-50">
-                    <TableCell colSpan={5} className="text-xs uppercase tracking-wide text-gray-500">Total</TableCell>
+                    <TableCell colSpan={5} className="text-xs text-gray-500">Total</TableCell>
                     <TableCell className="text-right text-xs tabular-nums">{fmtMoney(t.advance, t.currency)}</TableCell>
                     <TableCell className="text-right text-xs tabular-nums">{fmtMoney(t.expense, t.currency)}</TableCell>
                     <TableCell className={`text-right text-xs tabular-nums ${
@@ -1108,7 +1108,7 @@ function CashAdvanceDetailDialog({
             creation), shown here instead of a note per expense row. */}
         {advance.remarks && (
           <div className="rounded-md border p-3 space-y-1">
-            <div className="text-xs uppercase tracking-wide text-gray-500">Remarks</div>
+            <div className="text-xs text-gray-500">Remarks</div>
             <div className="text-sm whitespace-pre-wrap">{advance.remarks}</div>
           </div>
         )}

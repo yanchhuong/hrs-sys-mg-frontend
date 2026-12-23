@@ -204,7 +204,7 @@ export function SpinWinnersDialog({ open, onOpenChange, onChanged }: {
             </div>
           ) : (
             <div className={`rounded-md border divide-y ${loading ? 'opacity-60' : ''}`}>
-              <div className="hidden sm:grid grid-cols-[112px_1fr_1.3fr_104px_104px] gap-3 px-3 py-2 text-[10px] uppercase tracking-wide text-gray-400 bg-gray-50/70">
+              <div className="hidden sm:grid grid-cols-[112px_1fr_1.3fr_104px_104px] gap-3 px-3 py-2 text-[10px] text-gray-400 bg-gray-50/70">
                 <span>Code</span><span>Prize</span><span>Winner</span><span>Won</span><span className="text-right">Status</span>
               </div>
               {data!.items.map(c => (

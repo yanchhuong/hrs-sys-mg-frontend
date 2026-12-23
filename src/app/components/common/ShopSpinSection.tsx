@@ -224,7 +224,7 @@ export function ShopSpinSection() {
             <Gift className="h-3.5 w-3.5 text-pink-600" />
             Spin &amp; Win
             {mode === 'demo' && (
-              <span className="rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-amber-700">Demo</span>
+              <span className="rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-700">Demo</span>
             )}
           </div>
           <div className="text-[11px] text-gray-500 mt-0.5">
@@ -310,7 +310,7 @@ export function ShopSpinSection() {
         </div>
       ) : (
         <div className="space-y-2">
-          <div className="grid grid-cols-[18px_1fr_84px_72px_54px_24px] gap-1.5 text-[10px] uppercase tracking-wide text-gray-400 px-0.5">
+          <div className="grid grid-cols-[18px_1fr_84px_72px_54px_24px] gap-1.5 text-[10px] text-gray-400 px-0.5">
             <span />
             <span>Slice</span><span>Type</span><span>Value</span><span>Chance</span><span />
           </div>

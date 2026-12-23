@@ -846,7 +846,7 @@ export function UserProfileDialog({ open, onOpenChange }: Props) {
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`shrink-0 inline-flex items-center justify-center min-w-[2.25rem] h-7 px-1.5 rounded border text-[10px] font-semibold tracking-wide uppercase ${EXT_CHIP_CLASS[family]}`}
+                          className={`shrink-0 inline-flex items-center justify-center min-w-[2.25rem] h-7 px-1.5 rounded border text-[10px] font-semibold ${EXT_CHIP_CLASS[family]}`}
                           title={doc.mimeType}
                         >
                           {chipLabel}

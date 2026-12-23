@@ -2534,7 +2534,7 @@ export function Payroll() {
                       <div className="rounded-md border border-blue-200 bg-white p-3">
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">Row 1</span>
+                            <span className="text-[10px] font-semibold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">Row 1</span>
                             <span className="text-sm font-semibold text-gray-800">Earnings</span>
                           </div>
                           <button
@@ -2597,7 +2597,7 @@ export function Payroll() {
                       <div className="rounded-md border border-blue-200 bg-white p-3">
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">Row 2</span>
+                            <span className="text-[10px] font-semibold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">Row 2</span>
                             <span className="text-sm font-semibold text-gray-800">Deductions</span>
                           </div>
                           <button
@@ -3396,7 +3396,7 @@ export function Payroll() {
                             <span className="text-sm font-medium flex items-center gap-1.5">
                               {tpl.label}
                               {tpl.draft && (
-                                <span className="text-[10px] uppercase tracking-wide bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">
+                                <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">
                                   draft
                                 </span>
                               )}
@@ -4430,7 +4430,7 @@ function PayslipBody({
 
       {!!remark?.trim() && (
         <div className="border-t pt-4">
-          <p className="text-xs uppercase tracking-wide text-gray-500 mb-1">Remark</p>
+          <p className="text-xs text-gray-500 mb-1">Remark</p>
           <p className="text-sm text-gray-800 whitespace-pre-wrap">{remark.trim()}</p>
         </div>
       )}

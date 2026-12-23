@@ -3514,7 +3514,7 @@ function MarketBasedFields({ form, setForm, goldPrices, quickTypes, editingId, q
     on ? 'bg-white text-gray-900 font-semibold shadow-sm' : 'text-gray-500 hover:text-gray-700'}`;
   const chip = (on: boolean) => `px-3 h-8 rounded-full text-sm font-medium transition ${
     on ? 'bg-blue-700 text-white' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'}`;
-  const label = 'text-[11px] font-semibold uppercase tracking-wide text-gray-500';
+  const label = 'text-[11px] font-semibold text-gray-500';
 
   return (
     <div className="space-y-3">

@@ -77,7 +77,7 @@ function PayWayBadge() {
   return (
     <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#0f2a52] text-[10px] font-extrabold tracking-tight leading-none select-none">
       <span className="text-[#e60012]">ABA</span>
-      <span className="text-[#14b8b8] ml-0.5">PAYWAY</span>
+      <span className="text-[#14b8b8] ml-0.5">PayWay</span>
     </span>
   );
 }

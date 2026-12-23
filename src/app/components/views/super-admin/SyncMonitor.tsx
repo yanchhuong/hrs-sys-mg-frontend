@@ -555,7 +555,7 @@ export function SyncMonitor() {
                 </div>
 
                 <div className="border-t pt-4 space-y-3">
-                  <p className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                  <p className="text-xs font-semibold text-gray-700">
                     Device Integration config
                   </p>
                   <p className="text-xs text-gray-500 -mt-1">

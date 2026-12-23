@@ -156,7 +156,7 @@ export function SeatMapDisplay({
   return (
     <div className="space-y-3">
       {showLegend && (
-        <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] tracking-wide uppercase text-gray-600">
+        <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] text-gray-600">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-4 w-4 rounded bg-indigo-100 border border-indigo-200" /> Available
           </span>
@@ -335,7 +335,7 @@ function DriverCell({ hasOpt }: { hasOpt: boolean }) {
   return (
     <div className={`h-14 rounded-xl border border-gray-200 bg-gray-50 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-wider text-gray-600 ${hasOpt ? '' : ''}`}>
       <Car className="h-5 w-5 text-gray-600" />
-      <span>DRIVER</span>
+      <span>Driver</span>
     </div>
   );
 }
@@ -353,7 +353,7 @@ function FrontCell({
   const money = usePrimaryMoney();
   if (!opt) {
     return (
-      <div className="h-14 rounded-xl border border-dashed border-gray-200 flex items-center justify-center text-[10px] text-gray-400 uppercase tracking-wider">
+      <div className="h-14 rounded-xl border border-dashed border-gray-200 flex items-center justify-center text-[10px] text-gray-400">
         Front
       </div>
     );
@@ -376,7 +376,7 @@ function FrontCell({
       className={`relative h-14 rounded-xl text-sm font-semibold tabular-nums transition flex flex-col items-center justify-center gap-0.5 ${cls}`}
     >
       <span className="text-sm">{label ?? opt.name}</span>
-      <span className={`text-[9px] font-semibold tracking-wider ${isSelected ? 'text-indigo-100' : 'text-gray-500'}`}>FRONT</span>
+      <span className={`text-[9px] font-semibold tracking-wider ${isSelected ? 'text-indigo-100' : 'text-gray-500'}`}>Front</span>
     </button>
   );
 }
@@ -442,7 +442,7 @@ export function CinemaSeatMap({
   return (
     <div className="space-y-4">
       {showLegend && (
-        <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] tracking-wide uppercase text-gray-600">
+        <div className="rounded-xl border bg-white px-4 py-3 flex items-center gap-4 flex-wrap text-[11px] text-gray-600">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-4 w-4 rounded bg-indigo-100 border border-indigo-200" /> Available
           </span>
@@ -553,7 +553,7 @@ function CinemaSection({
   return (
     <div className="space-y-2">
       {label && (
-        <div className="text-center text-[11px] font-semibold tracking-widest text-gray-500 uppercase">
+        <div className="text-center text-[11px] font-semibold text-gray-500">
           {label}
         </div>
       )}

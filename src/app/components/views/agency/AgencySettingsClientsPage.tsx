@@ -238,7 +238,7 @@ export function AgencySettingsClientsPage() {
                           the agent sees ALL doc types at a glance,
                           allowed vs muted. */}
                       <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                        <span className="text-[10px] uppercase text-gray-400 tracking-wide">Allowed:</span>
+                        <span className="text-[10px] text-gray-400">Allowed:</span>
                         {DATA_TYPES.map(dt => {
                           const on = allowed.has(dt.key);
                           return (
@@ -402,7 +402,7 @@ function ReviewProposalDialog({ proposal, canDecide, onClose }: {
         <div className="overflow-y-auto flex-1 min-h-0 px-6 py-4 space-y-4">
           {/* What data has the client allowed? */}
           <div>
-            <div className="text-xs uppercase text-gray-500 font-medium mb-1.5">Client allows access to</div>
+            <div className="text-xs text-gray-500 font-medium mb-1.5">Client allows access to</div>
             <div className="flex items-center gap-1.5 flex-wrap">
               {DATA_TYPES.map(dt => {
                 const on = allowed.has(dt.key);
@@ -424,7 +424,7 @@ function ReviewProposalDialog({ proposal, canDecide, onClose }: {
           </div>
 
           <div>
-            <div className="text-xs uppercase text-gray-500 font-medium mb-1.5">Terms of Engagement</div>
+            <div className="text-xs text-gray-500 font-medium mb-1.5">Terms of Engagement</div>
             <div
               onScroll={onScroll}
               className="max-h-64 overflow-y-auto border rounded-md p-3 text-xs whitespace-pre-wrap bg-gray-50 text-gray-700"
@@ -451,7 +451,7 @@ function ReviewProposalDialog({ proposal, canDecide, onClose }: {
             </label>
           ) : (
             <div>
-              <div className="text-xs uppercase text-gray-500 font-medium mb-1">Decline reason</div>
+              <div className="text-xs text-gray-500 font-medium mb-1">Decline reason</div>
               <Textarea
                 value={reason}
                 onChange={e => setReason(e.target.value)}

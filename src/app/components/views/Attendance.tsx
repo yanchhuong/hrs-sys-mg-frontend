@@ -3141,7 +3141,7 @@ export function Attendance({ onNavigate }: Props = {}) {
                     not counting toward AL Used, so HR has full context. */}
                 {data.leaveRecords.length > 0 ? (
                   <div className="space-y-2">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Leave Records</p>
+                    <p className="text-xs font-medium text-gray-500">Leave Records</p>
                     {data.leaveRecords.map((lr, idx) => (
                       <div key={idx} className="flex items-start gap-3 p-3 bg-gray-50 rounded-lg border border-gray-100">
                         <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
@@ -3193,7 +3193,7 @@ export function Attendance({ onNavigate }: Props = {}) {
               <>
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Morning Session</p>
+                    <p className="text-xs font-medium text-gray-500">Morning Session</p>
                     {editApplyOt && (
                       <Button
                         type="button"
@@ -3218,7 +3218,7 @@ export function Attendance({ onNavigate }: Props = {}) {
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Noon Session</p>
+                  <p className="text-xs font-medium text-gray-500 mb-2">Noon Session</p>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-2">
                       <Label className="text-sm text-green-700">Noon In</Label>
@@ -3238,7 +3238,7 @@ export function Attendance({ onNavigate }: Props = {}) {
               // section but doesn't hide the data.
               <div className="flex items-center justify-between rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
                 <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">
-                  <span className="font-medium text-gray-500 uppercase tracking-wide">Punches</span>
+                  <span className="font-medium text-gray-500">Punches</span>
                   <span className="tabular-nums">
                     <span className="text-green-700">{editMorningIn || '—:—'}</span>
                     <span className="text-gray-400"> / </span>

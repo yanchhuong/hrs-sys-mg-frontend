@@ -1580,7 +1580,7 @@ export function PublicShopPage() {
                 Flex order keeps one copy of each field. */}
             <div className="flex flex-col gap-2 pt-2">
               {orderMode === 'delivery' && (
-              <p className="order-0 text-xs font-medium uppercase tracking-wide text-gray-500">
+              <p className="order-0 text-xs font-medium text-gray-500">
                 {t('shop.delivery_details')}
               </p>
               )}
@@ -1588,7 +1588,7 @@ export function PublicShopPage() {
                 type="button"
                 onClick={() => setMoreOpen(v => !v)}
                 aria-expanded={moreOpen}
-                className="order-2 flex items-center justify-between rounded-md px-1 py-1 text-xs font-medium uppercase tracking-wide text-gray-500 hover:text-gray-700"
+                className="order-2 flex items-center justify-between rounded-md px-1 py-1 text-xs font-medium text-gray-500 hover:text-gray-700"
               >
                 <span>{orderMode === 'pickup' ? t('shop.contact_optional') : t('shop.more_details')}</span>
                 <ChevronDown className={moreOpen ? 'h-4 w-4 rotate-180 transition' : 'h-4 w-4 transition'} />
@@ -1707,7 +1707,7 @@ export function PublicShopPage() {
                 expect cash on delivery. */}
             {orderMode === 'delivery' && (
               <div className="space-y-2 pt-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                <p className="text-xs font-medium text-gray-500">
                   {t('shop.payment_method')}
                 </p>
                 <div className={khqrOffered ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
@@ -1878,7 +1878,7 @@ export function PublicShopPage() {
 
           <DialogFooter className="px-5 py-3 border-t shrink-0 gap-2 sm:gap-2">
             <div className="flex-1 text-left">
-              <p className="text-[11px] text-gray-500 uppercase tracking-wide">{t('shop.total')}</p>
+              <p className="text-[11px] text-gray-500">{t('shop.total')}</p>
               <p className="text-lg font-bold text-emerald-700">{money(cartTotal)}</p>
             </div>
             <Button
@@ -2008,7 +2008,7 @@ export function PublicShopPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="px-5 pt-3 text-center">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{t('shop.queue_no')}</p>
+            <p className="text-[11px] font-medium text-slate-500">{t('shop.queue_no')}</p>
             <p className="text-4xl font-bold tabular-nums tracking-widest text-slate-900">{confirmed?.queueNo}</p>
             {receipt && (
               <p className="mt-1 text-xs text-slate-500">
@@ -2492,7 +2492,7 @@ function ItemDetailDialog({
               {item.name}
             </h2>
             {item.category && item.category !== 'other' && (
-              <span className="shrink-0 text-[11px] uppercase tracking-wide text-gray-600 bg-gray-100 rounded-full px-2 py-1">
+              <span className="shrink-0 text-[11px] text-gray-600 bg-gray-100 rounded-full px-2 py-1">
                 {item.category}
               </span>
             )}
@@ -2669,7 +2669,7 @@ function ModifierPickerDialog({
 
         <DialogFooter className="border-t pt-3 gap-2">
           <div className="flex-1 text-left">
-            <p className="text-[11px] text-gray-500 uppercase tracking-wide">{t('shop.line_total')}</p>
+            <p className="text-[11px] text-gray-500">{t('shop.line_total')}</p>
             <p className="text-base font-bold text-emerald-700">{formatCurrencyAmount(previewPrice, currency)}</p>
           </div>
           <Button variant="outline" onClick={onCancel}>{t('shop.cancel')}</Button>

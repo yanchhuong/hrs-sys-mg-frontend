@@ -979,7 +979,7 @@ export function Companies() {
               <div className="rounded-md border p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <div className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">Business Base</div>
+                    <div className="text-[11px] text-gray-500 font-semibold">Business Base</div>
                     <TooltipProvider delayDuration={120}>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -1048,7 +1048,7 @@ export function Companies() {
                 <div className="rounded-md border p-3 space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">Apps to install</div>
+                      <div className="text-[11px] text-gray-500 font-semibold">Apps to install</div>
                       {copySource && (
                         <div className="text-[11px] text-gray-500 mt-0.5">
                           {copyLoading
@@ -1123,7 +1123,7 @@ export function Companies() {
                   tenant regardless of plan" (matches BE convention). */}
               {editing && (
                 <div className="rounded-md border p-3 space-y-2">
-                  <div className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
+                  <div className="text-[11px] text-gray-500 font-semibold">
                     Quota overrides
                   </div>
                   <p className="text-xs text-gray-500">
@@ -1196,7 +1196,7 @@ export function Companies() {
                   catalog (single-flag features, not a whole sub-app).
                   Apps launcher is the first; more can stack here later. */}
               <div className="rounded-md border p-3 space-y-2">
-                <div className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">Features</div>
+                <div className="text-[11px] text-gray-500 font-semibold">Features</div>
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <Label htmlFor="c-app-launcher" className="cursor-pointer">Apps launcher</Label>

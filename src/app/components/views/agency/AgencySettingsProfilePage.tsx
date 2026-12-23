@@ -105,7 +105,7 @@ export function AgencySettingsProfilePage() {
 function ProfileRow({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div>
-      <dt className="text-[11px] uppercase text-gray-500 font-medium">{label}</dt>
+      <dt className="text-[11px] text-gray-500 font-medium">{label}</dt>
       <dd className={`mt-0.5 text-sm text-gray-900 ${mono ? 'font-mono' : ''}`}>{value}</dd>
     </div>
   );

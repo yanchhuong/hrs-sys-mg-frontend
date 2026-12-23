@@ -316,7 +316,7 @@ export function RecordFormDialog({ open, onOpenChange, record, employeeId, emplo
             <div className="flex flex-wrap gap-x-4 gap-y-2" role="radiogroup" aria-label="Record type">
               {RECORD_GROUPS.map(g => (
                 <div key={g.key} className="space-y-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400" title={g.hint}>{g.label}</p>
+                  <p className="text-[10px] font-semibold text-gray-400" title={g.hint}>{g.label}</p>
                   <div className="flex gap-1.5">
                     {g.types.map(t => {
                       const on = t === type;

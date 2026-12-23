@@ -966,7 +966,7 @@ function EditAppointmentDialog({ open, onOpenChange, appointment, encounters, cu
             <Label htmlFor="edit-diagnosis" className="text-xs text-teal-700 font-medium flex items-center gap-1.5">
               Diagnosis (doctor)
               {!canEditDiagnosis && (
-                <span className="text-[10px] uppercase tracking-wide text-gray-500 bg-gray-100 border rounded px-1.5 py-0.5 font-normal">
+                <span className="text-[10px] text-gray-500 bg-gray-100 border rounded px-1.5 py-0.5 font-normal">
                   Doctor / Admin only
                 </span>
               )}
@@ -1047,7 +1047,7 @@ function ClinicalSectionCard({ title, placeholder, rows, onAdd, onRemove, onUpda
           <Label className="text-sm font-medium flex items-center gap-1.5">
             {title}
             {!canEdit && (
-              <span className="text-[10px] uppercase tracking-wide text-gray-500 bg-gray-100 border rounded px-1.5 py-0.5 font-normal">
+              <span className="text-[10px] text-gray-500 bg-gray-100 border rounded px-1.5 py-0.5 font-normal">
                 Doctor / Admin only
               </span>
             )}

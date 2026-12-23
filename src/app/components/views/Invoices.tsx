@@ -231,7 +231,7 @@ function CustomerInfoCard({ customer }: { customer: customersApi.Customer | unde
     <div className={`mt-2 rounded-md border px-3 py-2 text-xs ${
       customer.type === 'business' ? 'bg-violet-50 border-violet-200' : 'bg-emerald-50 border-emerald-200'
     }`}>
-      <div className="flex items-center gap-1.5 mb-1 font-medium text-[11px] uppercase tracking-wide text-gray-500">
+      <div className="flex items-center gap-1.5 mb-1 font-medium text-[11px] text-gray-500">
         {customer.type === 'business' ? 'Business customer' : 'Individual customer'}
       </div>
       <div className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-0.5">
@@ -2747,7 +2747,7 @@ function InvoiceFormDialog({
                           icon + free-text input handle the rest). */}
                       {focusedItemIdx === idx && !it.name && recentItems.length > 0 && (
                         <div className="absolute top-full left-0 mt-1 w-72 z-20 bg-white border rounded-md shadow-lg max-h-64 overflow-y-auto">
-                          <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-gray-400 border-b">
+                          <div className="px-2 py-1 text-[10px] text-gray-400 border-b">
                             Recent
                           </div>
                           {recentItems.map(r => (
@@ -4099,7 +4099,7 @@ function InvoiceDetailDialog({
                   noisy + made the number look like the invoice total. */}
               {Math.abs(arInv) >= arEps && (
                 <div className="text-right shrink-0 mr-10 print:hidden">
-                  <div className="text-[11px] uppercase tracking-wide text-gray-500">AR ({invoice.currency})</div>
+                  <div className="text-[11px] text-gray-500">AR ({invoice.currency})</div>
                   <div className={`text-3xl font-bold mt-1 tabular-nums ${
                     arInv > 0 ? 'text-rose-700' : 'text-amber-700'
                   }`}>

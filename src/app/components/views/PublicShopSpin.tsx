@@ -331,7 +331,7 @@ export function PublicShopSpin({ shopCode, lifted }: {
         aria-label="Spin and win"
       >
         <Gift className="h-4 w-4" /> Spin &amp; Win
-        {demo && <span className="rounded-full bg-white/25 px-1.5 py-px text-[10px] font-bold uppercase tracking-wide">Demo</span>}
+        {demo && <span className="rounded-full bg-white/25 px-1.5 py-px text-[10px] font-bold">Demo</span>}
       </button>
 
       {open && (
@@ -380,7 +380,7 @@ export function PublicShopSpin({ shopCode, lifted }: {
             <div className="text-center">
               <div className="text-lg font-bold text-gray-900 inline-flex items-center gap-2">
                 Spin &amp; Win
-                {demo && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-amber-700">Demo</span>}
+                {demo && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700">Demo</span>}
               </div>
               <div className="text-xs text-gray-500">
                 {demo ? (

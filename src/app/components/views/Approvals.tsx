@@ -820,7 +820,7 @@ export function ApprovalDetailDialog({
 
         {/* Chain progression */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Approval chain</div>
+          <div className="text-xs font-medium text-gray-500">Approval chain</div>
           <div className="space-y-1.5">
             {current.steps.map(step => (
               <div
@@ -859,7 +859,7 @@ export function ApprovalDetailDialog({
         {/* Decide */}
         {canAct && (
           <div className="space-y-2">
-            <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Your decision</div>
+            <div className="text-xs font-medium text-gray-500">Your decision</div>
             <Textarea
               placeholder="Comment (required when rejecting)…"
               value={comment}

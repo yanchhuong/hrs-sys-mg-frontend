@@ -342,7 +342,7 @@ export function HrTelegramGroupCard({ bot, active }: Props) {
     const off = availableEvents.filter(ev => !g[ev.key]);
     return (
       <div className="space-y-1.5">
-        <div className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Posts</div>
+        <div className="text-[11px] font-medium text-gray-500">Posts</div>
         <div className="flex flex-wrap items-center gap-1.5">
           {on.length === 0 && (
             <span className="text-xs text-gray-500 mr-1">Nothing posts yet — add activities</span>

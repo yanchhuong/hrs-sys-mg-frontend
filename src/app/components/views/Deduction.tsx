@@ -1430,7 +1430,7 @@ export function Deduction() {
 function DetailRow({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) {
   return (
     <div className={`space-y-1 ${full ? 'col-span-2' : ''}`}>
-      <Label className="text-[11px] uppercase tracking-wide text-gray-500">{label}</Label>
+      <Label className="text-[11px] text-gray-500">{label}</Label>
       <div className="text-sm">{children}</div>
     </div>
   );
