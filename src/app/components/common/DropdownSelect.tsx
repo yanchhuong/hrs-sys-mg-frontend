@@ -160,7 +160,7 @@ export function DropdownSelect({
           'data-[placeholder]:text-muted-foreground',
           // v-soft-input — unsized ones follow the field height: 46px
           // on phones, 40px on desktop, so they line up with an Input.
-          // In px: the root font here is 17.6px, so h-10 would be 44.
+          // In px, so the height never follows the root font size.
           !sized && 'h-[40px] rounded-xl max-md:h-[46px]',
           className,
         )}

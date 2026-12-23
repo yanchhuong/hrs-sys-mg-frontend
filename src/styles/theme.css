@@ -1,7 +1,10 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --font-size: 17.6px;
+  /* v-web-font-16 — 16px root: text-xs 12, sm 14, base 16, lg 18, xl 20,
+     2xl 24 px (user, 2026-12-23; was 17.6px). Every rem size and spacing
+     scales with it. */
+  --font-size: 16px;
   --background: #ffffff;
   --foreground: oklch(0.145 0 0);
   --card: #ffffff;
