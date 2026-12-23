@@ -6,7 +6,7 @@ import {
   Package, Settings as SettingsIcon, StickyNote, Check, MonitorPlay, Share2,
   ClipboardList, Gift, Star, Stamp as StampIcon, Trash2, ChefHat,
   Maximize2, Minimize2, Warehouse as WarehouseIcon,
-  ChevronRight, ScanBarcode, Ticket, Paperclip, UserPlus,
+  ChevronRight, ScanBarcode, Ticket, Paperclip, UserPlus, Clock,
 } from 'lucide-react';
 import * as attachmentsApi from '../../api/attachments';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
@@ -1197,6 +1197,13 @@ export function POS() {
       // to ads / Welcome without the cashier having to click New
       // Sale on busy counters. Cashier-side addItem / New Sale still
       // clear early — the timer is just the floor.
+      // v-pos-pay-later — nothing was paid: no "Paid" splash on the
+      // customer display, just the cashier's note.
+      if (method === 'later') {
+        toast.success(`Pay later · invoice in Progress${checked.customerName ? ` · ${checked.customerName}` : ''}`);
+        newSale();
+        return true;
+      }
       setPaidCurrency(posCurrencyOf(checked.currency));
       setPaidSnapshot({
         total: checked.total,
@@ -1218,6 +1225,30 @@ export function POS() {
       setSaving(false);
     }
   };
+
+  /**
+   * v-pos-cart-pay-later — Pay later straight from the cart: the sale is
+   * saved unpaid (invoice in Progress) without the Checkout dialog. Someone
+   * has to owe it, so with no customer the "Who will pay later?" picker
+   * opens first; picking one saves the sale. The Checkout dialog keeps its
+   * own Pay later, which asks the same way.
+   */
+  const [laterPickOpen, setLaterPickOpen] = useState(false);
+  const [laterPending, setLaterPending] = useState(false);
+  const payLater = () => {
+    if (cart.length === 0 || saving) return;
+    if (!customerId) { setLaterPickOpen(true); return; }
+    setMobileCartOpen(false);
+    void onCheckoutSubmit('later', 0);
+  };
+  // After a pick, run once the new customer is in state (buildRequest reads it).
+  useEffect(() => {
+    if (!laterPending || !customerId) return;
+    setLaterPending(false);
+    setMobileCartOpen(false);
+    void onCheckoutSubmit('later', 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [laterPending, customerId]);
 
   /** V165 — bump a paid order to a new kitchen state. Optimistic
    *  update + reconcile from server response so the UI doesn't lag
@@ -1609,6 +1640,12 @@ export function POS() {
             <Button variant="outline" className="flex-1" onClick={saveDraft} disabled={saving || cart.length === 0}>
               {saving && !checkoutOpen ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <FileText className="h-4 w-4 mr-1.5" />}
               Save Draft
+            </Button>
+          )}
+          {canCheckout && (
+            <Button variant="outline" className="flex-1 text-blue-700 border-blue-200 hover:bg-blue-50" onClick={payLater} disabled={saving || cart.length === 0}>
+              <Clock className="h-4 w-4 mr-1.5" />
+              Pay later
             </Button>
           )}
           {canCheckout && (
@@ -2017,6 +2054,35 @@ export function POS() {
         </SheetContent>
       </Sheet>
 
+      {/* v-pos-cart-pay-later — who owes it. Picking saves the sale. */}
+      <Dialog open={laterPickOpen} onOpenChange={setLaterPickOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Who will pay later?</DialogTitle>
+            <DialogDescription>Pick the customer who owes this sale.</DialogDescription>
+          </DialogHeader>
+          <SearchablePicker
+            className="h-9 w-full"
+            placeholder="Choose customer"
+            searchPlaceholder="Search name / phone…"
+            emptyResultsLabel="No customer matches."
+            allowClear={false}
+            value={customerId ?? ''}
+            onChange={v => {
+              if (!v || v === '__walkin') return;
+              setCustomerId(v);
+              setLaterPickOpen(false);
+              setLaterPending(true);
+            }}
+            options={customers
+              .filter(c => (c.name ?? '').trim().toLowerCase() !== 'walk-in')
+              .map(c => {
+                const phone = (c.phone ?? '').trim();
+                return { value: c.id, label: c.name, secondary: phone || undefined, searchKey: `${c.name} ${phone}` };
+              })}
+          />
+        </DialogContent>
+      </Dialog>
       <PosCheckoutDialog
         open={checkoutOpen}
         onOpenChange={setCheckoutOpen}
@@ -2045,6 +2111,7 @@ export function POS() {
         showTax={posSettings.showTax}
         showNotes={posSettings.showNotes}
         customerId={customerId}
+        onAskCustomer={() => { setCheckoutOpen(false); setLaterPickOpen(true); }}
         loyaltyState={loyaltyState}
         cartLines={cart}
         catalogItems={items}
@@ -2626,6 +2693,8 @@ interface CheckoutProps {
   showNotes: boolean;
   /* -------------------- v-loyalty-redeem-at-checkout -------------------- */
   customerId: string | null;
+  /** v-pos-pay-later — Pay later with no customer: close and ask who owes it. */
+  onAskCustomer: () => void;
   loyaltyState: CustomerLoyaltyState | null;
   cartLines: posApi.PosOrderItem[];
   catalogItems: itemsApi.Item[];
@@ -2643,7 +2712,7 @@ function PosCheckoutDialog({
   discountType, onDiscountTypeChange, discountValue, onDiscountValueChange,
   taxType, onTaxTypeChange, notes, onNotesChange,
   showDiscount, showTax, showNotes,
-  customerId, loyaltyState, cartLines, catalogItems, onLoyaltyChanged, onLoyaltyDiscountDelta,
+  customerId, onAskCustomer, loyaltyState, cartLines, catalogItems, onLoyaltyChanged, onLoyaltyDiscountDelta,
 }: CheckoutProps) {
   const setMethod = onMethodChange;
   /** Riel / won money fields take whole units only ("6150", never "6150.00"). */
@@ -3219,6 +3288,8 @@ function PosCheckoutDialog({
                   swap on active/inactive. */}
               {paywayKnown && khqrKind === 'auto' && methodButton('khqr',      <QrCode className="h-5 w-5" style={{ color: '#059669' }} />, 'KHQR')}
               {paywayKnown && khqrKind === 'manual' && methodButton('khqr_mark', <QrCode className="h-5 w-5" style={{ color: '#9CA3AF' }} />, 'KHQR')}
+              {/* v-pos-pay-later — unpaid: the invoice stays Progress. */}
+              {methodButton('later', <Clock className="h-5 w-5" />, 'Pay later')}
               {/* v-pos-checkout-lean — Credit and Cheque are hidden at the till. */}
             </div>
           </div>
@@ -3674,19 +3745,21 @@ function PosCheckoutDialog({
               // snapped by the auto-fill effect; non-cash methods use
               // the same clean total so the BE's amount check never
               // trips on a floating-point crumb (see totalDue doc).
-              const ok = await onSubmit(method, method === 'cash' ? received : totalDue, coupon?.code);
+              // Pay later needs someone to owe it: no customer → ask first.
+              if (method === 'later' && !customerId) { onAskCustomer(); return; }
+              const ok = await onSubmit(method, method === 'cash' ? received : method === 'later' ? 0 : totalDue, coupon?.code);
               if (!ok) return;
               committedRef.current = true;
               await commitLoyalty();
             }}
             // A typed-but-unchecked code would be silently dropped — the
             // cashier checks it (or clears it) first.
-            disabled={saving || short || total <= 0 || (!!couponInput.trim() && !coupon)}
+            disabled={saving || (method !== 'later' && short) || total <= 0 || (!!couponInput.trim() && !coupon)}
             // v-mark-paid-red — settling a sale is red, as on mobile.
             className="bg-red-600 hover:bg-red-700"
           >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <CreditCard className="h-4 w-4 mr-1.5" />}
-            Confirm Payment
+            {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : method === 'later' ? <Clock className="h-4 w-4 mr-1.5" /> : <CreditCard className="h-4 w-4 mr-1.5" />}
+            {method === 'later' ? (customerId ? 'Save unpaid' : 'Pick customer') : 'Confirm Payment'}
           </Button>
         </DialogFooter>
       </DialogContent>
