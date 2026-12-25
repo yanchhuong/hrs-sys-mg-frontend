@@ -1772,6 +1772,35 @@ export function Items() {
   const toggleItemWarehouse = (it: itemsApi.Item, warehouseId: string | null) =>
     toggleItemFlag(it, { warehouseId });
 
+  /* v-track-toggle — Stock +/- as a chip inside the Current Stock cell,
+     matching the mobile rows: grey = off, blue = on beside the qty. It
+     replaces the old Stock +/- switch column. On → off asks first, since
+     sales stop reducing the count. */
+  const trackChip = (it: itemsApi.Item) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={it.deductionEnabled}
+      aria-label={`Stock +/- for ${it.name}`}
+      title={it.deductionEnabled
+        ? 'Stock +/- is on — sales reduce the count. Click to turn off.'
+        : 'Stock +/- is off — sales leave stock alone. Click to turn on.'}
+      onClick={async (e) => {
+        e.stopPropagation();
+        if (it.deductionEnabled
+          && !(await confirmUntrack(it.name, Number(it.stockQty ?? 0), it.goldTitle ? 'pcs' : it.unit))) return;
+        void toggleItemFlag(it, { deductionEnabled: !it.deductionEnabled });
+      }}
+      className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none transition-colors ${
+        it.deductionEnabled
+          ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+          : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+      }`}
+    >
+      +/−
+    </button>
+  );
+
   // v-items-receive-popover — confirmStockIn moved into the
   // ReceiveStockPopover component. Each row's + button now runs its
   // own submit + toast loop against itemsApi.stockIn, calling back
@@ -2350,7 +2379,6 @@ export function Items() {
                     {warehouseFeatureOn && (
                       <TableHead className="w-[160px]">Warehouse</TableHead>
                     )}
-                    <TableHead className="text-center w-[110px]">Stock +/-</TableHead>
                     <TableHead className="text-center w-[80px]">Active</TableHead>
                     <TableHead className="text-right w-[140px]">Actions</TableHead>
                   </TableRow>
@@ -2358,7 +2386,7 @@ export function Items() {
                 <TableBody>
                   {rows.length === 0 && loadError ? (
                     <ListError
-                      colSpan={13 + (barcodeFeatureOn ? 1 : 0) + (warehouseFeatureOn ? 1 : 0)}
+                      colSpan={12 + (barcodeFeatureOn ? 1 : 0) + (warehouseFeatureOn ? 1 : 0)}
                       message={loadError}
                       onRetry={() => { void load(); }}
                     />
@@ -2366,7 +2394,7 @@ export function Items() {
                     <ListEmpty
                       noun="items"
                       filtered={filtersActive || !!search.trim()}
-                      colSpan={13 + (barcodeFeatureOn ? 1 : 0) + (warehouseFeatureOn ? 1 : 0)}
+                      colSpan={12 + (barcodeFeatureOn ? 1 : 0) + (warehouseFeatureOn ? 1 : 0)}
                     >
                       {canAdd && !filtersActive && !search.trim() && (
                         <p className="text-sm text-gray-500">Click <strong>Add Item</strong> to create the first one.</p>
@@ -2540,9 +2568,10 @@ export function Items() {
                           {/* v-not-tracked — no number for an untracked item:
                               sales don't change it, so it would mislead. */}
                           {!it.deductionEnabled ? (
-                            <span className="text-xs text-gray-400">Not tracked</span>
+                            canEdit ? trackChip(it) : <span className="text-xs text-gray-400">Not tracked</span>
                           ) : (
                           <span className="inline-flex items-center gap-1.5 justify-end">
+                            {canEdit && trackChip(it)}
                             <span>{onHand.toLocaleString('en-US', { maximumFractionDigits: 3 })}</span>
                             {(heldById.get(it.id) ?? 0) > 0 && (
                               <span className="text-[11px] font-normal text-teal-700"
@@ -2642,22 +2671,8 @@ export function Items() {
                             )}
                           </TableCell>
                         )}
-                        <TableCell className="text-center">
-                          {/* v-items-inline-toggle — flip Stock IN/OUT
-                              in-place without opening the Edit dialog.
-                              V121 — when on, the invoice save flow
-                              decrements stock and refuses to save
-                              when qty > on-hand. Off = autofill only. */}
-                          <Switch
-                            checked={it.deductionEnabled}
-                            onCheckedChange={async (v) => {
-                              if (!v && !(await confirmUntrack(it.name, Number(it.stockQty ?? 0), it.goldTitle ? 'pcs' : it.unit))) return;
-                              void toggleItemFlag(it, { deductionEnabled: v });
-                            }}
-                            disabled={!canEdit}
-                            aria-label={`Toggle Stock IN/OUT for ${it.name}`}
-                          />
-                        </TableCell>
+                        {/* v-track-toggle — the Stock +/- switch column is
+                            gone; the chip in Current Stock replaced it. */}
                         <TableCell className="text-center">
                           {/* v-items-inline-toggle — flip Active
                               directly from the row. */}
