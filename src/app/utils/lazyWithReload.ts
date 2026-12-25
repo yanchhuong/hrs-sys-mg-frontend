@@ -28,8 +28,20 @@ function isChunkLoadError(err: unknown): boolean {
   return (
     msg.includes('Failed to fetch dynamically imported module') ||
     msg.includes('Loading chunk') ||
-    msg.includes('Importing a module script failed')
+    msg.includes('Importing a module script failed') ||
+    // Firefox wording of the same fetch failure.
+    msg.includes('error loading dynamically imported module')
   );
+}
+
+/** The chunk URL answered with HTML (SPA fallback, captive portal): the
+ *  import dies on the first '<' as a SyntaxError. Only trusted from the
+ *  lazyWithReload catch, where the error provably came from a chunk
+ *  import — a JSON.parse of an HTML error page throws the same words,
+ *  and the window-level safety net must not reload on those. */
+function isHtmlAsJsError(err: unknown): boolean {
+  const msg = String((err as { message?: unknown } | null | undefined)?.message ?? err ?? '');
+  return msg.includes("Unexpected token '<'") || msg.includes("expected expression, got '<'");
 }
 
 /** Same signature as React.lazy — swap it in wherever a lazy import
@@ -43,7 +55,7 @@ export function lazyWithReload<T extends ComponentType<any>>(
     try {
       return await loader();
     } catch (err) {
-      if (!isChunkLoadError(err)) throw err;
+      if (!isChunkLoadError(err) && !isHtmlAsJsError(err)) throw err;
 
       // sessionStorage may be inaccessible (private mode, exotic
       // embed context) — treat that as "no prior reload" rather than
