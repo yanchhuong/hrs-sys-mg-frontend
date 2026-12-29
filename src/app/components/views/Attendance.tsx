@@ -2581,7 +2581,17 @@ export function Attendance({ onNavigate }: Props = {}) {
                       const otRequested = otApiId
                         && otRequestKeys.has(`${record.date}|${otApiId}`);
                       return (
-                        <TableRow key={record.id} className="hover:bg-gray-50">
+                        <TableRow
+                          key={record.id}
+                          className={`hover:bg-gray-50${isAdmin && canEditPunches ? ' cursor-pointer' : ''}`}
+                          // The row opens the same Edit punches popup as the
+                          // pencil, for the same people; a click on a button
+                          // or link inside the row keeps its own action.
+                          onClick={isAdmin && canEditPunches ? (e) => {
+                            if ((e.target as HTMLElement).closest('button, a, input, [role="button"]')) return;
+                            handleEdit(record);
+                          } : undefined}
+                        >
                           <TableCell>
                             <EmployeeCell employee={emp} subtitle={emp?.id} />
                           </TableCell>
