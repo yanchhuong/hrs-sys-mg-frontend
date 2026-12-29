@@ -118,6 +118,7 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     position: e.position,
     department: e.departmentId ?? '-',
     joinDate: e.joinDate,
+    attendanceStartDate: e.attendanceStartDate,
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
@@ -436,6 +437,24 @@ function AttendanceReport({
 
   const empIds = useMemo(() => new Set(employees.map(e => e.id)), [employees]);
 
+  // v-attendance-start — before an employee's attendance start (official
+  // date, else first check-in) nothing is absent, late or missing: a
+  // punched day reads as present, an unpunched one is left out. An API
+  // without the field (undefined) leaves records as they are.
+  const startedRecords = useMemo(() => {
+    const startById = new Map(allEmployees.map(e => [e.id, e.attendanceStartDate]));
+    const flags = new Set(['absent', 'late', 'early_leave', 'no_checkin', 'no_checkout']);
+    const out: Attendance[] = [];
+    for (const a of records) {
+      const start = startById.get(a.employeeId);
+      const outside = start !== undefined && (start === null || a.date < start.slice(0, 10));
+      if (!outside || !flags.has(String(a.status))) { out.push(a); continue; }
+      const punched = !!(a.morningIn || a.morningOut || a.noonIn || a.noonOut || a.checkIn || a.checkOut);
+      if (punched) out.push({ ...a, status: 'present' as Attendance['status'] });
+    }
+    return out;
+  }, [records, allEmployees]);
+
   // Resolve a department id to its name (no-op in mock mode where dept on
   // Employee is already the human name). Stale UUIDs (dept deleted) collapse
   // to '—' rather than leak into the UI.
@@ -445,13 +464,13 @@ function AttendanceReport({
   // Excel export — applies all three filters (date, employee scope,
   // status). Reflects exactly what the user asked to see.
   const filtered = useMemo(() => {
-    return records.filter(a => {
+    return startedRecords.filter(a => {
       if (a.date < startDate || a.date > endDate) return false;
       if (!empIds.has(a.employeeId)) return false;
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       return true;
     });
-  }, [records, startDate, endDate, empIds, statusFilter]);
+  }, [startedRecords, startDate, endDate, empIds, statusFilter]);
 
   // Same date + employee scope as `filtered` but DOES NOT apply the status
   // filter — used by the per-employee summary so picking "Late" doesn't
@@ -459,12 +478,12 @@ function AttendanceReport({
   // applied at the displayed-row level (see AttendanceDetailTable) so HR
   // sees the full stat line for matching employees, not a filtered slice.
   const recordsForSummary = useMemo(() => {
-    return records.filter(a => {
+    return startedRecords.filter(a => {
       if (a.date < startDate || a.date > endDate) return false;
       if (!empIds.has(a.employeeId)) return false;
       return true;
     });
-  }, [records, startDate, endDate, empIds]);
+  }, [startedRecords, startDate, endDate, empIds]);
 
   // ---- Per-employee aggregation (shared by KPI cards + Detailed table) ----
   // Active-only scoreboard. The Detailed Records table renders this
@@ -490,7 +509,10 @@ function AttendanceReport({
     const standardExpected = weekdays * 8;
     const m = new Map<string, number>();
     for (const e of activeEmployees) {
-      const join = new Date(e.joinDate);
+      // Expected from the attendance start (the join date on an older API);
+      // not started yet = nothing expected.
+      if (e.attendanceStartDate === null) { m.set(e.id, 0); continue; }
+      const join = new Date(e.attendanceStartDate ?? e.joinDate);
       if (join <= start) { m.set(e.id, standardExpected); continue; }
       if (join > end)    { m.set(e.id, 0); continue; }
       let perEmpDays = 0;

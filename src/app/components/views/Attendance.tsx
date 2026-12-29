@@ -239,6 +239,26 @@ function adaptApiAttendance(
 // Adapts a backend Employee to the front-end Employee shape. `department` in
 // live mode carries the departmentId UUID; a deptName() helper in the component
 // resolves it to a display name via the departments list.
+/** v-attendance-start — statuses that mean nothing before attendance starts. */
+const OUTSIDE_FLAGS = new Set(['absent', 'late', 'early_leave', 'no_checkin', 'no_checkout']);
+
+/** v-attendance-start — whether `day` (yyyy-MM-dd) is before the employee's
+ *  attendance start (official date, else first check-in). Null start = not
+ *  started: every day is outside. Undefined (an API without the field) =
+ *  as before, nothing is outside. */
+function outsideAttendance(emp: { attendanceStartDate?: string | null }, day: string): boolean {
+  const start = emp.attendanceStartDate;
+  if (start === undefined) return false;
+  return start === null || day < start.slice(0, 10);
+}
+
+/** Monthly grid: outsideAttendance, or before the join date when the API
+ *  doesn't send the start yet. */
+function beforeAttendanceStart(emp: { attendanceStartDate?: string | null; joinDate?: string }, day: string): boolean {
+  if (emp.attendanceStartDate !== undefined) return outsideAttendance(emp, day);
+  return !!emp.joinDate && day < emp.joinDate.slice(0, 10);
+}
+
 function adaptApiEmployee(e: employeesApi.Employee): Employee {
   return {
     id: e.empNo,
@@ -249,6 +269,7 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     position: e.position,
     department: e.departmentId ?? '-',
     joinDate: e.joinDate,
+    attendanceStartDate: e.attendanceStartDate,
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
@@ -954,10 +975,20 @@ export function Attendance({ onNavigate }: Props = {}) {
         const leave = (apiId ? leaveByKey.get(`${day}|${apiId}`) : undefined)
           ?? leaveByKey.get(`${day}|${emp.id}`);
 
+        // v-attendance-start — a day before the employee's attendance start
+        // is outside attendance: no absent / late / missing punch.
+        const outside = outsideAttendance(emp, day);
+
         let row: AttendanceType;
         if (rec) {
           row = rec;
+          if (outside && !leave) {
+            const punched = !!(rec.morningIn || rec.morningOut || rec.noonIn || rec.noonOut || rec.checkIn || rec.checkOut);
+            if (!punched) continue;
+            if (OUTSIDE_FLAGS.has(String(rec.status))) row = { ...rec, status: 'present' as AttendanceStatus };
+          }
         } else {
+          if (outside && !leave) continue;
           // Skip synthetic rows on weekends and public holidays — those
           // days don't require attendance. A real punch on a holiday
           // still surfaces (the row exists in `byKey`); only the
@@ -995,7 +1026,7 @@ export function Attendance({ onNavigate }: Props = {}) {
         // future day is never absent yet.
         const noPunch = !row.morningIn && !row.morningOut && !row.noonIn && !row.noonOut
           && !row.checkIn && !row.checkOut;
-        if (rec && noPunch && !leave && row.status !== 'leave' && row.status !== 'exception'
+        if (rec && noPunch && !leave && !outside && row.status !== 'leave' && row.status !== 'exception'
             && !isWeekend(day) && !holidayDates.has(day)) {
           const pending = day > todayStr
             || (day === todayStr && !(generalSettings.autoMarkAbsent && deadlineReachedToday));
@@ -1508,13 +1539,18 @@ export function Attendance({ onNavigate }: Props = {}) {
           if (leaveIsException) presentCount++;
           return;
         }
+        // v-attendance-start — before attendance starts (official date,
+        // else first check-in; the join date on an older API) nothing is
+        // absent, late or missing: a punched day is just present.
+        if (beforeAttendanceStart(emp, dateStr)) {
+          if (record && !noPunch(record)) { empRecords[dateStr] = 'present'; presentCount++; }
+          return;
+        }
         if (!record || (noPunch(record) && record.status !== 'leave' && record.status !== 'exception')) {
-          // Before the employee joined, or on a day not due yet, there
-          // is nothing to count. Employees exempt from attendance
-          // (attendanceYn = false) are never auto-absent — the Daily
-          // roster leaves them out too.
-          if (!absentDue(dateStr) || emp.attendanceYn === false
-              || (emp.joinDate && dateStr < emp.joinDate.slice(0, 10))) {
+          // On a day not due yet there is nothing to count. Employees
+          // exempt from attendance (attendanceYn = false) are never
+          // auto-absent — the Daily roster leaves them out too.
+          if (!absentDue(dateStr) || emp.attendanceYn === false) {
             if (record) empRecords[dateStr] = record.status;
             return;
           }

@@ -109,6 +109,12 @@ export interface Employee {
   position: string;
   department: string;
   joinDate: string;
+  /** v-attendance-start — day attendance starts counting (see api/employees.ts). */
+  attendanceStartDate?: string | null;
+  /** V457 — official attendance start date set by HR. */
+  officialAttendanceStartDate?: string | null;
+  /** First day with a check-in. */
+  firstCheckInDate?: string | null;
   status: EmployeeStatus;
   contactNumber: string;
   baseSalary: number;

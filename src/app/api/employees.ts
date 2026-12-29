@@ -73,6 +73,14 @@ export interface Employee {
   attendanceExceptionEndDate?: string | null;
   /** V51 — free-form note explaining why the employee is on Exception. */
   attendanceExceptionRemark?: string | null;
+  /** V457 — official attendance start date set by HR, or null. */
+  officialAttendanceStartDate?: string | null;
+  /** First day with a check-in, or null. */
+  firstCheckInDate?: string | null;
+  /** The day attendance starts counting: the official date when set, else
+   *  the first check-in; null = not started. Days before it have no
+   *  absent / late / missing punch. */
+  attendanceStartDate?: string | null;
   /** Fixed Position Allowance — NOT NULL DEFAULT 0 since V43. */
   positionAllowance?: number;
   /** Fixed Evaluation Allowance — NOT NULL DEFAULT 0 since V43. */
@@ -153,6 +161,32 @@ export interface UpdateSelfRequest {
   placeOfBirth?: string | null;
   contactNumber?: string | null;
   currentAddress?: string | null;
+}
+
+/** v-attendance-start — one change of the official attendance start date. */
+export interface AttendanceStartChange {
+  id: string;
+  previousStartDate: string | null;
+  newStartDate: string | null;
+  changedBy: string | null;
+  changedByName: string | null;
+  changeReason: string | null;
+  createdAt: string;
+}
+
+/** Set (date) or clear (null) the official attendance start date. Admin,
+ *  Manager, or full permission on Employees. */
+export async function setAttendanceStart(id: string, date: string | null, reason: string): Promise<Employee> {
+  return apiJson<Employee>(`/api/v1/employees/${id}/attendance-start`, { method: 'PUT', json: { date, reason } });
+}
+
+/** The same official date for many employees at once. */
+export async function setAttendanceStartBulk(employeeIds: string[], date: string | null, reason: string): Promise<{ updated: number }> {
+  return apiJson<{ updated: number }>('/api/v1/employees/attendance-start', { method: 'PUT', json: { employeeIds, date, reason } });
+}
+
+export async function attendanceStartHistory(id: string): Promise<AttendanceStartChange[]> {
+  return apiJson<AttendanceStartChange[]>(`/api/v1/employees/${id}/attendance-start/history`);
 }
 
 export async function updateMe(req: UpdateSelfRequest): Promise<Employee> {

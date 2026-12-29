@@ -67,6 +67,7 @@ import { AllDocumentsTab } from './AllDocumentsTab';
 import { EmployeeRecordsTab } from './EmployeeRecordsTab';
 import { EmployeeRecordsPanel } from '../common/EmployeeRecords';
 import { EmployeeIdCardDialog } from '../common/EmployeeIdCardDialog';
+import { AttendanceStartField } from '../common/AttendanceStartDialog';
 import { useProfileImage } from '../../hooks/useProfileImage';
 import { invalidateProfileImage, markProfileImageUploaded } from '../../api/profileImageCache';
 import { EXT_CHIP_CLASS, chipLabelOf, extOf, familyOf } from './documentExtension';
@@ -480,6 +481,9 @@ function adaptApiEmployee(e: employeesApi.Employee): Employee {
     position: e.position,
     department: e.departmentId ?? '-',
     joinDate: e.joinDate,
+    officialAttendanceStartDate: e.officialAttendanceStartDate,
+    firstCheckInDate: e.firstCheckInDate,
+    attendanceStartDate: e.attendanceStartDate,
     status: (e.status === 'active' ? 'active' : 'inactive') as Employee['status'],
     contactNumber: e.contactNumber ?? '',
     baseSalary: e.baseSalary,
@@ -614,6 +618,9 @@ export function Employees() {
   // separately so individual buttons (Edit, Delete, Bulk Upload) can gate
   // independently per the matrix the admin configured.
   const { canView, canCreate, canUpdate, canDelete } = useAuth();
+  // v-attendance-start — Admin, Manager, or full permission on Employees.
+  const canSetAttendanceStart = isAdmin || isManager
+    || (canView('employees') && canCreate('employees') && canUpdate('employees') && canDelete('employees'));
   const canCreateEmp = canCreate('employees');
   const canUpdateEmp = canUpdate('employees');
   const canCreateContract = canCreate('contracts');
@@ -2799,6 +2806,27 @@ export function Employees() {
                       <FieldRow label="Experience" isEditing={false}>
                         <p>{calculateExperience(selectedEmployee.joinDate)}</p>
                       </FieldRow>
+                      {/* v-attendance-start — when attendance starts counting. */}
+                      {selectedEmployee.attendanceStartDate !== undefined && (
+                        <FieldRow label="Attendance Starts" isEditing={false}>
+                          <AttendanceStartField
+                            employee={selectedEmployee}
+                            canSet={canSetAttendanceStart}
+                            onSaved={updated => {
+                              const patch = {
+                                officialAttendanceStartDate: updated.officialAttendanceStartDate,
+                                firstCheckInDate: updated.firstCheckInDate,
+                                attendanceStartDate: updated.attendanceStartDate,
+                              };
+                              setSelectedEmployee(prev => prev ? { ...prev, ...patch } : prev);
+                              // An open edit form keeps its own copy; its Save
+                              // writes that copy back, so patch it as well.
+                              setEditedEmployee(prev => prev ? { ...prev, ...patch } : prev);
+                              setEmployees(prev => prev.map(e => e.id === selectedEmployee.id ? { ...e, ...patch } : e));
+                            }}
+                          />
+                        </FieldRow>
+                      )}
                       <FieldRow label="Salary Currency" isEditing={isEditing}>
                         {isEditing && editedEmployee ? (
                           <DropdownSelect
