@@ -63,7 +63,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import {
   Users, UserPlus, Edit, Trash2, Shield, UserCheck, UserX, Key, Lock,
-  Save, AlertTriangle, ChevronsUpDown, Check, Info, Mail, KeyRound, RotateCcw, Link2, Link2Off,
+  Save, AlertTriangle, ChevronsUpDown, Check, Info, Mail, KeyRound, RotateCcw, Link2, Link2Off, Search,
 } from 'lucide-react';
 // v-user-invites — invite links and the Telegram sign-in column.
 import * as invitesApi from '../../api/invites';
@@ -1362,7 +1362,20 @@ export function UserManagement() {
     }
   };
 
-  const usersPagination = usePagination(users, 10);
+  // Users tab search: name, user ID / email, linked employee, department
+  // or role, any part, case ignored.
+  const [userSearch, setUserSearch] = useState('');
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(u => {
+      const emp = employees.find(e => e.id === u.employeeId || (e as Employee).apiId === u.employeeId);
+      const role = roles.find(x => x.key === u.role);
+      return [u.name, u.username, u.email, emp?.name, emp?.id, deptName(u.departmentId), role?.name, u.role]
+        .some(v => !!v && String(v).toLowerCase().includes(q));
+    });
+  }, [users, employees, roles, userSearch, deptName]);
+  const usersPagination = usePagination(filteredUsers, 10);
 
   const getRoleBadge = (role: User['role']) => {
     const def = roles.find(r => r.key === role) || BUILT_IN_ROLES[2];
@@ -2128,6 +2141,23 @@ export function UserManagement() {
               </div>
             </CardHeader>
             <CardContent>
+              <div className="filter-strip mb-3">
+                <div className="relative">
+                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
+                  <Input
+                    value={userSearch}
+                    onChange={e => setUserSearch(e.target.value)}
+                    placeholder="Search name, user ID, employee, department, role…"
+                    aria-label="Search users"
+                    className="h-9 pl-7 w-72 text-sm"
+                  />
+                </div>
+                {userSearch && (
+                  <Button size="sm" variant="ghost" className="h-9 shrink-0" onClick={() => setUserSearch('')}>
+                    Clear
+                  </Button>
+                )}
+              </div>
               <ListTable>
                 <TableHeader>
                   <TableRow>
@@ -2149,7 +2179,7 @@ export function UserManagement() {
                       ? <TableBodySkeletonRows rows={6} columns={tgCols} />
                       : usersError
                         ? <ListError message={usersError} onRetry={() => void loadUsers()} colSpan={tgCols} />
-                        : <ListEmpty noun="users" colSpan={tgCols} />
+                        : <ListEmpty noun="users" filtered={!!userSearch.trim()} colSpan={tgCols} />
                   )}
                   {usersPagination.paginatedItems.map((user) => {
                     const employee = employees.find(
