@@ -176,9 +176,16 @@ const INSTALL_GROUPS: Array<{ label: string; modules: Array<{ key: string; label
     { key: 'stock_count', label: 'Stock Count' },
     { key: 'consignment', label: 'Consignment' },
   ] },
+  { label: 'Fixed Assets', modules: [
+    { key: 'fixed_asset',        label: 'Assets' },
+    { key: 'asset_depreciation', label: 'Depreciation' },
+  ] },
   { label: 'Cash Flow', modules: [
     { key: 'transaction', label: 'Transactions' },
     { key: 'cashadvance', label: 'Cash Advance' },
+  ] },
+  { label: 'E-Filing', modules: [
+    { key: 'efiling',            label: 'GDT Journals' },
   ] },
   { label: 'Reports', modules: [
     { key: 'attendance-report', label: 'Attendance Report' },

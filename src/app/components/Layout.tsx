@@ -125,7 +125,9 @@ export function Layout({ children, currentView, onViewChange }: LayoutProps) {
    *  business module (Attendance Settings + Attendance, etc.). */
   const isLeafVisible = (l: typeof NAV_LEAVES[number]) =>
     !l.hideFromSidebar
-    && canView(l.module)
+    // `permission` where a leaf's view gate is not its install key
+    // (Expense: installed as `expenses`, authorized as `receipt`).
+    && canView(l.permission ?? l.module)
     && isModuleAvailable(l.module)
     && (l.requireAlso ?? []).every(m => canView(m) && isModuleAvailable(m))
     && (l.requireFeature !== 'has-active-agency' || hasActiveAgency());

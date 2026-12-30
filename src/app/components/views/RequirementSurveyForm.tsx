@@ -18,7 +18,7 @@ import {
   FileMinus,
   Package, History, ClipboardEdit, ClipboardCheck,
   ArrowLeftRight, Banknote,
-  BarChart3,
+  BarChart3, Landmark, FileSpreadsheet,
   type LucideIcon,
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
@@ -129,6 +129,14 @@ const APP_GROUPS: {
       { code: 'movement',   label: 'Stock Movements',   icon: History,       tone: T_BLUE   },
       { code: 'adjustment', label: 'Stock Adjustments', icon: ClipboardEdit, tone: T_AMBER  },
       { code: 'stock_count', label: 'Stock Counts',     icon: ClipboardCheck, tone: T_TEAL  },
+      { code: 'fixed_asset', label: 'Fixed Assets',     icon: Landmark,       tone: T_TEAL  },
+    ],
+  },
+  {
+    section: 'E-Filing',
+    hint: 'Cambodia GDT monthly journals, built from invoices and bills.',
+    apps: [
+      { code: 'efiling', label: 'GDT Journals', icon: FileSpreadsheet, tone: T_INDIGO },
     ],
   },
   {

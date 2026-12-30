@@ -911,7 +911,7 @@ function CashAdvanceDetailDialog({
         </DialogHeader>
 
         {/* Money summary — shared StatCard tiles. */}
-        <div className="stat-strip">
+        <div className="stat-strip stat-cols-3">
           <StatCard
             label="Advance" icon={Banknote} tone="blue"
             value={fmtMoney(Number(advance.advanceAmount), advance.currency)}

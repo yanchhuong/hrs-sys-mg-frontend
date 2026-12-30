@@ -28,6 +28,7 @@ import {
   GraduationCap, FileSpreadsheet, Percent,
   CreditCard, Home, Ticket, ArrowDownLeft,
   UserSquare2, Activity,
+  Landmark, TrendingDown, Stamp,
   type LucideIcon,
 } from 'lucide-react';
 import { lazyWithReload } from '../utils/lazyWithReload';
@@ -105,10 +106,15 @@ const Appointments           = lazyView(() => import('../components/views/Appoin
 const StockAdjustments       = lazyView(() => import('../components/views/StockAdjustments'),       'StockAdjustments');
 const StockCounts            = lazyView(() => import('../components/views/StockCounts'),            'StockCounts');
 const Consignment            = lazyView(() => import('../components/views/Consignment'),            'Consignment');
+const FixedAssets            = lazyView(() => import('../components/views/FixedAssets'),            'FixedAssets');
+const AssetDepreciation      = lazyView(() => import('../components/views/AssetDepreciation'),      'AssetDepreciation');
 const Announcements          = lazyView(() => import('../components/views/Announcements'),          'Announcements');
 const SaleLedger             = lazyView(() => import('../components/views/LedgerReport'),           'SaleLedger');
 const PurchaseLedger         = lazyView(() => import('../components/views/LedgerReport'),           'PurchaseLedger');
 const ProfitLossReport       = lazyView(() => import('../components/views/ProfitLossReport'),       'ProfitLossReport');
+const AssetReports           = lazyView(() => import('../components/views/AssetReports'),           'AssetReports');
+const EFilingJournal         = lazyView(() => import('../components/views/EFilingJournal'),         'EFilingJournal');
+const EFilingHistory         = lazyView(() => import('../components/views/EFilingHistory'),         'EFilingHistory');
 // Offices + QrDisplay are no longer registered as standalone leaves.
 // Both are reached through popups on the Attendance page:
 //   • Offices  → the gear-icon "Manage Offices" dialog
@@ -123,6 +129,15 @@ export interface NavLeaf {
   icon: LucideIcon;
   /** Permission module key (matches backend `role_permissions.module`). */
   module: string;
+  /** Optional: the key the VIEW permission is read from, when it is
+   *  not {@link #module}. Exactly one leaf needs this today —
+   *  Expense is installed as `expenses` (V201 dropped `receipt`
+   *  from module_assignments) but its API authorizes on `receipt`,
+   *  which is also the key the Permission Matrix row writes. Without
+   *  the split the matrix's Expense checkboxes had no effect on
+   *  whether the menu item appeared. `module` stays the install
+   *  gate; this is the permission gate. */
+  permission?: string;
   component: ComponentType;
   /** Optional group id — leaves with the same group are nested in the sidebar. */
   group?: string;
@@ -165,6 +180,10 @@ export const NAV_GROUPS: NavGroup[] = [
   { id: 'receivables-group', labelKey: 'nav.receivables', icon: CreditCard },
   { id: 'purchases',      labelKey: 'nav.purchases',     icon: ShoppingBag },
   { id: 'stock-group',    labelKey: 'nav.stock',         icon: Boxes },
+  // v-fixed-assets — company property, its own group rather than a
+  // Stock leaf: an asset is not inventory and the two must not read
+  // as variations of the same list.
+  { id: 'assets-group',   labelKey: 'nav.assets',        icon: Landmark },
   { id: 'cashflow-group', labelKey: 'nav.cashflow',      icon: Wallet },
   // Healthcare — Hospital Business Base (V181). All leaves gate on
   // their own module keys; when a tenant hasn't enabled any of them
@@ -179,6 +198,12 @@ export const NAV_GROUPS: NavGroup[] = [
   // tenant doesn't have any of the three modules enabled; same
   // collapsed-when-empty behaviour as the other vertical groups above.
   { id: 'library-group',   labelKey: 'nav.library',      icon: UserSquare2 },
+  // v-efiling-journals — Cambodia GDT filing. Its own group rather
+  // than a Reports leaf: a report is something you read, and these
+  // produce a document you submit to a tax authority and then have to
+  // live with. Auto-hides when the tenant has not installed efiling,
+  // like the other single-module groups.
+  { id: 'efiling-group',  labelKey: 'nav.efiling',       icon: Stamp },
   { id: 'reports-group',  labelKey: 'nav.reports',       icon: BarChart3 },
   { id: 'settings-group', labelKey: 'nav.setting',       icon: Settings },
 ];
@@ -266,7 +291,7 @@ export const NAV_LEAVES: NavLeaf[] = [
   // Expense page is now gated by the parent 'expenses' module only.
   // Using 'receipt' here would leave the nav item hidden even after
   // a tenant installs the Expense app from the marketplace.
-  { id: 'receipts',          labelKey: 'nav.receipts',               icon: FileText,        module: 'expenses',           component: Receipts,                 group: 'purchases' },
+  { id: 'receipts',          labelKey: 'nav.receipts',               icon: FileText,        module: 'expenses',           permission: 'receipt', component: Receipts,     group: 'purchases' },
 
   { id: 'items',             labelKey: 'nav.items',                  icon: Package,         module: 'stock',              component: Items,                    group: 'stock-group' },
   { id: 'stock-movement',    labelKey: 'nav.stock.movement',         icon: History,         module: 'movement',           component: StockMovements,           group: 'stock-group' },
@@ -275,6 +300,8 @@ export const NAV_LEAVES: NavLeaf[] = [
   // Adjustment because that is the order of the work: you count, then
   // approving the count produces the adjustment.
   { id: 'stock-count',       labelKey: 'nav.stock.count',            icon: ClipboardCheck,  module: 'stock_count',        component: StockCounts,              group: 'stock-group' },
+  { id: 'fixed-assets',      labelKey: 'nav.assets.register',        icon: Landmark,        module: 'fixed_asset',        component: FixedAssets,              group: 'assets-group' },
+  { id: 'asset-depreciation', labelKey: 'nav.assets.depreciation',   icon: TrendingDown,    module: 'asset_depreciation', component: AssetDepreciation,        group: 'assets-group' },
   { id: 'transactions',      labelKey: 'nav.cashflow.transactions',  icon: ArrowLeftRight,  module: 'transaction',        component: Transactions,             group: 'cashflow-group' },
   { id: 'cash-advances',     labelKey: 'nav.cashflow.advance',       icon: Banknote,        module: 'cashadvance',        component: CashAdvances,             group: 'cashflow-group' },
   // Hospital Business Base leaves (V181 / v-hospital-fe +
@@ -364,6 +391,16 @@ export const NAV_LEAVES: NavLeaf[] = [
   // requireAlso dropped: the endpoint's OR clause accepts the
   // profit-loss key on its own (no need to also have invoice + bill).
   { id: 'profit-loss',       labelKey: 'nav.reports.profit_loss',     icon: TrendingUp,      module: 'profit-loss',        component: ProfitLossReport, group: 'reports-group' },
+  { id: 'asset-reports',     labelKey: 'nav.reports.assets',          icon: Landmark,        module: 'fixed_asset',        component: AssetReports,     group: 'reports-group' },
+
+  // v-efiling-journals / v-efiling-wht-salary — one component serves
+  // all four sheets; they differ only in which documents they read
+  // and which legend applies, so initialView picks the category.
+  { id: 'efiling-sales',     labelKey: 'nav.efiling.sales',           icon: ReceiptText,     module: 'efiling',            component: EFilingJournal,   group: 'efiling-group', initialView: 'sales_journal' },
+  { id: 'efiling-purchase',  labelKey: 'nav.efiling.purchase',        icon: ShoppingBag,     module: 'efiling',            component: EFilingJournal,   group: 'efiling-group', initialView: 'purchase_journal' },
+  { id: 'efiling-wht',       labelKey: 'nav.efiling.withholding',     icon: Percent,         module: 'efiling',            component: EFilingJournal,   group: 'efiling-group', initialView: 'withholding_journal' },
+  { id: 'efiling-salary',    labelKey: 'nav.efiling.salary',          icon: Banknote,        module: 'efiling',            component: EFilingJournal,   group: 'efiling-group', initialView: 'salary_journal' },
+  { id: 'efiling-history',   labelKey: 'nav.efiling.history',         icon: History,         module: 'efiling',            component: EFilingHistory,   group: 'efiling-group' },
 
   { id: 'settings',           labelKey: 'nav.setting.general',       icon: Settings,        module: 'settings',        component: SettingsView,            group: 'settings-group' },
   // Attendance / Employee Settings only make sense when the role

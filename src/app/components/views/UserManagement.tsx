@@ -134,6 +134,13 @@ interface ModuleDef {
    *  instead of checkbox columns, so the matrix is a complete map
    *  of the sidebar without introducing redundant permission rows. */
   inheritsFromLabel?: string;
+  /** The sidebar items this one checkbox row opens, named. Use it
+   *  when a single permission gates several menu leaves (E-Filing's
+   *  five journals): the alternative was one informational row per
+   *  leaf, which repeated the module's own name on every line and
+   *  made a one-permission module look like six. Names only — the
+   *  row they hang off is the thing being granted. */
+  covers?: readonly string[];
 }
 // Matrix order mirrors the sidebar (nav.ts NAV_GROUPS + NAV_LEAVES)
 // so admins reading rows top-to-bottom see the same shape they see
@@ -144,7 +151,7 @@ interface ModuleDef {
 // its sub-tabs underneath, same as the other parents.
 const MODULES: ModuleDef[] = [
   { key: 'dashboard',         label: 'Dashboard',         description: 'Home overview and widgets' },
-  { key: 'employees',         label: 'Employees',         description: 'Employee master data' },
+  { key: 'employees',         label: 'Employee',         description: 'Employee master data' },
   { key: 'employee_records',  label: 'Employee Records',  description: 'Accident, club, promotion, welfare and ceremony records. Update rights also see accident medical details.', parent: 'employees' },
   { key: 'announcements',     label: 'Announcements',     description: 'Company-wide bulletins published to Telegram + dashboard' },
 
@@ -228,6 +235,15 @@ const MODULES: ModuleDef[] = [
   // start a count AND approve it (posts the adjustments), so only
   // grant Create to roles trusted to move stock.
   { key: 'stock_count',       label: 'Stock Count',       description: 'Physical counts. Update = count & submit; Create = start & approve (posts adjustments)', parent: 'stock-group' },
+  // v-fixed-assets — Fixed Assets is its own sidebar group with the
+  // register, the category list and the depreciation ledger.
+  // Delete on fixed_asset is the DISPOSAL gate, not
+  // just row removal: disposing of company property is the one
+  // irreversible act here. Depreciation is split off so posting to
+  // the books stays an accounting permission.
+  { key: 'assets-group',      label: 'Fixed Assets',      description: '',                                                            header: true },
+  { key: 'fixed_asset',       label: 'Assets',      description: 'Assets, categories, assignment & transfer, maintenance. Delete = dispose of an asset',     parent: 'assets-group' },
+  { key: 'asset_depreciation', label: 'Depreciation',     description: 'Post a monthly period to the books; Update = reverse a posted entry',                  parent: 'assets-group' },
 
   // Cash Flow group (V155 / V156). One leaf for now — Transactions
   // is the unified ledger; Cash Advance + Internal Transfer ship in
@@ -235,14 +251,6 @@ const MODULES: ModuleDef[] = [
   { key: 'cashflow-group',    label: 'Cash Flow',         description: '',                                                            header: true },
   { key: 'transaction',       label: 'Transactions',      description: 'Unified ledger of every cash movement (in + out)',            parent: 'cashflow-group' },
   { key: 'cashadvance',       label: 'Cash Advance',      description: 'Employee advances + expense receipts + settlement',            parent: 'cashflow-group' },
-
-  // Approval — top-level sidebar leaf (nav.ts:175). V172/V173 seeded
-  // the module + default role permissions; this row makes the matrix
-  // reflect that so admins can tune per-role access without SQL.
-  // "create" and "delete" are backend no-ops (chains are spawned by
-  // the source doc — Quotation / Bill / etc — never by the inbox
-  // itself), but the columns render for shape consistency.
-  { key: 'approval',          label: 'Approval',          description: 'Unified approval inbox for Cash Advance / Quotation / Voucher / Bill / Receipt / Payroll chains' },
 
   // Healthcare Business Base (V181 / v-hospital-*). Patients =
   // Customer lens filtered to kind='patient' — shares the
@@ -259,8 +267,8 @@ const MODULES: ModuleDef[] = [
   // kind='student' — shares 'enrollment' gate with Enrollments;
   // inherit-row is a UI hint that both are one permission.
   { key: 'education-group',   label: 'Education',         description: '',                                                                            header: true },
-  { key: 'students-visible',  label: 'Students',          description: 'Student roster (Customer lens with kind=student)',                            parent: 'education-group', inheritsFromLabel: 'Enrollment' },
-  { key: 'enrollment',        label: 'Enrollment',        description: 'Student ↔ Course Schedule link + tuition invoice conversion',                 parent: 'education-group' },
+  { key: 'students-visible',  label: 'Students',          description: 'Student roster (Customer lens with kind=student)',                            parent: 'education-group', inheritsFromLabel: 'Enrollments' },
+  { key: 'enrollment',        label: 'Enrollments',        description: 'Student ↔ Course Schedule link + tuition invoice conversion',                 parent: 'education-group' },
   { key: 'class-attendance',  label: 'Attendance',        description: 'Per-session student attendance grid — the teacher\'s daily workspace',       parent: 'education-group' },
 
   // Membership Business Base (V-library-membership). Rows mirror the
@@ -282,6 +290,14 @@ const MODULES: ModuleDef[] = [
   { key: 'book',              label: 'Payment History',   description: 'Membership invoices + receipts, and the book catalog behind the Activity picker', parent: 'library-group' },
   { key: 'reading',           label: 'Activity',          description: 'Member activities — reading, meeting, conference, other',                       parent: 'library-group' },
 
+  // Approval — top-level sidebar leaf (nav.ts:175). V172/V173 seeded
+  // the module + default role permissions; this row makes the matrix
+  // reflect that so admins can tune per-role access without SQL.
+  // "create" and "delete" are backend no-ops (chains are spawned by
+  // the source doc — Quotation / Bill / etc — never by the inbox
+  // itself), but the columns render for shape consistency.
+  { key: 'approval',          label: 'Approval',          description: 'Unified approval inbox for Cash Advance / Quotation / Voucher / Bill / Receipt / Payroll chains' },
+
   // v-reports-header-only — the Reports row is a section header,
   // matching the sidebar's REPORTS group. Its children (Attendance
   // Report / Payroll Report / Compliance / Sale Ledger / Purchase
@@ -301,6 +317,30 @@ const MODULES: ModuleDef[] = [
   { key: 'sale-ledger',       label: 'Sale Ledger',       description: 'Customer-side invoice ledger',                                parent: 'reports' },
   { key: 'purchase-ledger',   label: 'Purchase Ledger',   description: 'Vendor-side bill ledger',                                     parent: 'reports' },
   { key: 'profit-loss',       label: 'Profit & Loss',     description: 'Sale income minus Purchase expense',                          parent: 'reports' },
+  // Asset Reports is a Reports leaf that runs on the Fixed Assets
+  // gate — one permission, two places in the sidebar.
+  { key: 'asset-reports',     label: 'Asset Reports',     description: 'Register, depreciation schedule and disposals, read from Fixed Assets', parent: 'reports', inheritsFromLabel: 'Assets' },
+
+  // v-efiling-journals / v-efiling-wht-salary — Cambodia GDT filing.
+  // ONE key covers all five sidebar leaves: they are five views of
+  // the same documents, and a role that may generate a sales journal
+  // has no reason to be barred from the purchase one.
+  //
+  // v-matrix-one-row-per-gate — ONE row, and the five screens named
+  // on it. This was a group header + a gate row + five inherit rows,
+  // which printed the word "E-Filing" seven times to describe one
+  // checkbox: the header and the row carried the same name, and each
+  // leaf repeated it again in its "Inherits from" badge. The matrix
+  // is a list of permissions, not a second copy of the menu — so the
+  // row says what it opens instead of being spelled out as rows that
+  // can never be ticked. See `covers` on ModuleDef.
+  //
+  // Update is the mark-as-filed gate, which is a statement about the
+  // outside world rather than an edit of the numbers. There is no
+  // delete: a generated report is evidence of what was declared, and
+  // superseding it is what amendment is for.
+  { key: 'efiling',           label: 'E-Filing',          description: 'Generate the four GDT journals and the filing history. Update = record one as filed with GDT',
+    covers: ['Sale', 'Purchase', 'Withholding', 'Salary', 'History'] },
 
   // Settings group — matrix rows mirror the sidebar leaves 1:1 so the
   // admin reading this section sees the same names they navigate to.
@@ -317,7 +357,7 @@ const MODULES: ModuleDef[] = [
   // row for it would be dead configuration. The `telegram` module
   // gate itself still exists on the BE for the register-bot endpoints;
   // admin roles inherit it via HIDDEN_MODULES_FOR_ADMIN_SEED below.
-  { key: 'settings-group',      label: 'Settings',           description: '',                                                            header: true },
+  { key: 'settings-group',      label: 'Setting',           description: '',                                                            header: true },
   { key: 'settings',            label: 'General Settings',   description: 'System and policy settings',                                  parent: 'settings-group' },
   { key: 'attendance-settings', label: 'Attendance Settings',description: 'Punch clock / geofence / late-grace policy',                  parent: 'settings-group', inheritsFromLabel: 'General Settings' },
   { key: 'employee-settings',   label: 'Employee Settings',  description: 'Employee master-data defaults + onboarding fields',           parent: 'settings-group', inheritsFromLabel: 'General Settings' },
@@ -347,6 +387,9 @@ const INHERIT_PARENT_KEY: Record<string, string> = {
   'attendance-settings': 'settings',
   'employee-settings':   'settings',
   'payroll-categories':  'settings',
+  // Asset Reports is the Fixed Assets gate seen from the Reports
+  // group; the five E-Filing leaves are one gate seen five times.
+  'asset-reports':    'fixed_asset',
 };
 
 /** v-perm-settings-tabs — the business module each Settings sub-tab
@@ -775,6 +818,15 @@ export function UserManagement() {
       'attendance-settings',
       'employee-settings',
       'payroll-categories',
+      // Every other sidebar leaf that runs on a sibling's gate.
+      // Hiding these made the matrix disagree with the menu —
+      // Asset Reports, Patients and Students were all reachable from
+      // the sidebar with no row to explain them. E-Filing's five
+      // journals are named on the E-Filing row itself instead
+      // (ModuleDef.covers), because they share its one permission.
+      'patients-visible',
+      'students-visible',
+      'asset-reports',
     ]);
     const kept = MODULES.filter(m => {
       // Headers always survive pass 1 — pruned in pass 2 if orphaned.
@@ -791,20 +843,13 @@ export function UserManagement() {
       }
       return installed(INSTALL_KEY[m.key] ?? m.key);
     });
-    // Second pass: drop a header if the next non-header before another
-    // header is missing — i.e. no children survived the install filter.
-    const result: ModuleDef[] = [];
-    for (let i = 0; i < kept.length; i++) {
-      const cur = kept[i];
-      if (!cur.header) { result.push(cur); continue; }
-      let hasChild = false;
-      for (let j = i + 1; j < kept.length; j++) {
-        if (kept[j].header) break;
-        hasChild = true;
-        break;
-      }
-      if (hasChild) result.push(cur);
-    }
+    // Second pass: drop a header whose children all failed the install
+    // filter. Matched on `parent`, not on "the next row that isn't a
+    // header" — a top-level row such as Approval sits between two
+    // groups, and position alone made it look like a child, which kept
+    // an empty Membership header on screen.
+    const result: ModuleDef[] = kept.filter(m =>
+      !m.header || kept.some(c => c.parent === m.key));
     return result;
   }, [isModuleAvailable, isModuleEnabled]);
 
@@ -1755,9 +1800,9 @@ export function UserManagement() {
       </div>
 
       {loading && users.length === 0 ? (
-        <StatCardsSkeleton cards={4} className="stat-strip" />
+        <StatCardsSkeleton cards={4} className="stat-strip stat-cols-4" />
       ) : (
-        <div className="stat-strip">
+        <div className="stat-strip stat-cols-4">
           <StatCard label="Total Users" hint="System accounts" value={users.length} icon={Users} tone="blue" />
           <StatCard label="Active Users" hint="Currently active" value={users.filter(u => u.isActive).length} icon={UserCheck} tone="green" />
           <StatCard label="Administrators" hint="Admin accounts" value={users.filter(u => u.role === 'admin').length} icon={Shield} tone="red" />
@@ -2876,10 +2921,22 @@ const ModuleRow = memo(function ModuleRow({
                 <TooltipContent side="right" className="max-w-xs text-xs leading-relaxed">
                   <strong>{mod.label}</strong>
                   {mod.description ? ` — ${mod.description}` : ''}
+                  {mod.covers?.length
+                    ? ` — opens ${mod.covers.join(', ')}`
+                    : ''}
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
           </p>
+          {/* The menu items this one checkbox opens, named on the row
+              instead of repeated as rows of their own. Normal weight
+              and muted: they are a description of the grant above, not
+              five more things to grant. */}
+          {mod.covers?.length ? (
+            <p className="text-[11px] text-gray-400 font-normal mt-0.5">
+              {mod.covers.join(' · ')}
+            </p>
+          ) : null}
         </div>
       </TableCell>
       {nonAdminRoles.map(role => {

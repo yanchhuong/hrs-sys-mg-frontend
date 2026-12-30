@@ -38,6 +38,12 @@ const COLUMN_MAP: Record<string, keyof Employee> = {
   'Current Address': 'currentAddress',
   'Address': 'currentAddress',
   'NFF No': 'nffNo',
+  // The header the template has written since 2026-12-30. 'TID' stays
+  // an alias for every roster exported before that: the column holds
+  // the national ID or passport number, and the old name only ever
+  // described it wrongly.
+  'ID Number': 'tid',
+  'ID No': 'tid',
   'TID': 'tid',
   // ID document type (V352). 'nationalityType' is the source of truth and
   // the only one of the three ID columns a sheet may carry: 'tidType' is
@@ -347,7 +353,7 @@ export function parseEmployeesExcel(
 const EXPORT_HEADERS = [
   'Employee ID', 'Name', 'Khmer Name', 'Email', 'Position', 'Department',
   'Join Date', 'Base Salary', 'Gender', 'Date of Birth', 'Contact Number',
-  'Place of Birth', 'Current Address', 'NFF No', 'ID Type', 'TID', 'Visa Expire',
+  'Place of Birth', 'Current Address', 'NFF No', 'ID Type', 'ID Number', 'Visa Expire',
   'Contract Expire',
   'Bank Name', 'Account Number',
   'Manager 1 ID',
@@ -359,7 +365,7 @@ export function downloadEmployeeTemplate() {
     const example = [
       'EMP128', 'Dara Sok', 'តារា សុខ', 'dara@company.com', 'Junior Developer', 'Engineering',
       '2026-04-22', 2800, 'male', '1996-03-14', '+855-12-345-678',
-      // The TID cell is the bare number: the prefix is rendered from ID
+      // The ID Number cell is the bare number: the prefix is rendered from ID
       // Type ("National ID 000128"), so a 'TID000128' example teaches HR to
       // bake it in and the roster prints it twice. Visa Expire is blank
       // because this example row is a National ID holder.

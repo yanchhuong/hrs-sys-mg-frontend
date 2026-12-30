@@ -1786,7 +1786,7 @@ export function Employees() {
                 <TableHead>Experience</TableHead>
                 <TableHead>Contact</TableHead>
                 <TableHead>NSSF No</TableHead>
-                <TableHead>TID</TableHead>
+                <TableHead>ID Number</TableHead>
                 <TableHead>Visa Expire</TableHead>
                 <TableHead>Contract Expire</TableHead>
                 <TableHead>Status</TableHead>
@@ -2006,9 +2006,20 @@ export function Employees() {
                     {/* Prefix derives from nationalityType rather than the
                         stored tidType: legacy rows can still carry a
                         tidType that contradicts it, and the drawer now
-                        labels this employee from nationalityType alone. */}
+                        labels this employee from nationalityType alone.
+
+                        It prints the LABEL, not the stored shorthand.
+                        tidTypeFor() answers 'TID' / 'PA', so this cell
+                        read "TID 012345678" beside a drawer reading
+                        "National ID 012345678" — two names for one
+                        number, and the wrong one on the column that
+                        holds a national ID or a passport. Unclassified
+                        shows the bare number rather than asserting a
+                        document type, as the drawer does. */}
                     {employee.tid
-                      ? `${tidTypeFor(employee.nationalityType)} ${employee.tid}`
+                      ? (employee.nationalityType
+                          ? `${idTypeLabel(employee.nationalityType)} ${employee.tid}`
+                          : employee.tid)
                       : '-'}
                   </TableCell>
                   <TableCell>
@@ -2473,11 +2484,18 @@ export function Employees() {
                           "ID Type" row edited nationalityType while the
                           TID row edited tidType, so HR could save
                           "National ID" and "PA" on the same employee.
-                          The type select now lives inside the TID row
-                          and writes both fields in a single setState,
+                          The type select now lives inside the ID Number
+                          row and writes both fields in a single setState,
                           so they can never be observed out of step.
-                          Order: TID → Visa Expire (Passport only). */}
-                      <FieldRow label="TID" isEditing={isEditing}>
+                          Order: ID Number -> Visa Expire (Passport only).
+
+                          The row was labelled "TID" until 2026-12-30, a
+                          V301-era name for a tax id this column never
+                          holds: since V352 the number is the national ID
+                          or passport printed on the document, which is
+                          what the value beside the label already said
+                          ("National ID 012345678"). */}
+                      <FieldRow label="ID Number" isEditing={isEditing}>
                         {isEditing && editedEmployee ? (
                           <div className="flex items-center gap-1.5">
                             {/* An unclassified row (nationality_type NULL)

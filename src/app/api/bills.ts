@@ -33,7 +33,24 @@ export interface BillItem {
   unitPrice: number;
   lineTotal: number;
   sortOrder: number;
+  /** v-bill-asset-lines — where this line landed. */
+  destination?: BillLineDestination | null;
 }
+
+/** v-bill-asset-lines — what a purchase line becomes.
+ *
+ *  'inventory' adds stock (the default, and what every line was
+ *  before this existed). 'fixed_asset' puts the units into the Fixed
+ *  Asset register and adds NO stock, so the same money is never
+ *  counted both as stock on hand and as an asset. 'expense' does
+ *  neither — it is consumed on arrival. */
+export type BillLineDestination = 'inventory' | 'fixed_asset' | 'expense';
+
+export const BILL_DESTINATION_LABELS: Record<BillLineDestination, string> = {
+  inventory: 'Inventory',
+  fixed_asset: 'Fixed asset',
+  expense: 'Expense',
+};
 
 /** Slim row used in the parent invoice's Ledger panel. */
 export interface Adjustment {
@@ -125,6 +142,11 @@ export interface BillItemRequest {
   unit?: string | null;
   quantity: number;
   unitPrice: number;
+  /** v-bill-asset-lines — omit for an ordinary inventory line. */
+  destination?: BillLineDestination | null;
+  /** Required when destination is 'fixed_asset': the asset category
+   *  whose depreciation defaults the new rows start from. */
+  assetCategoryId?: string | null;
 }
 
 export interface BillRequest {

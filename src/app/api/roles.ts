@@ -28,6 +28,7 @@ export type PermissionModule =
   | 'vendor' | 'bill' | 'receipt' | 'expenses' | 'sales'
   // Stock (V150)
   | 'stock' | 'movement' | 'adjustment' | 'stock_count'
+  | 'fixed_asset' | 'asset_depreciation'
   // Cash Flow (V156 / V158)
   | 'transaction' | 'cashadvance'
   // Business-base verticals — Healthcare (V181), Education (V181),
@@ -40,7 +41,9 @@ export type PermissionModule =
   // Approval + templates + commission + consignment
   | 'approval' | 'invoice_template' | 'commission' | 'consignment'
   // Employee Records (V378)
-  | 'employee_records';
+  | 'employee_records'
+  // Cambodia GDT E-Filing (V459)
+  | 'efiling';
 
 /**
  * Permission actions split into two axes:

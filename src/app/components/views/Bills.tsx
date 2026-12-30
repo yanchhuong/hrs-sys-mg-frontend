@@ -52,6 +52,7 @@ import * as invoicesApi from '../../api/invoices';
 import * as settingsApi from '../../api/settings';
 import { PrintTaxInvoice } from './Invoices';
 import * as itemsApi from '../../api/items';
+import * as fixedAssetsApi from '../../api/fixedAssets';
 import * as currencyApi from '../../api/currencySettings';
 import { StockItemPicker } from '../common/StockItemPicker';
 import { CameraBarcodeScanner } from '../common/CameraBarcodeScanner';
@@ -1106,9 +1107,20 @@ interface FormItem {
    *  the per-unit rate. Cleared on blur so the canonical qty × price
    *  display comes back. Matches Invoice's flow. */
   totalEditing?: string;
+  /** v-bill-asset-lines — where this line lands. 'inventory' (the
+   *  default) adds stock as it always did; 'fixed_asset' puts the
+   *  units into the asset register and adds NO stock, so one purchase
+   *  is never counted twice; 'expense' does neither. */
+  destination?: billsApi.BillLineDestination;
+  /** Required when destination is 'fixed_asset' — carries the
+   *  depreciation defaults the new asset rows start from. */
+  assetCategoryId?: string | null;
 }
 
-const blankItem: FormItem = { name: '', description: '', unit: '', quantity: '1', unitPrice: '0', stockItemId: null };
+const blankItem: FormItem = {
+  name: '', description: '', unit: '', quantity: '1', unitPrice: '0', stockItemId: null,
+  destination: 'inventory', assetCategoryId: null,
+};
 
 function BillFormDialog({
   open, onOpenChange, kind, vendors, onVendorCreated, bills, editing, parentPrefill, settings, onCreated,
@@ -1141,8 +1153,13 @@ function BillFormDialog({
   const [vendorId, setVendorId] = useState('');
   // v-vendor-quickadd — "Add vendor" from the picker, as an invoice's
   // "Add customer": shown only to roles that may create a vendor.
-  const { canCreate } = useAuth();
+  const { canCreate, isModuleEnabled } = useAuth();
   const canAddVendor = canCreate('vendor');
+  // v-bill-asset-lines — the "Goes to" column only exists for a
+  // company that actually runs Fixed Assets. Everyone else sees the
+  // line editor exactly as it was.
+  const assetsOn = isModuleEnabled('fixed_asset');
+  const [assetCats, setAssetCats] = useState<fixedAssetsApi.AssetCategory[]>([]);
   const vendorAdd = useVendorQuickAdd({
     onCreated: v => onVendorCreated?.(v),
     onSelect: id => setVendorId(id),
@@ -1182,6 +1199,12 @@ function BillFormDialog({
     return out;
   }, [currencySettings, currency]);
   const [items, setItems] = useState<FormItem[]>([{ ...blankItem }]);
+  // One row per unit, so the register's count is the sum of the asset
+  // lines' quantities, floored — half a laptop is not a thing.
+  const assetLines = items.filter(it => it.destination === 'fixed_asset');
+  const assetLineCount = assetLines.length;
+  const assetUnits = assetLines.reduce((n, it) => n + Math.floor(Number(it.quantity) || 0), 0);
+  const assetCost = assetLines.reduce((n, it) => n + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0);
   // Stock-catalog picker (parity with Invoices / Quotations). Loaded
   // lazily the first time the user opens the picker. Gated by the
   // per-tenant Items → Settings dialog toggle (enabledForBill); when
@@ -1240,6 +1263,18 @@ function BillFormDialog({
   // invoice being edited; otherwise blank state for a fresh create,
   // and kick off a /next-number fetch so the doc-number input shows
   // the auto-generated default without waiting for the user to type.
+  // v-bill-asset-lines — the category list is small and only needed
+  // while the form is open, so it loads with the dialog rather than
+  // with the page.
+  useEffect(() => {
+    if (!open || !assetsOn) return;
+    let alive = true;
+    fixedAssetsApi.listCategories(true)
+      .then(cs => { if (alive) setAssetCats(cs); })
+      .catch(() => { if (alive) setAssetCats([]); });
+    return () => { alive = false; };
+  }, [open, assetsOn]);
+
   useEffect(() => {
     if (!open) return;
     if (editing) {
@@ -1259,6 +1294,8 @@ function BillFormDialog({
             quantity: String(it.quantity),
             unitPrice: String(it.unitPrice),
             stockItemId: it.stockItemId ?? null,
+            destination: it.destination ?? 'inventory',
+            assetCategoryId: null,
           })));
       setTaxType((editing.taxType ?? '') as billsApi.BillTaxType | '');
       setTaxAmount(String(editing.taxAmount));
@@ -1425,6 +1462,10 @@ function BillFormDialog({
         quantity: Number(it.quantity) || 0,
         unitPrice: Number(it.unitPrice) || 0,
         stockItemId: it.stockItemId || undefined,
+        // v-bill-asset-lines — only send it when it is not the
+        // default, so an ordinary bill's payload is unchanged.
+        destination: it.destination && it.destination !== 'inventory' ? it.destination : undefined,
+        assetCategoryId: it.destination === 'fixed_asset' ? (it.assetCategoryId || undefined) : undefined,
       })),
       ...(isEdit ? {} : { approverUserIds: orderedApprovers.length > 0 ? orderedApprovers : undefined }),
     };
@@ -1440,6 +1481,13 @@ function BillFormDialog({
     }
     const badQty = items.findIndex(it => !(toNum(it.quantity) > 0));
     if (badQty !== -1) { toast.error(`Line ${badQty + 1}: quantity must be more than 0`); return false; }
+    // v-bill-asset-lines — caught here as well as on the server, so
+    // the operator is told before the round trip.
+    const noCat = items.findIndex(it => it.destination === 'fixed_asset' && !it.assetCategoryId);
+    if (noCat !== -1) {
+      toast.error(`Line ${noCat + 1} goes to the asset register — pick an asset category`);
+      return false;
+    }
     if (discountType === 'percent' && discountValue.trim() !== '' && !isValidPercent(discountValue)) {
       toast.error('Discount % must be between 0 and 100');
       return false;
@@ -1713,9 +1761,10 @@ function BillFormDialog({
             </div>
             {/* Column widths mirror Invoice — Total gets col-span-2 for
                  4-digit thousands; Specification gives up one slot. */}
-            <div className="grid grid-cols-12 gap-2 text-[11px] font-medium text-gray-500 px-1">
+            <div className={`grid gap-2 text-[11px] font-medium text-gray-500 px-1 ${assetsOn ? 'grid-cols-[repeat(14,minmax(0,1fr))]' : 'grid-cols-12'}`}>
               <div className="col-span-3">Item</div>
               <div className="col-span-2">Specification</div>
+              {assetsOn && <div className="col-span-2">Goes to</div>}
               <div className="col-span-1 text-right">Qty</div>
               <div className="col-span-1">UOM</div>
               <div className="col-span-2 text-right">Unit price</div>
@@ -1726,7 +1775,7 @@ function BillFormDialog({
             {items.map((it, idx) => {
               const lineTotal = (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0);
               return (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <div key={idx} className={`grid gap-2 items-center ${assetsOn ? 'grid-cols-[repeat(14,minmax(0,1fr))]' : 'grid-cols-12'}`}>
                   <div className="col-span-3 flex items-center gap-1">
                     {/* Stock-catalog picker — gated by the per-tenant
                         Items → Settings toggle (enabledForBill). Free-
@@ -1836,6 +1885,53 @@ function BillFormDialog({
                     placeholder="Model, size, variant…"
                     maxLength={LEN.longText}
                   />
+                  {/* v-bill-asset-lines — where this line lands. Picking
+                      "Fixed asset" reveals the category directly below
+                      it, because an asset line cannot be saved without
+                      one: the dependency is shown, not explained. */}
+                  {assetsOn && (
+                    <div className="col-span-2 space-y-1">
+                      <Select
+                        value={it.destination ?? 'inventory'}
+                        onValueChange={v => updateItem(idx, {
+                          destination: v as billsApi.BillLineDestination,
+                          assetCategoryId: v === 'fixed_asset' ? it.assetCategoryId ?? null : null,
+                        })}
+                      >
+                        <SelectTrigger className="h-8 text-sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="inventory">Inventory</SelectItem>
+                          <SelectItem value="fixed_asset">Fixed asset</SelectItem>
+                          <SelectItem value="expense">Expense</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {it.destination === 'fixed_asset' && (
+                        <Select
+                          value={it.assetCategoryId ?? ''}
+                          onValueChange={v => updateItem(idx, { assetCategoryId: v })}
+                        >
+                          <SelectTrigger
+                            className={`h-8 text-sm ${it.assetCategoryId ? '' : 'ring-1 ring-red-300'}`}
+                            aria-label={`Asset category for ${it.name || 'this line'}`}
+                          >
+                            <SelectValue placeholder="Category…" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {assetCats.length === 0 && (
+                              <div className="px-2 py-1.5 text-xs text-gray-500">
+                                No asset categories yet — add one under Fixed Assets.
+                              </div>
+                            )}
+                            {assetCats.map(c => (
+                              <SelectItem key={c.id} value={c.id}>{c.categoryName}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
+                  )}
                   {/* v-numeric-input-common — shared masking +
                       comma-on-blur across the app. Qty + Unit price
                       also clear the Total override so the display
@@ -1897,6 +1993,17 @@ function BillFormDialog({
                 </div>
               );
             })}
+            {/* v-bill-asset-lines — one quiet line so the operator can
+                see what this bill will put in the register before
+                saving it. One row per unit, so the count is the sum
+                of the asset lines' quantities. */}
+            {assetsOn && assetUnits > 0 && (
+              <p className="text-[11px] text-gray-500 px-1 pt-1">
+                {assetUnits} asset{assetUnits === 1 ? '' : 's'} will be added to the register
+                {assetCost > 0 && ` (${fmtMoney(assetCost, currency)})`}. No stock is counted for
+                {assetLineCount === 1 ? ' that line' : ` those ${assetLineCount} lines`}.
+              </p>
+            )}
           </div>
 
           {/* Taxation + Discount row — matches Invoice (v-tax-input-

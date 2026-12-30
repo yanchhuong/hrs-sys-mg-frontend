@@ -457,7 +457,7 @@ export function CrossTenantUsers() {
 
   return (
     <div className="space-y-6">
-      <div className="stat-strip">
+      <div className="stat-strip stat-cols-4">
         <StatCard label="Total Users" value={counts.all}      icon={UsersRound} tone="blue" />
         <StatCard label="Admins"      value={counts.admin}    icon={Shield}     tone="red" />
         <StatCard label="Managers"    value={counts.manager}  icon={UserCheck}  tone="purple" />

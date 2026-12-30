@@ -28,6 +28,7 @@ import { LEN, maskPhone, isPhone } from '../../utils/validation';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n/I18nContext';
 import { DropdownSelect } from '../common/DropdownSelect';
+import { Switch } from '../ui/switch';
 
 const TYPE_FILTERS: ReadonlyArray<{ value: 'all' | vendorsApi.VendorType; label: string }> = [
   { value: 'all',         label: 'All' },
@@ -35,25 +36,76 @@ const TYPE_FILTERS: ReadonlyArray<{ value: 'all' | vendorsApi.VendorType; label:
   { value: 'business',    label: 'Businesses' },
 ];
 
+/** A red asterisk, shown only while the field beside it is actually
+ *  required. Requirements here move with the E-Filing switch, so a
+ *  permanent star would lie half the time. */
+function Star({ when }: { when: boolean }) {
+  return when ? <span className="text-red-500"> *</span> : null;
+}
+
+/** The GDT annex sheets, read as code. Mirrors VendorService's
+ *  requireAnnexFields so the user hears it before the round-trip, in
+ *  the same words. */
+function efilingProblem(f: vendorsApi.VendorRequest): string | null {
+  const blank = (v?: string | null) => !v || !v.trim();
+  const needs = (what: string) => `E-Filing is on for this vendor, so GDT requires ${what}.`;
+  if (f.type === 'individual') {
+    if (blank(f.cid))       return needs('an ID card number');
+    if (blank(f.nameKhmer)) return needs('a name in Khmer');
+    return null;
+  }
+  if (f.businessType === 'non_taxable') {
+    return 'GDT files a company as Taxable or Overseas. A non-taxable person is an Individual, '
+      + 'so change the type rather than reporting a non-taxable company.';
+  }
+  if (f.businessType === 'oversee') {
+    if (blank(f.tin))         return needs('a foreign tax identification number');
+    if (blank(f.nameKhmer))   return needs('the enterprise name in Khmer');
+    if (blank(f.countryCode)) return needs('a country code');
+    if (blank(f.phone))       return needs('a phone number');
+    if (blank(f.email))       return needs('an email address');
+    if (blank(f.address))     return needs('an address');
+    return null;
+  }
+  if (blank(f.nameKhmer)) return needs('the company name in Khmer');
+  return null;
+}
+
+/** V346 gave vendors a tax classification; V467 narrowed the choice to
+ *  the two GDT files as a company. Code 2 — non-taxable — is a *person*
+ *  on the GDT sheet, which is our Individual type, so offering it here
+ *  only ever produced a row GDT cannot file. */
+const COMPANY_TYPE_OPTIONS: ReadonlyArray<{ value: vendorsApi.VendorBusinessType; label: string; hint: string }> = [
+  { value: 'taxable', label: 'Taxable',  hint: 'Registered for VAT — TIN required' },
+  { value: 'oversee', label: 'Overseas', hint: 'Company outside Cambodia — foreign tax ID' },
+];
+
 const emptyForm: vendorsApi.VendorRequest = {
   type: 'individual',
   name: '',
+  nameKhmer: '',
   phone: '',
   address: '',
+  cid: '',
+  email: '',
   tin: '',
   representative: '',
   site: '',
+  businessType: undefined,
+  countryCode: '',
+  efiling: false,
 };
 
 /**
  * Accountant → Vendors. Two shapes:
  *   - Individual: name, phone, address
- *   - Business:   company name, TIN, representative, phone, address, site
+ *   - Business:   company name, company type, TIN, phone, address, site
  *
- * Backend enforces type-specific required fields (Business needs TIN +
- * representative); the form mirrors that with conditional inputs and
- * the same client-side validation, so the user sees the message before
- * the round-trip.
+ * Backend enforces type-specific required fields (a business picks a
+ * company type; a taxable one files a TIN) and, when E-Filing is on,
+ * the GDT annex fields for that supplier type. The form mirrors that
+ * with conditional inputs and the same client-side validation, so the
+ * user sees the message before the round-trip.
  */
 export function Vendors() {
   const { t } = useI18n();
@@ -130,14 +182,24 @@ export function Vendors() {
   };
   const openEdit = (c: vendorsApi.Vendor) => {
     setEditing(c);
+    // Every field the server overwrites has to be loaded here: update
+    // sends the whole form, so a field left out of this map is written
+    // back as null (that is how cid / email / businessType used to be
+    // wiped by any edit of a bulk-uploaded vendor).
     setForm({
       type: c.type,
       name: c.name,
+      nameKhmer: c.nameKhmer ?? '',
       phone: c.phone ?? '',
       address: c.address ?? '',
+      cid: c.cid ?? '',
+      email: c.email ?? '',
       tin: c.tin ?? '',
       representative: c.representative ?? '',
       site: c.site ?? '',
+      businessType: c.businessType ?? undefined,
+      countryCode: c.countryCode ?? '',
+      efiling: c.efiling ?? false,
     });
     setDialogOpen(true);
   };
@@ -148,10 +210,21 @@ export function Vendors() {
       return;
     }
     if (form.type === 'business') {
-      if (!form.tin?.trim()) { toast.error('TIN is required for a business vendor'); return; }
-      if (!form.representative?.trim()) { toast.error('Representative is required for a business vendor'); return; }
+      // 'non_taxable' is still a legal value on the wire — old rows
+      // carry it — but it is no longer something you can choose, so a
+      // row that opens with it has to be resolved before it saves.
+      if (!form.businessType || form.businessType === 'non_taxable') {
+        toast.error('Pick a company type (Taxable / Overseas).'); return;
+      }
+      if (form.businessType === 'taxable' && !form.tin?.trim()) {
+        toast.error('TIN is required for taxable businesses.'); return;
+      }
     }
     if (!isPhone(form.phone)) { toast.error('Phone number looks wrong'); return; }
+    if (form.efiling) {
+      const problem = efilingProblem(form);
+      if (problem) { toast.error(problem); return; }
+    }
     setSaving(true);
     try {
       if (editing) {
@@ -182,6 +255,50 @@ export function Vendors() {
       setDeleteTarget(null);
     }
   };
+
+  /** Which GDT annex sheet this vendor would be filed on, or null when
+   *  it is not reported at all. Every star on the form reads this. */
+  const annex: 'person' | 'overseas' | 'taxable' | null =
+    !form.efiling ? null
+    : form.type === 'individual' ? 'person'
+    : form.businessType === 'oversee' ? 'overseas'
+    : form.businessType === 'taxable' ? 'taxable' : null;
+
+  // Khmer name is GDT's ask, so it stays out of the way until the row
+  // is reported — unless the row already has one, which would make
+  // hiding it look like deletion.
+  const showKhmerName = !!form.efiling || !!editing?.nameKhmer;
+
+  const nameField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="vend-name" className="text-xs">
+        {form.type === 'business' ? 'Company name' : 'Name'}<span className="text-red-500"> *</span>
+      </Label>
+      <Input
+        id="vend-name"
+        value={form.name}
+        onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))}
+        maxLength={LEN.name}
+        placeholder={form.type === 'business' ? 'Acme Co., Ltd.' : 'Vendor name'}
+      />
+    </div>
+  );
+
+  const khmerNameField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="vend-name-km" className="text-xs">
+        {annex === 'overseas' ? 'Enterprise name in Khmer' : 'Khmer name'}
+        <Star when={annex !== null} />
+      </Label>
+      <Input
+        id="vend-name-km"
+        value={form.nameKhmer ?? ''}
+        onChange={(e) => setForm(f => ({ ...f, nameKhmer: e.target.value }))}
+        maxLength={LEN.name}
+        placeholder="ឈ្មោះជាភាសាខ្មែរ"
+      />
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -342,7 +459,7 @@ export function Vendors() {
             <DialogTitle>{editing ? `Edit ${editing.name}` : 'New vendor'}</DialogTitle>
             <DialogDescription>
               {form.type === 'business'
-                ? 'Business vendor — TIN and representative are required.'
+                ? 'Business vendor — a taxable one files its TIN.'
                 : 'Individual vendor — only name is required.'}
             </DialogDescription>
             {/* v-doc-audit-line — creator / last editor, edit mode only */}
@@ -384,77 +501,195 @@ export function Vendors() {
             </div>
           </div>
 
+          {/* v-vendor-efiling-identity — off by default. Most of a
+              shop's suppliers are never reported by name; the one that
+              issues a proper tax invoice gets this turned on, and the
+              form then asks for exactly what that supplier type's GDT
+              annex sheet asterisks. */}
+          <div className="flex items-center justify-between gap-3 rounded-md border border-gray-200 px-3 py-2">
+            <div className="min-w-0">
+              <Label htmlFor="vend-efiling" className="text-xs">E-Filing</Label>
+              <div className="text-[10px] text-gray-500 leading-tight">
+                {annex === 'person'
+                  ? 'GDT files this supplier as a non-taxable person (code 2).'
+                  : annex === 'overseas'
+                  ? 'GDT files this supplier as an overseas company (code 3).'
+                  : annex === 'taxable'
+                  ? 'GDT files this supplier as a taxable person (code 1).'
+                  : form.efiling
+                  ? 'Pick a company type — it decides which fields GDT needs.'
+                  : 'Report this supplier to GDT. Its type then decides which fields are required.'}
+              </div>
+            </div>
+            <Switch
+              id="vend-efiling"
+              checked={!!form.efiling}
+              onCheckedChange={(v) => setForm(f => ({
+                ...f,
+                efiling: v,
+                // Switching off hides the Khmer name, so drop text
+                // nobody can see any more. A value the row arrived
+                // with is kept, and keeps the field on screen.
+                nameKhmer: v || editing?.nameKhmer ? f.nameKhmer : '',
+              }))}
+            />
+          </div>
+
+          {/* Field order is by requirement, not by topic — see
+              [[feedback-required-fields-first]]. The company type comes
+              first of all because it decides whether the number below
+              is a TIN or a foreign tax ID. */}
           <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-name" className="text-xs">
-                {form.type === 'business' ? 'Company name' : 'Name'}
-                <span className="text-red-500"> *</span>
-              </Label>
-              <Input
-                id="cust-name"
-                value={form.name}
-                onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))}
-                maxLength={LEN.name}
-                placeholder={form.type === 'business' ? 'ACME Co., Ltd.' : 'Sopheaktra Pich'}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-phone" className="text-xs">Phone</Label>
-              <Input
-                id="cust-phone"
-                type="tel"
-                inputMode="tel"
-                value={form.phone ?? ''}
-                onChange={(e) => setForm(f => ({ ...f, phone: maskPhone(e.target.value) }))}
-                maxLength={LEN.phone}
-                placeholder="+855 12 345 678"
-              />
-            </div>
-
             {form.type === 'business' && (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cust-tin" className="text-xs">
-                    TIN<span className="text-red-500"> *</span>
-                  </Label>
-                  <Input
-                    id="cust-tin"
-                    value={form.tin ?? ''}
-                    onChange={(e) => setForm(f => ({ ...f, tin: e.target.value }))}
-                    maxLength={LEN.tin}
-                    placeholder="K001-1234567"
-                  />
+              <div className="space-y-1.5">
+                <Label className="text-xs">
+                  Company type<span className="text-red-500"> *</span>
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {COMPANY_TYPE_OPTIONS.map((opt) => {
+                    const active = form.businessType === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setForm(f => ({
+                          ...f,
+                          businessType: opt.value,
+                          tin: opt.value === 'non_taxable' ? '' : f.tin,
+                          countryCode: opt.value === 'oversee' ? f.countryCode : '',
+                        }))}
+                        className={`text-left rounded-md border px-3 py-2 transition-colors ${
+                          active
+                            ? 'bg-violet-50 border-violet-300 text-violet-700'
+                            : 'border-gray-200 hover:bg-gray-50 text-gray-700'
+                        }`}
+                        title={opt.hint}
+                      >
+                        <div className="text-sm font-medium">{opt.label}</div>
+                        <div className="text-[10px] text-gray-500 leading-tight">{opt.hint}</div>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cust-rep" className="text-xs">
-                    Representative<span className="text-red-500"> *</span>
-                  </Label>
-                  <Input
-                    id="cust-rep"
-                    value={form.representative ?? ''}
-                    onChange={(e) => setForm(f => ({ ...f, representative: e.target.value }))}
-                    maxLength={LEN.representative}
-                    placeholder="Name of the contact person"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cust-site" className="text-xs">Site</Label>
-                  <Input
-                    id="cust-site"
-                    value={form.site ?? ''}
-                    onChange={(e) => setForm(f => ({ ...f, site: e.target.value }))}
-                    maxLength={LEN.site}
-                    placeholder="https://example.com or @social-handle"
-                  />
-                </div>
-              </>
+                {/* An old row saved as non-taxable matches no option,
+                    so the picker opens empty. Said once, here. */}
+                {form.businessType === 'non_taxable' && (
+                  <div className="text-[10px] text-amber-700">
+                    Saved as Non-taxable, which GDT does not file as a company. Pick one.
+                  </div>
+                )}
+              </div>
             )}
 
+            {/* The same name in two scripts is one thought, so they sit
+                on one row whenever both are shown. */}
+            {showKhmerName ? (
+              <div className="grid grid-cols-2 gap-3">
+                {nameField}
+                {khmerNameField}
+              </div>
+            ) : nameField}
+
+            {/* Right under the name for both types. For a person this
+                IS the identifier GDT reads into journal column E; for a
+                company that is the TIN below. */}
             <div className="space-y-1.5">
-              <Label htmlFor="cust-addr" className="text-xs">Address</Label>
+              <Label htmlFor="vend-cid" className="text-xs">
+                {annex === 'person' ? 'ID card number (Vendor ID)' : 'Vendor ID'}
+                <Star when={annex === 'person'} />
+              </Label>
+              <Input
+                id="vend-cid"
+                value={form.cid ?? ''}
+                onChange={(e) => setForm(f => ({ ...f, cid: e.target.value }))}
+                maxLength={LEN.tin}
+                placeholder={form.type === 'individual' ? '012345678' : 'VID-001'}
+              />
+              <div className="text-[10px] text-gray-500">
+                {annex === 'person'
+                  ? 'GDT files this as the supplier’s ID card number.'
+                  : form.type === 'individual'
+                  ? 'Your internal reference, or the supplier’s ID card number.'
+                  : 'Your internal reference (e.g. VID-001). Free-form text.'}
+              </div>
+            </div>
+
+            {form.type === 'business' && (form.businessType === 'taxable' || form.businessType === 'oversee') && (
+              <div className="space-y-1.5">
+                <Label htmlFor="vend-tin" className="text-xs">
+                  {form.businessType === 'oversee' ? 'Foreign tax ID' : 'TIN'}
+                  <Star when={form.businessType === 'taxable' || annex === 'overseas'} />
+                </Label>
+                <Input
+                  id="vend-tin"
+                  value={form.tin ?? ''}
+                  onChange={(e) => setForm(f => ({ ...f, tin: e.target.value }))}
+                  maxLength={LEN.tin}
+                  placeholder={form.businessType === 'oversee' ? 'Tax number in the home country' : 'K001-1234567'}
+                />
+              </div>
+            )}
+
+            {/* Column E of the overseas annex. Free text: GDT publishes
+                its own country-code list and we do not hold it. */}
+            {form.type === 'business' && form.businessType === 'oversee' && (
+              <div className="space-y-1.5">
+                <Label htmlFor="vend-country" className="text-xs">
+                  Country code<Star when={annex === 'overseas'} />
+                </Label>
+                <Input
+                  id="vend-country"
+                  value={form.countryCode ?? ''}
+                  onChange={(e) => setForm(f => ({ ...f, countryCode: e.target.value.toUpperCase() }))}
+                  maxLength={8}
+                  placeholder="e.g. SG"
+                />
+              </div>
+            )}
+
+            {form.type === 'business' && (
+              <div className="space-y-1.5">
+                <Label htmlFor="vend-rep" className="text-xs">Representative</Label>
+                <Input
+                  id="vend-rep"
+                  value={form.representative ?? ''}
+                  onChange={(e) => setForm(f => ({ ...f, representative: e.target.value }))}
+                  maxLength={LEN.representative}
+                  placeholder="Name of the contact person"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="vend-phone" className="text-xs">Phone<Star when={annex === 'overseas'} /></Label>
+                <Input
+                  id="vend-phone"
+                  type="tel"
+                  inputMode="tel"
+                  value={form.phone ?? ''}
+                  onChange={(e) => setForm(f => ({ ...f, phone: maskPhone(e.target.value) }))}
+                  maxLength={LEN.phone}
+                  placeholder="+855 12 345 678"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="vend-email" className="text-xs">Email<Star when={annex === 'overseas'} /></Label>
+                <Input
+                  id="vend-email"
+                  type="email"
+                  value={form.email ?? ''}
+                  onChange={(e) => setForm(f => ({ ...f, email: e.target.value }))}
+                  maxLength={LEN.email}
+                  placeholder="billing@acme.com"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="vend-addr" className="text-xs">Address<Star when={annex === 'overseas'} /></Label>
               <Textarea
-                id="cust-addr"
+                id="vend-addr"
                 value={form.address ?? ''}
                 onChange={(e) => setForm(f => ({ ...f, address: e.target.value }))}
                 placeholder="Street, sangkat, khan, province"
@@ -462,6 +697,19 @@ export function Vendors() {
                 maxLength={LEN.longText}
               />
             </div>
+
+            {form.type === 'business' && (
+              <div className="space-y-1.5">
+                <Label htmlFor="vend-site" className="text-xs">Site</Label>
+                <Input
+                  id="vend-site"
+                  value={form.site ?? ''}
+                  onChange={(e) => setForm(f => ({ ...f, site: e.target.value }))}
+                  maxLength={LEN.site}
+                  placeholder="https://example.com or @social-handle"
+                />
+              </div>
+            )}
           </div>
 
           <DialogFooter>

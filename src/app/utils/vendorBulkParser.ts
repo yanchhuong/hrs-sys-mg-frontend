@@ -2,14 +2,16 @@
  * Vendor bulk-upload parser + template writer.
  *
  * Purchase-side twin of {@code customerBulkParser.ts}. Vendors have a
- * slimmer shape — no email / CID / businessType sub-classification —
- * but a stricter validation rule: any {@code business} vendor
- * requires BOTH a TIN and a representative (see VendorService.validate).
- * TIN-less rows must therefore be typed as {@code individual}.
+ * slimmer shape — no email / CID column — and since V467 the same
+ * business rule as customers: a {@code business} row picks a Business
+ * Type, and only a {@code taxable} one must carry a TIN (see
+ * VendorService.validate). A representative is no longer required.
+ * Bulk rows are never reported to GDT on arrival — {@code efiling}
+ * stays off, so none of the annex fields are asked for here.
  */
 import { loadXlsx } from './xlsxLoader';
 import type {
-  Vendor, VendorRequest, VendorType,
+  Vendor, VendorRequest, VendorType, VendorBusinessType,
 } from '../api/vendors';
 
 export interface ParsedVendorRow {
@@ -31,13 +33,19 @@ const HEADERS = [
   'Name',           // B — required
   'Phone',          // C
   'Address',        // D
-  'TIN',            // E — required for business vendors
-  'Representative', // F — required for business vendors
-  'Site',           // G — optional business website
+  'Business Type',  // E — required for business vendors
+  'TIN',            // F — required for taxable business vendors
+  'Representative', // G — optional
+  'Site',           // H — optional business website
 ] as const;
 
 const ALLOWED_TYPES: ReadonlySet<string> =
   new Set<VendorType>(['individual', 'business']);
+
+/** 'non_taxable' is accepted so a sheet exported before V467 still
+ *  loads; the form no longer offers it. */
+const ALLOWED_BIZ_TYPES: ReadonlySet<string> =
+  new Set<VendorBusinessType>(['non_taxable', 'taxable', 'oversee']);
 
 function readString(v: unknown): string {
   if (v == null) return '';
@@ -129,6 +137,7 @@ function parseRow(
   const name = readString(row['Name']);
   const phone = readString(row['Phone']);
   const address = readString(row['Address']);
+  const bizRaw = readString(row['Business Type']).toLowerCase();
   const tin = readString(row['TIN']);
   const representative = readString(row['Representative']);
   const site = readString(row['Site']);
@@ -140,6 +149,9 @@ function parseRow(
       name,
       phone: phone || undefined,
       address: address || undefined,
+      businessType: type === 'business' && bizRaw
+        ? (bizRaw as VendorBusinessType)
+        : undefined,
       tin: tin || undefined,
       representative: representative || undefined,
       site: site || undefined,
@@ -153,8 +165,14 @@ function parseRow(
     rec.errors.push(`Type "${row['Type']}" is not one of individual / business.`);
   }
   if (type === 'business') {
-    if (!tin) rec.errors.push('TIN is required for business vendors.');
-    if (!representative) rec.errors.push('Representative is required for business vendors.');
+    if (!bizRaw) {
+      rec.errors.push('Business Type is required for business vendors (taxable / oversee).');
+    } else if (!ALLOWED_BIZ_TYPES.has(bizRaw)) {
+      rec.errors.push(`Business Type "${row['Business Type']}" is not one of taxable / oversee.`);
+    }
+    if (bizRaw === 'taxable' && !tin) {
+      rec.errors.push('TIN is required for Taxable business vendors.');
+    }
   }
 
   if (name && existingNames.has(name.toLowerCase().trim())) {
@@ -176,9 +194,9 @@ export function downloadVendorTemplate(): void {
     const wb = XLSX.utils.book_new();
 
     const sample: (string | number)[][] = [
-      ['individual', 'Sok Panha',                '+855-12-000-111', 'Phnom Penh',                    '',                    '',                  ''],
-      ['business',   'Global Supplies Co., Ltd', '+855-23-000-222', 'Toul Kork, Phnom Penh',         'V0001-000000001',     'Mr. Vireak Chan',   'https://globalsupplies.kh'],
-      ['business',   'Peripheral Depot',         '+855-23-000-333', 'Chamkarmon, Phnom Penh',        'V0021-000000009',     'Ms. Sophea Kim',    ''],
+      ['individual', 'Sok Panha',                '+855-12-000-111', 'Phnom Penh',              '',        '',                '',                ''],
+      ['business',   'Global Supplies Co., Ltd', '+855-23-000-222', 'Toul Kork, Phnom Penh',   'taxable', 'V0001-000000001', 'Mr. Vireak Chan', 'https://globalsupplies.kh'],
+      ['business',   'Peripheral Depot',         '+855-23-000-333', 'Chamkarmon, Phnom Penh',  'oversee', 'SG-99887766',     'Ms. Sophea Kim',  ''],
     ];
 
     const ws = XLSX.utils.aoa_to_sheet([HEADERS as unknown as string[], ...sample]);
@@ -191,8 +209,9 @@ export function downloadVendorTemplate(): void {
       ['Name',           'Required. Free text.'],
       ['Phone',          'Optional.'],
       ['Address',        'Optional. Free text.'],
-      ['TIN',            'Required for business vendors; optional for individuals.'],
-      ['Representative', 'Required for business vendors; optional for individuals.'],
+      ['Business Type',  'Required for business vendors: taxable (registered for VAT) or oversee (company outside Cambodia).'],
+      ['TIN',            'Required for Taxable business vendors. For an Overseas one, put its foreign tax ID here.'],
+      ['Representative', 'Optional. Name of the contact person.'],
       ['Site',           'Optional. Business website URL.'],
       ['', ''],
       ['Duplicates',     'A repeat Name is a warning only (some tenants list branches separately). A repeat TIN blocks the row — TINs are meant to be unique per tenant.'],

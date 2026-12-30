@@ -176,7 +176,7 @@ export function Plans() {
 
   return (
     <div className="space-y-6">
-      <div className="stat-strip">
+      <div className="stat-strip stat-cols-4">
         <StatCard label="Plans" value={plans.length} icon={Layers} tone="blue" />
         <StatCard label="Tenants on a plan" value={totalTenants} icon={Users} tone="green" />
         <StatCard

@@ -23,13 +23,27 @@ export interface Customer {
   kind: CustomerKind;
   /** Individual: person name. Business: company name. */
   name: string;
+  /** V460 — Khmer trading name. The GDT sales / purchase journals
+   *  carry Khmer and Latin in two separate columns, so it is stored
+   *  rather than transliterated from {@link name}. */
+  nameKhmer?: string | null;
   phone?: string | null;
   address?: string | null;
-  /** National ID (individuals) or business reg id (businesses). */
+  /** The number that identifies this customer. The tenant's own
+   *  reference on most rows; on an individual reported to GDT it is
+   *  the ID card number the non-taxable-person annex asks for
+   *  (v-customer-cid-reuse). A company uses {@link tin} instead. */
   cid?: string | null;
   email?: string | null;
-  /** Tax Identification Number — present only on taxable businesses. */
+  /** Tax Identification Number. A taxable company files its own;
+   *  an overseas company files its foreign tax ID here. */
   tin?: string | null;
+  /** v-customer-efiling-identity — GDT country code; overseas
+   *  businesses only. */
+  countryCode?: string | null;
+  /** v-customer-efiling-identity — this buyer is reported to GDT,
+   *  so its annex fields are required on save. Default false. */
+  efiling?: boolean;
   representative?: string | null;
   site?: string | null;
   /** Business sub-type. Null for individuals. */
@@ -73,12 +87,20 @@ export interface CustomerRequest {
    *  null as leave-alone). */
   kind?: CustomerKind;
   name: string;
+  /** V460 — Khmer trading name, for the GDT journals' Khmer column. */
+  nameKhmer?: string;
   phone?: string;
   address?: string;
   cid?: string;
   email?: string;
-  /** Required when type='business' AND businessType='taxable'. */
+  /** Required when type='business' AND businessType='taxable';
+   *  also the foreign tax ID of an overseas company. */
   tin?: string;
+  /** v-customer-efiling-identity — GDT country code (overseas). */
+  countryCode?: string;
+  /** v-customer-efiling-identity — report this buyer to GDT. When
+   *  true the server requires that type's annex fields. */
+  efiling?: boolean;
   representative?: string;
   site?: string;
   /** Required when type='business'. */

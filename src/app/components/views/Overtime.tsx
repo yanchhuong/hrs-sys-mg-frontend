@@ -1115,7 +1115,7 @@ export function Overtime() {
           approving); a tenant-wide role sees everyone in the list.
           Approved means approved-but-unpaid (approved + closed), so the
           three never double count. */}
-      <div className="stat-strip">
+      <div className="stat-strip stat-cols-3">
         {(() => {
           const sum = (rs: OTRequest[]) => rs.reduce((s, r) => s + (Number(r.hours) || 0), 0);
           const paid = summaryRows.filter(r => r.status === 'paid');

@@ -638,7 +638,7 @@ export function AddEmployeeDialog({
                 />
               </Field>
               {/* v-id-type-single-source (V352) — same merged control as the
-                  details drawer (Employees.tsx → "TID" FieldRow): type and
+                  details drawer (Employees.tsx → "ID Number" FieldRow): type and
                   number on one line, written in one patch. Kept identical on
                   purpose — a separate ID-type picker is exactly what let a
                   row claim "National ID" and "PA" at once. The select is
@@ -646,7 +646,7 @@ export function AddEmployeeDialog({
                   this half-width grid cell "National ID" stays readable and
                   the number field absorbs the rest instead of the label
                   clipping. */}
-              <Field label="TID">
+              <Field label="ID Number">
                 <div className="flex items-center gap-1.5">
                   <DropdownSelect
                     value={idType}

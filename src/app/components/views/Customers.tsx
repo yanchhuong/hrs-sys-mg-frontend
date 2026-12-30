@@ -4,6 +4,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
+import { Switch } from '../ui/switch';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '../ui/dialog';
@@ -45,11 +46,14 @@ const TYPE_FILTERS: ReadonlyArray<{ value: 'all' | customersApi.CustomerType; la
 const emptyForm: customersApi.CustomerRequest = {
   type: 'individual',
   name: '',
+  nameKhmer: '',
   phone: '',
   address: '',
   cid: '',
   email: '',
   tin: '',
+  countryCode: '',
+  efiling: false,
   representative: '',
   site: '',
   // Default new business rows to "taxable" since that's the historic
@@ -111,12 +115,68 @@ function SexSelect({ id, value, onChange }: {
   );
 }
 
-/** Display labels for the Business sub-type dropdown. */
+/**
+ * The company sub-types GDT recognises.
+ *
+ * v-customer-efiling-identity — there is no non-taxable *company*:
+ * GDT code 2, បុគ្គលមិនជាប់អាករ, is a non-taxable PERSON, which in this
+ * form is the Individual type. A company is Taxable (code 1) or
+ * Overseas (code 3), and those are the only two the form will ever
+ * offer — including on an old row that was saved as non-taxable,
+ * which has to be re-typed rather than kept wrong. The string stays
+ * legal on the wire (the Patients lens writes it, and old rows
+ * round-trip through inline cell edits); it is simply not a choice
+ * anyone can make here any more.
+ */
 const BUSINESS_TYPE_OPTIONS: ReadonlyArray<{ value: customersApi.BusinessSubType; label: string; hint: string }> = [
-  { value: 'taxable',     label: 'Taxable',     hint: 'Registered for VAT — TIN required' },
-  { value: 'non_taxable', label: 'Non-taxable', hint: 'Local business outside the VAT net — no TIN' },
-  { value: 'oversee',     label: 'Oversee',     hint: 'Overseas / cross-border customer — no TIN' },
+  { value: 'taxable', label: 'Taxable',  hint: 'Registered for VAT — TIN required' },
+  { value: 'oversee', label: 'Overseas', hint: 'Company outside Cambodia — foreign tax ID' },
 ];
+
+/** Red asterisk, rendered only while the field really is required.
+ *  The GDT annex fields are mandatory for a row flagged for e-filing
+ *  and optional for every other row, so the marker has to move. */
+function Star({ when }: { when: boolean }) {
+  return when ? <span className="text-red-500"> *</span> : null;
+}
+
+/**
+ * v-customer-efiling-identity — the first GDT annex field this row is
+ * missing, phrased exactly as the server phrases it so the operator
+ * reads one sentence whichever side catches it. Null when complete.
+ */
+function efilingProblem(f: customersApi.CustomerRequest): string | null {
+  const blank = (v?: string | null) => !v || !v.trim();
+  const needs = (what: string) =>
+    `E-Filing is on for this customer, so GDT requires ${what}.`;
+  if (f.type === 'individual') {
+    // Non-taxable person annex: ID card no, Khmer name, Latin name.
+    // The ID card number shares the CID slot — one identifier per
+    // person, labelled for the job it is doing.
+    if (blank(f.cid)) return needs('an ID card number');
+    if (blank(f.nameKhmer))  return needs('a name in Khmer');
+    return null;
+  }
+  if (f.businessType === 'non_taxable') {
+    return 'GDT files a company as Taxable or Overseas. A non-taxable person is an Individual, '
+      + 'so change the type rather than reporting a non-taxable company.';
+  }
+  if (f.businessType === 'oversee') {
+    // Overseas company annex: foreign tax ID, enterprise name in both
+    // scripts, country code, phone, email, address.
+    if (blank(f.tin))         return needs('a foreign tax identification number');
+    if (blank(f.nameKhmer))   return needs('the enterprise name in Khmer');
+    if (blank(f.countryCode)) return needs('a country code');
+    if (blank(f.phone))       return needs('a phone number');
+    if (blank(f.email))       return needs('an email address');
+    if (blank(f.address))     return needs('an address');
+    return null;
+  }
+  // Taxable company: the TIN it owes unconditionally, and its name in
+  // Khmer.
+  if (blank(f.nameKhmer)) return needs('the company name in Khmer');
+  return null;
+}
 
 /**
  * Accountant → Customers. Two shapes:
@@ -364,6 +424,95 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
   const listNoun = isStudent ? 'students' : isPatient ? 'patients' : 'customers';
   const columnCount = (isStudent ? 9 : isPatient ? 10 : 8) + (canViewTelegram ? 1 : 0);
 
+  /* v-customer-efiling-identity — which GDT annex this row has to
+     satisfy, or null when it is not being reported. Drives both the
+     required markers and which extra inputs appear; the Patient and
+     Student lenses never file. */
+  const annex: 'person' | 'overseas' | 'taxable' | null =
+    isPatient || isStudent || !form.efiling
+      ? null
+      : form.type === 'individual'
+      ? 'person'
+      : form.businessType === 'oversee'
+      ? 'overseas'
+      : form.businessType === 'taxable'
+      ? 'taxable'
+      : null;
+
+  /* v-customer-cid-reuse — Customer ID and "ID card number" were two
+     inputs for one slot: the single number that identifies a person.
+     Two inputs for one slot is how a row ends up with the number in
+     whichever of them the operator happened to look at first. So
+     there is one field, and it says which job it is doing. A company
+     identifies itself with a TIN, so for a company this stays a plain
+     internal reference and sits down in the optional tail. */
+  /* v-customer-name-pair — the Khmer name is a GDT column, so it only
+     appears when the row is being filed; a shop recording a walk-in
+     does not need a second name box. It stays visible on a row that
+     already has one — hiding stored text the operator cannot then
+     edit is worse than one extra field — and on the Patient and
+     Student lenses, where it is the person's own name rather than a
+     tax column. The test is `editing`, the loaded row, not the live
+     value: keying the field empty must not make it vanish mid-edit. */
+  const showKhmerName = isPatient || isStudent || !!form.efiling || !!editing?.nameKhmer;
+
+  const nameField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="cust-name" className="text-xs">
+        {isStudent ? 'Student name' : isPatient ? 'Patient name' : form.type === 'business' ? 'Company name' : 'Name'}
+        <span className="text-red-500"> *</span>
+      </Label>
+      <Input
+        id="cust-name"
+        value={form.name}
+        onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))}
+        maxLength={LEN.name}
+        placeholder={isStudent ? 'Sopheaktra Pich' : isPatient ? 'Sopheaktra Pich' : form.type === 'business' ? 'ACME Co., Ltd.' : 'Sopheaktra Pich'}
+      />
+    </div>
+  );
+
+  /* Its own column in the GDT journals, not a transliteration of the
+     Latin one, so it is stored rather than derived. */
+  const khmerNameField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="cust-name-km" className="text-xs">
+        {annex === 'overseas' ? 'Enterprise name in Khmer' : 'Khmer name'}
+        <Star when={annex !== null} />
+      </Label>
+      <Input
+        id="cust-name-km"
+        value={form.nameKhmer ?? ''}
+        onChange={(e) => setForm(f => ({ ...f, nameKhmer: e.target.value }))}
+        maxLength={LEN.name}
+        placeholder="ក្រុមហ៊ុន អេស៊ីអឹម"
+      />
+    </div>
+  );
+
+  const cidField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="cust-cid" className="text-xs">
+        {annex === 'person' ? 'ID card number (CID)' : 'Customer ID (CID)'}
+        <Star when={annex === 'person'} />
+      </Label>
+      <Input
+        id="cust-cid"
+        value={form.cid ?? ''}
+        onChange={(e) => setForm(f => ({ ...f, cid: e.target.value }))}
+        maxLength={LEN.cid}
+        placeholder={form.type === 'individual' ? '012345678' : 'CID-001'}
+      />
+      <div className="text-[10px] text-gray-500">
+        {annex === 'person'
+          ? 'GDT files this as the buyer’s ID card number.'
+          : form.type === 'individual' && !isPatient
+          ? 'Your internal reference, or the customer’s ID card number.'
+          : <>Your internal reference (e.g. <code>CID-001</code>, <code>CUS-014</code>). Free-form text.</>}
+      </div>
+    </div>
+  );
+
   const openAdd = (defaultType: customersApi.CustomerType = 'individual') => {
     setEditing(null);
     // Patients lens forces every new row to
@@ -401,11 +550,14 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
       type: c.type,
       kind: c.kind,
       name: c.name,
+      nameKhmer: c.nameKhmer ?? undefined,
       phone: patch.phone ?? c.phone ?? undefined,
       address: patch.address ?? c.address ?? undefined,
       cid: c.cid ?? undefined,
       email: patch.email ?? c.email ?? undefined,
       tin: patch.tin ?? c.tin ?? undefined,
+      countryCode: c.countryCode ?? undefined,
+      efiling: c.efiling ?? false,
       representative: patch.representative ?? c.representative ?? undefined,
       site: patch.site ?? c.site ?? undefined,
       businessType: c.businessType ?? undefined,
@@ -434,11 +586,14 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
     setForm({
       type: c.type,
       name: c.name,
+      nameKhmer: c.nameKhmer ?? '',
       phone: c.phone ?? '',
       address: c.address ?? '',
       cid: c.cid ?? '',
       email: c.email ?? '',
       tin: c.tin ?? '',
+      countryCode: c.countryCode ?? '',
+      efiling: c.efiling ?? false,
       representative: c.representative ?? '',
       site: c.site ?? '',
       businessType: c.businessType ?? undefined,
@@ -451,6 +606,9 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
       guardianName: c.guardianName ?? '',
       guardianPhone: c.guardianPhone ?? '',
       guardianEmail: c.guardianEmail ?? '',
+      // Omitting a field here wipes it: update sends the whole form
+      // and the server writes null for anything absent.
+      remark: c.remark ?? '',
     });
     setDialogOpen(true);
   };
@@ -482,6 +640,9 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
           type: 'business' as const,
           businessType: 'non_taxable' as const,
           representative: form.representative?.trim() || form.name.trim(),
+          // E-Filing is a Sale-lens concept; a patient row is never a
+          // GDT buyer, so it can't carry the annex requirement.
+          efiling: false,
           kind: kindOverride,
         }
       : isStudent
@@ -489,24 +650,37 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
           ...form,
           type: 'individual' as const,
           businessType: undefined,
+          efiling: false,
           kind: kindOverride,
         }
       : { ...form, kind: kindOverride };
     if (!isPatient && !isStudent && form.type === 'business') {
-      if (!form.businessType) {
-        toast.error('Pick a business sub-type (Taxable / Non-taxable / Oversee).');
+      // A stored non-taxable company is no longer a type this form
+      // offers, so saving through the dialog means picking a real
+      // one — otherwise the picker would say "pick one" and the Save
+      // button would disagree with it. Inline cell edits still
+      // round-trip such a row untouched, which is the way to fix a
+      // phone number on a legacy record without re-typing it.
+      if (!form.businessType || form.businessType === 'non_taxable') {
+        toast.error('Pick a company type (Taxable / Overseas).');
         return;
       }
-      // TIN only required when the business is taxable; non-taxable
-      // + oversee customers never carry one.
+      // A taxable company always files its TIN. An overseas company
+      // files a foreign tax ID, but only the annex makes it
+      // mandatory — see efilingProblem().
       if (form.businessType === 'taxable' && !form.tin?.trim()) {
         toast.error('TIN is required for taxable businesses.');
         return;
       }
-      if (!form.representative?.trim()) { toast.error('Representative is required for a business customer'); return; }
     }
     if (!isPhone(form.phone)) { toast.error('Phone number looks wrong'); return; }
     if (!isEmail(form.email)) { toast.error('Email address looks wrong'); return; }
+    // v-customer-efiling-identity — same rules the server enforces,
+    // said here so the operator hears it before the round-trip.
+    if (!isPatient && !isStudent && form.efiling) {
+      const problem = efilingProblem(form);
+      if (problem) { toast.error(problem); return; }
+    }
     if (isStudent) {
       if (!isPhone(form.guardianPhone)) { toast.error('Guardian phone looks wrong'); return; }
       if (!isEmail(form.guardianEmail)) { toast.error('Guardian email looks wrong'); return; }
@@ -1058,7 +1232,7 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
                       : isPatient
                         ? 'Only the patient name is required. Add contact + clinical fields as available.'
                         : form.type === 'business'
-                          ? 'Business customer — TIN and representative are required.'
+                          ? 'Business customer — a taxable one files its TIN.'
                           : 'Individual customer — only name is required.'}
                   </TooltipContent>
                 </Tooltip>
@@ -1072,7 +1246,7 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
                 : isPatient
                   ? 'Only the patient name is required. Add contact + clinical fields as available.'
                   : form.type === 'business'
-                    ? 'Business customer — TIN and representative are required.'
+                    ? 'Business customer — a taxable one files its TIN.'
                     : 'Individual customer — only name is required.'}
             </DialogDescription>
             {/* v-doc-audit-line — creator / last editor, edit mode only */}
@@ -1125,24 +1299,179 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
             </div>
           )}
 
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-name" className="text-xs">
-                {isStudent ? 'Student name' : isPatient ? 'Patient name' : form.type === 'business' ? 'Company name' : 'Name'}
-                <span className="text-red-500"> *</span>
-              </Label>
-              <Input
-                id="cust-name"
-                value={form.name}
-                onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))}
-                maxLength={LEN.name}
-                placeholder={isStudent ? 'Sopheaktra Pich' : isPatient ? 'Sopheaktra Pich' : form.type === 'business' ? 'ACME Co., Ltd.' : 'Sopheaktra Pich'}
+          {/* v-customer-efiling-identity — off by default. A shop
+              records a hundred walk-ins a day and will not stop to ask
+              each one for an ID card; the buyer who wants a proper tax
+              invoice gets this turned on, and the form then asks for
+              exactly what that buyer type's GDT annex sheet asterisks. */}
+          {!isPatient && !isStudent && (
+            <div className="flex items-center justify-between gap-3 rounded-md border border-gray-200 px-3 py-2">
+              <div className="min-w-0">
+                <Label htmlFor="cust-efiling" className="text-xs">E-Filing</Label>
+                <div className="text-[10px] text-gray-500 leading-tight">
+                  {annex === 'person'
+                    ? 'GDT files this buyer as a non-taxable person (code 2).'
+                    : annex === 'overseas'
+                    ? 'GDT files this buyer as an overseas company (code 3).'
+                    : annex === 'taxable'
+                    ? 'GDT files this buyer as a taxable person (code 1).'
+                    : form.efiling
+                    ? 'Pick a company type — it decides which fields GDT needs.'
+                    : 'Report this buyer to GDT. Its type then decides which fields are required.'}
+                </div>
+              </div>
+              <Switch
+                id="cust-efiling"
+                checked={!!form.efiling}
+                onCheckedChange={(v) => setForm(f => ({
+                  ...f,
+                  efiling: v,
+                  // Switching off hides the Khmer name, so drop text
+                  // nobody can see any more — what you see is what
+                  // gets saved. A value the row arrived with is kept,
+                  // and keeps the field on screen.
+                  nameKhmer: v || editing?.nameKhmer ? f.nameKhmer : '',
+                }))}
               />
             </div>
+          )}
+
+          {/* Field order is by requirement, not by topic: whatever the
+              operator MUST fill comes first, and what decides what else
+              is required comes first of all — here the company type,
+              which chooses between a TIN and a foreign tax ID. Optional
+              fields follow in descending usefulness. Same rule in every
+              form; see [[feedback-required-fields-first]]. */}
+          <div className="space-y-3">
+            {form.type === 'business' && !isPatient && !isStudent && (
+              <>
+                {/* Company type — Taxable or Overseas, the only two
+                    companies GDT knows. The third code, non-taxable
+                    person, is the Individual type above. Hidden on the
+                    Patients lens, which forces businessType='non_taxable'. */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs">
+                    Company type<span className="text-red-500"> *</span>
+                  </Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {BUSINESS_TYPE_OPTIONS.map((opt) => {
+                      const active = form.businessType === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setForm(f => ({
+                            ...f,
+                            businessType: opt.value,
+                            // Both taxable and overseas companies file
+                            // an identification number, so the TIN
+                            // survives that switch; only a non-taxable
+                            // row has none to carry.
+                            tin: opt.value === 'non_taxable' ? '' : f.tin,
+                            // Country code is an overseas-only column.
+                            countryCode: opt.value === 'oversee' ? f.countryCode : '',
+                          }))}
+                          className={`text-left rounded-md border px-3 py-2 transition-colors ${
+                            active
+                              ? 'bg-violet-50 border-violet-300 text-violet-700'
+                              : 'border-gray-200 hover:bg-gray-50 text-gray-700'
+                          }`}
+                          title={opt.hint}
+                        >
+                          <div className="text-sm font-medium">{opt.label}</div>
+                          <div className="text-[10px] text-gray-500 leading-tight">{opt.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {/* An old row saved as non-taxable now matches no
+                      option, so the picker opens empty. Said once,
+                      here, rather than leaving it looking like the
+                      choice was lost. */}
+                  {form.businessType === 'non_taxable' && (
+                    <div className="text-[10px] text-amber-700">
+                      Saved as Non-taxable, which GDT does not file as a company. Pick one.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* The two names are one thought — the same name in two
+                scripts — so they sit on one row whenever both are
+                shown, rather than with half the form between them. */}
+            {showKhmerName ? (
+              <div className="grid grid-cols-2 gap-3">
+                {nameField}
+                {khmerNameField}
+              </div>
+            ) : nameField}
+
+            {/* Right under the name for every type. For a person this
+                IS the identifier GDT reads into journal column E; for a
+                company that is the TIN below, and this stays the shop's
+                own reference — but it belongs beside the name either
+                way, so the form reads the same whichever type is on. */}
+            {!isStudent && cidField}
+
+
+            {form.type === 'business' && !isPatient && !isStudent && (
+              <>
+                {(form.businessType === 'taxable' || form.businessType === 'oversee') && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cust-tin" className="text-xs">
+                      {form.businessType === 'oversee' ? 'Foreign tax ID' : 'TIN'}
+                      <Star when={form.businessType === 'taxable' || annex === 'overseas'} />
+                    </Label>
+                    <Input
+                      id="cust-tin"
+                      value={form.tin ?? ''}
+                      onChange={(e) => setForm(f => ({ ...f, tin: e.target.value }))}
+                      placeholder={form.businessType === 'oversee' ? 'Tax number in the home country' : 'K001-1234567'}
+                      maxLength={LEN.tin}
+                    />
+                  </div>
+                )}
+
+                {/* Column E of the overseas annex. Free text: GDT
+                    publishes its own country-code list and we do not
+                    hold it, so the operator enters what the sheet
+                    asks for rather than picking from an invented one. */}
+                {form.businessType === 'oversee' && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cust-country" className="text-xs">
+                      Country code<Star when={annex === 'overseas'} />
+                    </Label>
+                    <Input
+                      id="cust-country"
+                      value={form.countryCode ?? ''}
+                      onChange={(e) => setForm(f => ({ ...f, countryCode: e.target.value.toUpperCase() }))}
+                      placeholder="e.g. SG"
+                      maxLength={8}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {form.type === 'business' && !isPatient && !isStudent && (
+              <>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cust-rep" className="text-xs">Representative</Label>
+                  <Input
+                    id="cust-rep"
+                    value={form.representative ?? ''}
+                    onChange={(e) => setForm(f => ({ ...f, representative: e.target.value }))}
+                    placeholder="Name of the contact person"
+                    maxLength={LEN.representative}
+                  />
+                </div>
+              </>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="cust-phone" className="text-xs">Phone</Label>
+                <Label htmlFor="cust-phone" className="text-xs">Phone<Star when={annex === 'overseas'} /></Label>
                 <Input
                   id="cust-phone"
                   type="tel"
@@ -1154,7 +1483,7 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="cust-email" className="text-xs">Email</Label>
+                <Label htmlFor="cust-email" className="text-xs">Email<Star when={annex === 'overseas'} /></Label>
                 <Input
                   id="cust-email"
                   type="email"
@@ -1165,26 +1494,6 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
                 />
               </div>
             </div>
-
-            {/* V214 / v-student-remark-swap — CID is a Sale / Patient
-                lens concept (matches your bookkeeping references).
-                Students don't use it; hide the field on that lens so
-                the popup stays focused. */}
-            {!isStudent && (
-              <div className="space-y-1.5">
-                <Label htmlFor="cust-cid" className="text-xs">Customer ID (CID)</Label>
-                <Input
-                  id="cust-cid"
-                  value={form.cid ?? ''}
-                  onChange={(e) => setForm(f => ({ ...f, cid: e.target.value }))}
-                  maxLength={LEN.cid}
-                  placeholder="CID-001"
-                />
-                <div className="text-[10px] text-gray-500">
-                  Your internal reference (e.g. <code>CID-001</code>, <code>CUS-014</code>). Free-form text.
-                </div>
-              </div>
-            )}
 
             {/* Patients lens — clinical block: DoB (→ derived age),
                 Height, Weight, Insurance. Sale > Customer skips
@@ -1347,75 +1656,20 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
               </div>
             )}
 
+            <div className="space-y-1.5">
+              <Label htmlFor="cust-addr" className="text-xs">Address<Star when={annex === 'overseas'} /></Label>
+              <Textarea
+                id="cust-addr"
+                value={form.address ?? ''}
+                onChange={(e) => setForm(f => ({ ...f, address: e.target.value }))}
+                placeholder="Street, sangkat, khan, province"
+                rows={2}
+                maxLength={LEN.longText}
+              />
+            </div>
+
             {form.type === 'business' && !isPatient && !isStudent && (
               <>
-                {/* Business sub-type — drives TIN visibility. The
-                    operator must pick one before saving (validation
-                    above + backend CHECK). Hidden on the Patients
-                    lens because we force businessType='non_taxable'
-                    for every patient (see emptyForm + openCreate). */}
-                <div className="space-y-1.5">
-                  <Label className="text-xs">
-                    Business type<span className="text-red-500"> *</span>
-                  </Label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {BUSINESS_TYPE_OPTIONS.map((opt) => {
-                      const active = form.businessType === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setForm(f => ({
-                            ...f,
-                            businessType: opt.value,
-                            // Drop a stale TIN when the operator
-                            // switches AWAY from taxable so the
-                            // hidden field doesn't carry leftover
-                            // value into the save.
-                            tin: opt.value === 'taxable' ? f.tin : '',
-                          }))}
-                          className={`text-left rounded-md border px-3 py-2 transition-colors ${
-                            active
-                              ? 'bg-violet-50 border-violet-300 text-violet-700'
-                              : 'border-gray-200 hover:bg-gray-50 text-gray-700'
-                          }`}
-                          title={opt.hint}
-                        >
-                          <div className="text-sm font-medium">{opt.label}</div>
-                          <div className="text-[10px] text-gray-500 leading-tight">{opt.hint}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {form.businessType === 'taxable' && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cust-tin" className="text-xs">
-                      TIN<span className="text-red-500"> *</span>
-                    </Label>
-                    <Input
-                      id="cust-tin"
-                      value={form.tin ?? ''}
-                      onChange={(e) => setForm(f => ({ ...f, tin: e.target.value }))}
-                      placeholder="K001-1234567"
-                      maxLength={LEN.tin}
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="cust-rep" className="text-xs">
-                    Representative<span className="text-red-500"> *</span>
-                  </Label>
-                  <Input
-                    id="cust-rep"
-                    value={form.representative ?? ''}
-                    onChange={(e) => setForm(f => ({ ...f, representative: e.target.value }))}
-                    placeholder="Name of the contact person"
-                    maxLength={LEN.representative}
-                  />
-                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="cust-site" className="text-xs">Site</Label>
                   <Input
@@ -1428,18 +1682,6 @@ export function Customers({ presentAs = 'customer' }: { presentAs?: 'customer' |
                 </div>
               </>
             )}
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-addr" className="text-xs">Address</Label>
-              <Textarea
-                id="cust-addr"
-                value={form.address ?? ''}
-                onChange={(e) => setForm(f => ({ ...f, address: e.target.value }))}
-                placeholder="Street, sangkat, khan, province"
-                rows={2}
-                maxLength={LEN.longText}
-              />
-            </div>
           </div>
 
           </div>

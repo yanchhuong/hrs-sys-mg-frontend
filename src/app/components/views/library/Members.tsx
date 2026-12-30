@@ -475,7 +475,7 @@ export function Members() {
       {/* V-library-member-summary-cards — three headline tiles
           (Total / Active / Expiring or Expired). Same visual family
           as the Items page tiles for consistency. */}
-      <div className="stat-strip">
+      <div className="stat-strip stat-cols-3">
         <StatCard label="Total Members" value={stats.total.toLocaleString('en-US')} icon={Users} tone="purple" />
         <StatCard label="Active" value={stats.active.toLocaleString('en-US')} icon={CheckCircle2} tone="green" />
         <StatCard label="Expiring / Expired" value={stats.expiringOrExpired.toLocaleString('en-US')} icon={AlertTriangle} tone="red" />

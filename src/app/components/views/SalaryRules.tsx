@@ -306,7 +306,7 @@ export function SalaryRules({ embedded = false }: Props = {}) {
       {/* Summary cards — hidden when embedded in Employee Settings, which
           renders its own KPI strip above the tabs. */}
       {!embedded && (
-      <div className="stat-strip">
+      <div className="stat-strip stat-cols-3">
         <StatCard label="Total Tiers" hint="Defined experience brackets" value={rules.length} icon={TrendingUp} tone="blue" />
         <StatCard label="Lowest Base" hint="Minimum tier salary" value={baseExtreme('min')} icon={DollarSign} tone="green" />
         <StatCard label="Highest Base" hint="Maximum tier salary" value={baseExtreme('max')} icon={DollarSign} tone="purple" />

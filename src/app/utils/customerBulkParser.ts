@@ -270,9 +270,6 @@ function parseRow(
       } else if (!ALLOWED_BIZ_TYPES.has(bizRaw)) {
         rec.errors.push(`Business Type "${row['Business Type']}" is not one of non_taxable / taxable / oversee.`);
       }
-      if (!representative) {
-        rec.errors.push('Representative is required for business customers.');
-      }
       if (bizRaw === 'taxable' && !tin) {
         rec.errors.push('TIN is required for Taxable business customers.');
       }

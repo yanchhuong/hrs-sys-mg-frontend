@@ -235,7 +235,7 @@ function AppContent() {
   // ────────────────────────────────────────────────────────────────
   const entry = NAV_BY_ID[currentView];
   const allowed = !!entry
-    && canView(entry.module)
+    && canView(entry.permission ?? entry.module)
     && isModuleAvailable(entry.module)
     && (entry.requireAlso ?? []).every(m => canView(m) && isModuleAvailable(m))
     && (entry.requireFeature !== 'has-active-agency' || hasActiveAgency());
@@ -246,7 +246,7 @@ function AppContent() {
     if (allowed) return null;
     const hit = NAV_LEAVES.find(l =>
       !l.hideFromSidebar
-      && canView(l.module)
+      && canView(l.permission ?? l.module)
       && isModuleAvailable(l.module)
       && (l.requireAlso ?? []).every(m => canView(m) && isModuleAvailable(m))
       && (l.requireFeature !== 'has-active-agency' || hasActiveAgency())

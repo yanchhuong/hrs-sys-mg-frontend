@@ -49,7 +49,7 @@ const CATEGORIES: CategoryDef[] = [
   {
     key: 'accounting', labelKey: 'apps.category.account',
     installedBadge: 'bg-emerald-100 text-emerald-700',
-    ids: ['customers', 'quotations', 'invoices', 'invoice-templates', 'pos', 'order-queue', 'vouchers', 'commission', 'vendors', 'bills', 'receipts', 'items', 'stock-movement', 'stock-adjustment', 'stock-count', 'consignment'],
+    ids: ['customers', 'quotations', 'invoices', 'invoice-templates', 'pos', 'order-queue', 'vouchers', 'commission', 'vendors', 'bills', 'receipts', 'items', 'stock-movement', 'stock-adjustment', 'stock-count', 'consignment', 'fixed-assets', 'asset-depreciation'],
   },
   {
     // Receivables — Business Agreements / Payment Plans (V251).
@@ -80,7 +80,8 @@ const CATEGORIES: CategoryDef[] = [
     installedBadge: 'bg-violet-100 text-violet-700',
     ids: [
       'attendance-report', 'payroll-report', 'compliance-report',
-      'sale-ledger', 'purchase-ledger', 'profit-loss',
+      'sale-ledger', 'purchase-ledger', 'profit-loss', 'asset-reports',
+      'efiling-sales', 'efiling-purchase', 'efiling-history',
     ],
   },
   {
@@ -198,7 +199,7 @@ export function AppLauncher({ currentView, onSelect: _onSelect }: AppLauncherPro
         .filter((l): l is typeof NAV_LEAVES[number] => !!l)
         .map(l => ({
           leaf: l,
-          installed: canView(l.module) && isModuleAvailable(l.module),
+          installed: canView(l.permission ?? l.module) && isModuleAvailable(l.module),
         }));
       return { ...c, items };
     }).filter(c => c.items.length > 0);

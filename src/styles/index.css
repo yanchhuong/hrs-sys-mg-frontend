@@ -347,7 +347,13 @@ html.lang-km .text-lg  { font-size: 0.9rem;   }  /* was 1.125rem */
    still pass the desktop column count via a `.stat-cols-N` modifier
    so wide screens keep their intended layout.
 
-   Apply: `<div className="stat-strip stat-cols-5">…cards…</div>`. */
+   Apply: `<div className="stat-strip stat-cols-5">…cards…</div>`.
+
+   PASS THE MODIFIER. Without one the grid is 2 columns, which is
+   right only for a 2-card strip; four cards silently became a 2x2
+   block on User Management, Plans and Cross-Tenant Users, and three
+   cards left one orphan on its own row (Cash Advances, Overtime,
+   Salary Rules, Library Members). Swept 2026-12-30. */
 .stat-strip {
   display: flex;
   gap: 0.75rem;
