@@ -127,6 +127,8 @@ export interface PromotionOffer {
   /** The stacking rule picked it. The cart applies these by default. */
   recommended: boolean;
   explain: string;
+  /** Why it is not applied — a few words, null when it is. */
+  note?: string | null;
 }
 
 /** A campaign that did not apply, and the rule that stopped it. */

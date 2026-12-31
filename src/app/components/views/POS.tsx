@@ -453,10 +453,16 @@ export function POS() {
   const [appliedPromos, setAppliedPromos] = useState<Map<string, { amount: number; name: string }>>(new Map());
   const appliedPromosRef = useRef(appliedPromos);
   appliedPromosRef.current = appliedPromos;
+  // v-promotion-auto-apply — campaigns come off by themselves, so the
+  // only thing worth remembering is the ones the cashier took OFF by
+  // hand. Without this the next evaluation would put each of them
+  // straight back and a reset would be impossible to make stick.
+  const promoOptOutRef = useRef<Set<string>>(new Set());
   const clearPromotions = () => {
     const empty = new Map<string, { amount: number; name: string }>();
     appliedPromosRef.current = empty;
     setAppliedPromos(empty);
+    promoOptOutRef.current = new Set();
     setPromoDiscount(0);
     setPromoEval(null);
     setPromoCode('');
@@ -844,13 +850,16 @@ export function POS() {
     return out;
   }, [cart, items, cartCurrency, cartRates]);
 
-  // Ask only while the checkout dialog is open — that is the one place
-  // the answer is shown, and a till idling on a full cart shouldn't
-  // poll the server. Debounced so typing a code doesn't fire per key.
+  // v-promotion-auto-apply — asked on every cart change, not only once
+  // the checkout dialog is open. The campaign comes off by itself now,
+  // so the cart footer has to show the real price while the customer is
+  // still choosing: a tile promising "$1.50 off" over a total that has
+  // not moved is worse than no badge at all. Debounced, so a burst of
+  // taps is one round trip, not ten.
   // A failure (module not installed, no permission) leaves promoEval
   // null, which hides the panel: promotions never block a sale.
   useEffect(() => {
-    if (!checkoutOpen || !promoLines || promoLines.length === 0) { setPromoEval(null); return; }
+    if (!promoLines || promoLines.length === 0) { setPromoEval(null); return; }
     let cancelled = false;
     const t = setTimeout(() => {
       promotionsPos.evaluate({
@@ -862,31 +871,42 @@ export function POS() {
         .then(e => {
           if (cancelled) return;
           setPromoEval(e);
-          // Re-price what is already ticked — the cart may have changed
-          // under it. An offer that no longer qualifies is dropped, so
-          // emptying the cart can never leave its discount behind.
+          // v-promotion-auto-apply — a campaign the cart qualifies for
+          // comes off by itself. The tile already promised the price,
+          // and a customer should not lose it because nobody ticked a
+          // box. Only the engine's recommended set is taken, so the
+          // stacking rule still decides; one the cashier reset stays
+          // off, and one they ticked against the recommendation stays
+          // on. Re-priced every time, because the cart moves under it:
+          // an offer that no longer qualifies is dropped, so emptying
+          // the cart can never leave its discount behind.
           const cur = appliedPromosRef.current;
-          if (cur.size === 0) return;
+          const optOut = promoOptOutRef.current;
           const before = [...cur.values()].reduce((s, x) => s + x.amount, 0);
           const next = new Map<string, { amount: number; name: string }>();
-          for (const id of cur.keys()) {
-            const offer = e.offers.find(o => o.promotionId === id);
-            if (!offer) continue;
+          for (const offer of e.offers) {
+            const id = offer.promotionId;
+            if (!cur.has(id) && !(offer.recommended && !optOut.has(id))) continue;
             const amt = priceInCart(Number(offer.discountAmount) || 0, 'USD', cartCurrency, cartRates);
             if (amt == null) continue;
             next.set(id, { amount: amt, name: offer.name });
           }
           const after = [...next.values()].reduce((s, x) => s + x.amount, 0);
-          if (next.size === cur.size && after === before) return;
+          const same = next.size === cur.size && after === before
+            && [...next.keys()].every(k => cur.has(k));
+          if (same) return;
           appliedPromosRef.current = next;
           setAppliedPromos(next);
           setPromoDiscount(v => Math.max(0, v + (after - before)));
+          // A promotion is always a flat amount off; a percent-mode
+          // field would re-read the number as a percentage of the cart.
+          if (next.size > 0) setDiscountType('amount');
           setDiscountValue(v => Math.max(0, Number(v) + (after - before)));
         })
         .catch(() => { if (!cancelled) setPromoEval(null); });
     }, 250);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [checkoutOpen, promoLines, customerId, promoCode, cartCurrency, cartRates]);
+  }, [promoLines, customerId, promoCode, cartCurrency, cartRates]);
 
   // Customer switched with campaigns ticked → take their discount back
   // off. Per-customer limits are judged against whoever is picked, so an
@@ -899,6 +919,9 @@ export function POS() {
     const empty = new Map<string, { amount: number; name: string }>();
     appliedPromosRef.current = empty;
     setAppliedPromos(empty);
+    // A new customer starts with a clean slate: the last one's resets
+    // were about their offers, not these.
+    promoOptOutRef.current = new Set();
     setPromoDiscount(v => Math.max(0, v - sum));
     setDiscountValue(v => Math.max(0, Number(v) - sum));
   }, [customerId]);
@@ -915,9 +938,13 @@ export function POS() {
     if (cur.has(offer.promotionId)) {
       delta = -cur.get(offer.promotionId)!.amount;
       next.delete(offer.promotionId);
+      // v-promotion-auto-apply — remember the reset, or the next
+      // evaluation (a second later, on any cart change) puts it back.
+      promoOptOutRef.current.add(offer.promotionId);
     } else {
       delta = amount;
       next.set(offer.promotionId, { amount, name: offer.name });
+      promoOptOutRef.current.delete(offer.promotionId);
     }
     appliedPromosRef.current = next;
     setAppliedPromos(next);
@@ -3907,16 +3934,20 @@ function PosCheckoutDialog({
                     const amount = fromUsd(Number(o.discountAmount)) ?? 0;
                     const isApplied = appliedPromos.has(o.promotionId);
                     return (
-                      <li key={o.promotionId} className="flex items-center gap-2 text-[12px]">
+                      <li key={o.promotionId} className={`flex items-center gap-2 text-[12px] ${isApplied ? '' : 'opacity-60'}`}>
                         <BadgePercent className="h-3 w-3 text-pink-700 shrink-0" />
-                        <span className="flex-1 truncate">
+                        <span className="flex-1 truncate" title={o.note ? `${o.explain} — ${o.note}` : o.explain}>
                           <span className="font-medium">{o.name}</span>
                           {o.code && <span className="text-gray-500"> · {o.code}</span>}
                           <span className="text-rose-700 font-medium"> · −{money(amount)}</span>
                           <span className="text-gray-500"> · {o.explain}</span>
                         </span>
-                        {o.recommended && !isApplied && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 shrink-0">Best</span>
+                        {/* v-promotion-short-reason — a few words, not a
+                            sentence that runs off the end of the row. The
+                            whole of it is on hover, for the rare case the
+                            cashier is asked. */}
+                        {!isApplied && o.note && (
+                          <span className="text-[10px] text-gray-500 shrink-0 hidden sm:inline">{o.note}</span>
                         )}
                         <button
                           type="button"
@@ -3925,7 +3956,7 @@ function PosCheckoutDialog({
                             ? 'text-[10px] px-2 py-0.5 rounded border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 shrink-0'
                             : 'text-[10px] px-2 py-0.5 rounded border border-pink-300 bg-white text-pink-800 hover:bg-pink-100 shrink-0'}
                         >
-                          {isApplied ? 'Applied — Reset' : 'Use this time'}
+                          {isApplied ? 'Remove' : 'Use'}
                         </button>
                       </li>
                     );
