@@ -7,7 +7,7 @@ import { Switch } from '../ui/switch';
 import { Label } from '../ui/label';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Clock, User, Eye, Hash, Receipt as ReceiptIcon, Landmark, Upload, X as XIcon, Plus, Trash2, Info, BellRing, Printer, MonitorPlay, Coins, Gift, Percent as PercentIcon } from 'lucide-react';
+import { Clock, User, Eye, Hash, Receipt as ReceiptIcon, Landmark, Upload, X as XIcon, Plus, Trash2, Info, BellRing, Printer, MonitorPlay, Coins, Percent as PercentIcon } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { toast } from 'sonner';
 import { QrCropDialog } from './QrCropDialog';
@@ -23,7 +23,6 @@ import {
 import { ImageDropZone } from './ImageDropZone';
 import * as paywayApi from '../../api/payway';
 import { PayWaySettingsDialog } from './PayWaySettingsDialog';
-import { Loyalty } from '../views/Loyalty';
 import { CommissionSettings } from '../views/CommissionSettings';
 import { DropdownSelect } from './DropdownSelect';
 import { useAuth } from '../../context/AuthContext';
@@ -128,7 +127,7 @@ function timeAgo(iso: string | null): string {
  * flag, then PUTs the lot on Save. Cancel discards in-flight
  * changes — never persists until Save is clicked.</p>
  */
-type Section = 'display' | 'numbering' | 'tax' | 'bank' | 'reminders' | 'receipt' | 'slides' | 'currency' | 'loyalty' | 'commission';
+type Section = 'display' | 'numbering' | 'tax' | 'bank' | 'reminders' | 'receipt' | 'slides' | 'currency' | 'commission';
 
 export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }: Props) {
   const [draft, setDraft] = useState<settingsApi.AccountingSettings>(() => settingsApi.defaultsFor(scope));
@@ -539,10 +538,13 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
       { key: 'receipt' as Section, label: 'Receipt', hint: 'Print layout: PAID stamp, SKU, paper size', icon: <Printer className="h-4 w-4" /> },
       { key: 'bank' as Section, label: 'Bank Account', hint: 'KHQR + bank details for scan-to-pay at checkout', icon: <Landmark className="h-4 w-4" /> },
       { key: 'slides' as Section, label: 'Display Ads', hint: 'Carousel shown on the customer screen when idle', icon: <MonitorPlay className="h-4 w-4" /> },
-      { key: 'loyalty' as Section, label: 'Loyalty', hint: 'Point / Stamp / Birthday reward programs', icon: <Gift className="h-4 w-4" /> },
+      // v-marketing-loyalty-app — Loyalty used to sit here, as a POS
+      // Settings section. It is now its own app under Customer
+      // Marketing: a rewards programme owes customers money and
+      // deserves its own permission, not a till setting.
       // v-commission-mvp — sales-commission plans (per-seller
-      // payout rate). Sits next to Loyalty because both configure
-      // downstream-of-sale rewards (customer vs. seller).
+      // payout rate). Commission is the seller side of the same
+      // sale and does stay a POS setting.
       { key: 'commission' as Section, label: 'Commission', hint: 'Seller-side commission plans (% / $ per sale)', icon: <PercentIcon className="h-4 w-4" /> },
     ] : []),
     // Currency picker (V166). Tenant-wide setting — appears on every
@@ -968,18 +970,7 @@ export function AccountingSettingsDialog({ open, onOpenChange, scope, onSaved }:
               />
             )}
 
-            {/* v-loyalty-mvp — embed the full Loyalty settings page
-                (Programs list + type-aware Create/Edit dialog)
-                inside the POS settings drawer. Same component the
-                sidebar's Loyalty leaf renders — a cashier admin
-                doesn't have to leave POS Settings to spin up a new
-                Stamp / Point program. */}
-            {section === 'loyalty' && scope === 'pos' && (
-              <Loyalty />
-            )}
-
-            {/* v-commission-mvp — Commission Plans settings live
-                alongside Loyalty in the POS drawer. The Sale →
+            {/* v-commission-mvp — Commission Plans. The Sale →
                 Commission report reads these plans to compute
                 per-seller payouts. */}
             {section === 'commission' && scope === 'pos' && (

@@ -180,6 +180,10 @@ const INSTALL_GROUPS: Array<{ label: string; modules: Array<{ key: string; label
     { key: 'fixed_asset',        label: 'Assets' },
     { key: 'asset_depreciation', label: 'Depreciation' },
   ] },
+  { label: 'Customer Marketing', modules: [
+    { key: 'loyalty',   label: 'Loyalty' },
+    { key: 'promotion', label: 'Promotion' },
+  ] },
   { label: 'Cash Flow', modules: [
     { key: 'transaction', label: 'Transactions' },
     { key: 'cashadvance', label: 'Cash Advance' },

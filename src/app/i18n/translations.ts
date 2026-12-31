@@ -26,6 +26,7 @@ export const dict: Dict = {
   'header.apps':              { en: 'Apps',                 km: 'កម្មវិធី',           zh: '应用' },
   'apps.category.account':    { en: 'Account',              km: 'គណនី',              zh: '账务' },
   'apps.category.receivables':{ en: 'Receivables',          km: 'ការប្រមូលបំណុល',      zh: '应收账款' },
+  'apps.category.marketing':  { en: 'Customer Marketing',   km: 'ទីផ្សារអតិថិជន',      zh: '客户营销' },
   'apps.category.cashflow':   { en: 'Cash Flow',            km: 'លំហូរសាច់ប្រាក់',     zh: '现金流' },
   'apps.category.hr':         { en: 'HR Management',        km: 'គ្រប់គ្រងធនធានមនុស្ស', zh: '人力资源' },
   'apps.category.admin':      { en: 'Administration',       km: 'រដ្ឋបាល',           zh: '管理' },
@@ -148,6 +149,9 @@ export const dict: Dict = {
   'print.a5_hint':            { en: 'Half sheet, 148 × 210 mm', km: 'កន្លះសន្លឹក 148 × 210 mm', zh: '半张，148 × 210 mm' },
   'print.a4_hint':            { en: 'Full sheet, 210 × 297 mm', km: 'មួយសន្លឹកពេញ 210 × 297 mm', zh: '整张，210 × 297 mm' },
   'nav.receivables':              { en: 'Receivables',            km: 'ការប្រមូលបំណុល',      zh: '应收账款' },
+  // v-marketing-loyalty-app — Customer Marketing group.
+  'nav.marketing':                { en: 'Customer Marketing',     km: 'ទីផ្សារអតិថិជន',        zh: '客户营销' },
+  'nav.promotions':               { en: 'Promotions',             km: 'ការផ្សព្វផ្សាយ',         zh: '促销活动' },
   'nav.receivables.plans':        { en: 'Payment Plans',          km: 'ផែនការទូទាត់',         zh: '付款计划' },
   'nav.receivables.schedules':    { en: 'Schedules',              km: 'កាលវិភាគ',             zh: '付款排程' },
   'nav.receivables.collections':  { en: 'Collections',            km: 'ការប្រមូល',           zh: '催收' },

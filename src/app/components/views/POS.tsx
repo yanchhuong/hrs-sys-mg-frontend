@@ -7,6 +7,7 @@ import {
   ClipboardList, Gift, Star, Stamp as StampIcon, Trash2, ChefHat,
   Maximize2, Minimize2, Warehouse as WarehouseIcon,
   ChevronRight, ScanBarcode, Ticket, Paperclip, UserPlus, Clock, ChevronsUp, ChevronsDown,
+  BadgePercent, Ban,
 } from 'lucide-react';
 import * as attachmentsApi from '../../api/attachments';
 import { AttachmentsPanel } from '../common/AttachmentsPanel';
@@ -47,6 +48,17 @@ import { resolveAssetUrl } from '../../api/client';
 import * as warehousesApi from '../../api/warehouses';
 import * as customersApi from '../../api/customers';
 import { loyaltyPos, type CustomerLoyaltyState, type EarnSummary, type CustomerBalanceSummary, type LoyaltyType } from '../../api/loyalty';
+// v-marketing-promotion — campaigns are evaluated at the counter and
+// recorded only once the sale is paid, exactly like a loyalty burn.
+import {
+  promotionsPos,
+  shelfOfferFor, shelfOfferText,
+  type PromotionEvaluation, type PromotionOffer, type PromotionCartLine,
+  type PromotionShelfOffer,
+} from '../../api/promotions';
+// v-promotion-items-in-pos — the handoff the Promotions list leaves for
+// "View items in POS".
+import { POS_PROMO_FILTER_KEY, type PosPromoFilter } from '../../utils/posPromoFilter';
 import * as settingsApi from '../../api/accountingSettings';
 // {@code settingsApi.getCompanyInfo} lives in the sibling `settings.ts`
 // module, not this one — pull it in under a separate alias so the
@@ -215,6 +227,33 @@ export function POS() {
   // items already come in it). [] when never set, or an older server.
   const [categoryOrder, setCategoryOrder] = useState<string[]>([]);
   useEffect(() => { itemsApi.categoryOrder().then(setCategoryOrder).catch(() => { /* default order */ }); }, []);
+  /** v-promotion-on-the-shelf — the running campaigns, so every tile can
+   *  wear its own offer instead of the cashier having to remember which
+   *  items are on promotion this week. Fetched once; the list is tiny
+   *  (one row per campaign, not per item) and goes empty by itself when
+   *  a campaign expires or is switched off. A tenant without the
+   *  Promotion module simply gets nothing — the catch is the feature
+   *  switch. */
+  const [promoShelf, setPromoShelf] = useState<PromotionShelfOffer[]>([]);
+  useEffect(() => { promotionsPos.shelf().then(setPromoShelf).catch(() => setPromoShelf([])); }, []);
+  /** v-promotion-items-in-pos — "View items in POS" on the Promotions
+   *  list lands here: the grid narrows to that campaign's items and a
+   *  chip says which campaign is holding it. The ids travel in the
+   *  handoff rather than being read off the shelf, so a paused or
+   *  coded campaign can be inspected the same way. Read once and
+   *  cleared, so a later visit to POS opens on the whole catalogue. */
+  const [promoFilter, setPromoFilter] = useState<PosPromoFilter | null>(null);
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(POS_PROMO_FILTER_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(POS_PROMO_FILTER_KEY);
+      const f = JSON.parse(raw) as PosPromoFilter;
+      if (f && typeof f.id === 'string') {
+        setPromoFilter({ ...f, itemIds: f.itemIds ?? [], categories: f.categories ?? [] });
+      }
+    } catch { /* private mode, or a payload we don't recognise */ }
+  }, []);
   const [customers, setCustomers] = useState<customersApi.Customer[]>([]);
   const [openOrders, setOpenOrders] = useState<PosOrder[]>([]);
   /** V165 — paid orders still moving through the kitchen pipeline
@@ -244,7 +283,7 @@ export function POS() {
   // first page whenever the visible filter set changes.
   const POS_PAGE = 10;
   const [visibleCount, setVisibleCount] = useState<number>(POS_PAGE);
-  useEffect(() => { setVisibleCount(POS_PAGE); }, [search, categoryFilter, warehouseFilter]);
+  useEffect(() => { setVisibleCount(POS_PAGE); }, [search, categoryFilter, promoFilter, warehouseFilter]);
   // Callback ref: attaches an IntersectionObserver the moment the
   // sentinel <div> mounts (which only happens once the loading/gate
   // guards below have passed). Kept ref-callback rather than useEffect
@@ -271,6 +310,10 @@ export function POS() {
     // qty rows.
     if (!itemsApi.isItemSellable(i)) return false;
     if (categoryFilter !== 'all' && normalCat(i.category) !== categoryFilter) return false;
+    // v-promotion-items-in-pos — arrived from the Promotions list: only
+    // what that campaign covers, by item or by category.
+    if (promoFilter && !(promoFilter.itemIds.includes(i.id)
+        || promoFilter.categories.includes(normalCat(i.category)))) return false;
     if (warehouseFilter && (i.warehouseId ?? '') !== warehouseFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -281,7 +324,7 @@ export function POS() {
     return i.name.toLowerCase().includes(q)
         || (i.sku ?? '').toLowerCase().includes(q)
         || (i.barcode ?? '').toLowerCase().includes(q);
-  }), [items, categoryFilter, warehouseFilter, search]);
+  }), [items, categoryFilter, promoFilter, warehouseFilter, search]);
 
   // The rendered window. Memoised for the same reason as above, and
   // so the memoised PosItemCard children actually hit their cache.
@@ -391,6 +434,34 @@ export function POS() {
     panelRewardsRef.current = empty;
     setPanelRewards(empty);
   };
+  /** v-marketing-promotion — what this cart qualifies for, what the
+   *  cashier has ticked, and the code they typed.
+   *
+   *  Same lifecycle as panelRewards above: ticking a campaign takes the
+   *  discount off the cart now, and the redemption is written only
+   *  after Confirm Payment succeeds — so an abandoned cart never spends
+   *  a coupon, and a campaign limited to 100 uses is not burned by
+   *  someone browsing.
+   *
+   *  Amounts here are in the cart's currency. The engine works in
+   *  dollars (a campaign that says "$5 off" has to mean $5 in a riel
+   *  shop too), so the cart is converted on the way out and the
+   *  discount converted back on the way in. */
+  const [promoEval, setPromoEval] = useState<PromotionEvaluation | null>(null);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoDiscount, setPromoDiscount] = useState<number>(0);
+  const [appliedPromos, setAppliedPromos] = useState<Map<string, { amount: number; name: string }>>(new Map());
+  const appliedPromosRef = useRef(appliedPromos);
+  appliedPromosRef.current = appliedPromos;
+  const clearPromotions = () => {
+    const empty = new Map<string, { amount: number; name: string }>();
+    appliedPromosRef.current = empty;
+    setAppliedPromos(empty);
+    setPromoDiscount(0);
+    setPromoEval(null);
+    setPromoCode('');
+  };
+
   const [taxType, setTaxType] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -678,7 +749,12 @@ export function POS() {
     () => cart.reduce((s, l) => s + l.quantity * l.unitPrice, 0),
     [cart],
   );
-  const effectiveDiscountValue = posSettings.showDiscount ? discountValue : loyaltyDiscount;
+  // Hiding the Discount row hides the CASHIER's field, not a discount
+  // the customer has already earned: a redeemed reward and an applied
+  // promotion must still come off the total when that row is off.
+  const effectiveDiscountValue = posSettings.showDiscount
+    ? discountValue
+    : loyaltyDiscount + promoDiscount;
   const effectiveTaxType       = posSettings.showTax     ? taxType        : null;
   const discountAmount = useMemo(() => {
     // Hidden manual discount → only the loyalty amount remains, and that
@@ -694,6 +770,21 @@ export function POS() {
   const taxable = Math.max(0, subtotal - discountAmount);
   const taxAmount = (taxable * taxRate) / 100;
   const total = taxable + taxAmount;
+  /** v-promotion-total-after-discount — what the footer breaks the
+   *  discount into. The three sources share one slot on the order, so
+   *  they are split here in the order they are least likely to surprise:
+   *  the campaign the customer was shown, then the reward they earned,
+   *  then whatever the cashier keyed. Each is clamped against the total
+   *  so a percent-mode cart (where promotions cannot be ticked anyway)
+   *  can never print more than it takes off. */
+  const promoPart   = Math.min(promoDiscount, discountAmount);
+  const loyaltyPart = Math.min(loyaltyDiscount, Math.max(0, discountAmount - promoPart));
+  const manualPart  = Math.max(0, discountAmount - promoPart - loyaltyPart);
+  /** One campaign: name it. Several: count them — the checkout panel is
+   *  where they are listed one by one. */
+  const promoLabel = appliedPromos.size === 1
+    ? [...appliedPromos.values()][0].name
+    : appliedPromos.size > 1 ? `Promotions (${appliedPromos.size})` : 'Promotion';
 
   /* ----- customer-display mirror channel ----- */
   // Open the channel once on mount. Reply to request-state pings
@@ -730,6 +821,112 @@ export function POS() {
       .catch(() => { if (!cancelled) setLoyaltyState(null); });
     return () => { cancelled = true; };
   }, [customerId]);
+
+  /* ----- v-marketing-promotion ----- */
+  // The cart as the promotion engine reads it. The engine prices in
+  // dollars — a campaign that says "$5 off" has to mean $5 in a riel
+  // shop too — so every line is converted on the way out. A line with
+  // no rate makes the whole question unanswerable, and we would rather
+  // ask nothing than discount against a made-up base: null = don't ask.
+  const promoLines = useMemo<PromotionCartLine[] | null>(() => {
+    const byId = new Map(items.map(i => [i.id, i]));
+    const out: PromotionCartLine[] = [];
+    for (const l of cart) {
+      const usd = priceInCart(l.unitPrice, cartCurrency, 'USD', cartRates);
+      if (usd == null) return null;
+      out.push({
+        itemId: l.stockItemId ?? null,
+        category: (l.stockItemId ? byId.get(l.stockItemId)?.category : null) ?? null,
+        quantity: l.quantity,
+        unitPrice: usd,
+      });
+    }
+    return out;
+  }, [cart, items, cartCurrency, cartRates]);
+
+  // Ask only while the checkout dialog is open — that is the one place
+  // the answer is shown, and a till idling on a full cart shouldn't
+  // poll the server. Debounced so typing a code doesn't fire per key.
+  // A failure (module not installed, no permission) leaves promoEval
+  // null, which hides the panel: promotions never block a sale.
+  useEffect(() => {
+    if (!checkoutOpen || !promoLines || promoLines.length === 0) { setPromoEval(null); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      promotionsPos.evaluate({
+        lines: promoLines,
+        customerId,
+        channel: 'POS',
+        code: promoCode.trim() || null,
+      })
+        .then(e => {
+          if (cancelled) return;
+          setPromoEval(e);
+          // Re-price what is already ticked — the cart may have changed
+          // under it. An offer that no longer qualifies is dropped, so
+          // emptying the cart can never leave its discount behind.
+          const cur = appliedPromosRef.current;
+          if (cur.size === 0) return;
+          const before = [...cur.values()].reduce((s, x) => s + x.amount, 0);
+          const next = new Map<string, { amount: number; name: string }>();
+          for (const id of cur.keys()) {
+            const offer = e.offers.find(o => o.promotionId === id);
+            if (!offer) continue;
+            const amt = priceInCart(Number(offer.discountAmount) || 0, 'USD', cartCurrency, cartRates);
+            if (amt == null) continue;
+            next.set(id, { amount: amt, name: offer.name });
+          }
+          const after = [...next.values()].reduce((s, x) => s + x.amount, 0);
+          if (next.size === cur.size && after === before) return;
+          appliedPromosRef.current = next;
+          setAppliedPromos(next);
+          setPromoDiscount(v => Math.max(0, v + (after - before)));
+          setDiscountValue(v => Math.max(0, Number(v) + (after - before)));
+        })
+        .catch(() => { if (!cancelled) setPromoEval(null); });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [checkoutOpen, promoLines, customerId, promoCode, cartCurrency, cartRates]);
+
+  // Customer switched with campaigns ticked → take their discount back
+  // off. Per-customer limits are judged against whoever is picked, so an
+  // offer the previous customer earned must not ride along; the next
+  // evaluation re-offers anything the new one is entitled to.
+  useEffect(() => {
+    const cur = appliedPromosRef.current;
+    if (cur.size === 0) return;
+    const sum = [...cur.values()].reduce((s, e) => s + e.amount, 0);
+    const empty = new Map<string, { amount: number; name: string }>();
+    appliedPromosRef.current = empty;
+    setAppliedPromos(empty);
+    setPromoDiscount(v => Math.max(0, v - sum));
+    setDiscountValue(v => Math.max(0, Number(v) - sum));
+  }, [customerId]);
+
+  /** Tick / untick a campaign. Like a loyalty reward, the discount comes
+   *  off the cart now and the redemption is written only after Confirm
+   *  Payment succeeds — an abandoned cart never spends a coupon. */
+  const togglePromotion = (offer: PromotionOffer) => {
+    const amount = priceInCart(Number(offer.discountAmount) || 0, 'USD', cartCurrency, cartRates);
+    if (amount == null) { toast.error(NO_DOLLAR_RATE); return; }
+    const cur = appliedPromosRef.current;
+    const next = new Map(cur);
+    let delta: number;
+    if (cur.has(offer.promotionId)) {
+      delta = -cur.get(offer.promotionId)!.amount;
+      next.delete(offer.promotionId);
+    } else {
+      delta = amount;
+      next.set(offer.promotionId, { amount, name: offer.name });
+    }
+    appliedPromosRef.current = next;
+    setAppliedPromos(next);
+    setPromoDiscount(v => Math.max(0, v + delta));
+    // A promotion is always a flat amount off; a percent-mode field
+    // would re-read the number as a percentage of the cart.
+    setDiscountType('amount');
+    setDiscountValue(v => Math.max(0, Number(v) + delta));
+  };
 
   // Build + broadcast a snapshot on every cart / totals / settings
   // change. The display window treats this as the single source of
@@ -1094,6 +1291,7 @@ export function POS() {
     setCart([]); setCurrentOrder(null); setCartCurrencyLock(null); setCustomerId(null);
     setDiscountType('amount'); setDiscountValue(0); setLoyaltyDiscount(0); setTaxType(null); setNotes('');
     clearPanelRewards();
+    clearPromotions();
     // Intentionally don't reset paidSnapshot here — checkout calls
     // newSale() right after setting the splash and we want the
     // customer screen to keep showing "Thank you" until the cashier
@@ -1215,6 +1413,29 @@ export function POS() {
         }
         clearPanelRewards();
       }
+      // v-marketing-promotion — write the redemptions now that the sale
+      // is paid. A failure here is reported but never undoes anything:
+      // the goods are handed over and the invoice is settled, so the
+      // worst case is a campaign counter that reads one use light.
+      const pendingPromos = appliedPromosRef.current;
+      if (pendingPromos.size > 0) {
+        try {
+          await promotionsPos.redeem({
+            uses: [...pendingPromos.entries()].map(([promotionId, e]) => ({
+              promotionId,
+              // Back to dollars — the ledger is kept in one currency.
+              discountAmount: priceInCart(e.amount, cartCurrency, 'USD', cartRates) ?? 0,
+            })),
+            customerId: checked.customerId ?? customerId,
+            invoiceId: checked.invoiceId ?? null,
+            posOrderId: checked.id,
+            code: promoCode.trim() || null,
+          });
+        } catch (e) {
+          toast.error(`Promotion could not be recorded: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        clearPromotions();
+      }
       setOpenOrders(prev => prev.filter(o => o.id !== checked.id));
       // V165 — the just-paid order enters the kitchen pipeline at
       // 'requested'. Prepend it so the Active Orders drawer reflects
@@ -1325,6 +1546,7 @@ export function POS() {
 
   const resumeOrder = async (o: PosOrder) => {
     clearPanelRewards();
+    clearPromotions();
     // v-pos-cart-currency — the ticket keeps its own currency (its lines
     // are already in it); cartCurrency now follows currentOrder.
     setCartCurrencyLock(null);
@@ -1461,7 +1683,14 @@ export function POS() {
   // dropdown so typeahead can suggest items the operator hasn't
   // narrowed yet.
   const sellable = items.filter(itemsApi.isItemSellable);
-  const sellableSearched = sellable.filter(matchesSearch);
+  // v-promotion-items-in-pos — the campaign filter narrows the grid, so
+  // the chip counts have to narrow with it; "All (2)" over a single tile
+  // is the kind of small lie that makes an operator distrust the rest.
+  const inPromoFilter = (i: itemsApi.Item) =>
+    !promoFilter
+    || promoFilter.itemIds.includes(i.id)
+    || promoFilter.categories.includes(normalCat(i.category));
+  const sellableSearched = sellable.filter(i => matchesSearch(i) && inPromoFilter(i));
 
   // v-perf-memo-pos — id → item lookup used by the cart-row image
   // resolver below. Building the map once per render (O(N)) beats
@@ -1627,6 +1856,15 @@ export function POS() {
                   flashAt={added.at}
                   line={l}
                   imageUrl={(l.stockItemId && resolveAssetUrl(itemsApi.tileImageOf(itemsById.get(l.stockItemId) ?? {}))) || null}
+                  promo={(() => {
+                    // v-promotion-after-the-name — the same campaign the
+                    // tile wore, repeated on the row it became. Resolved
+                    // from the catalogue item, so an ad-hoc line (no
+                    // stock item behind it) simply carries none.
+                    const src = l.stockItemId ? itemsById.get(l.stockItemId) : undefined;
+                    const o = src ? shelfOfferFor(promoShelf, src) : null;
+                    return o ? shelfOfferText(o) : undefined;
+                  })()}
                   currency={cartCurrency}
                   maxQty={maxQty}
                   onQty={n => setLineQty(idx, n)}
@@ -1704,6 +1942,57 @@ export function POS() {
         >
           <ChevronsDown className="h-3.5 w-3.5" />
         </button>
+        {/* v-promotion-total-after-discount — the button shows what is
+            owed; on its own that is a number with no story. A cart of
+            $16 that charges $14.40 has to say where the $1.60 went, or
+            the cashier cannot answer the customer who asks. Shown only
+            when there is something to explain, so a plain sale keeps
+            the footer it had. */}
+        {(discountAmount > 0 || taxAmount > 0) && (
+          <div className="space-y-0.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-gray-500">Subtotal</span>
+              <span className="tabular-nums text-gray-700">{formatCurrencyAmount(subtotal, cartCurrency)}</span>
+            </div>
+            {promoPart > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-pink-700 inline-flex items-center gap-1">
+                  <BadgePercent className="h-3 w-3 shrink-0" />
+                  {promoLabel}
+                </span>
+                <span className="shrink-0 tabular-nums text-pink-700">−{formatCurrencyAmount(promoPart, cartCurrency)}</span>
+              </div>
+            )}
+            {loyaltyPart > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-purple-700 inline-flex items-center gap-1">
+                  <Gift className="h-3 w-3 shrink-0" />
+                  Loyalty reward
+                </span>
+                <span className="shrink-0 tabular-nums text-purple-700">−{formatCurrencyAmount(loyaltyPart, cartCurrency)}</span>
+              </div>
+            )}
+            {manualPart > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-gray-500">Discount</span>
+                <span className="tabular-nums text-rose-700">−{formatCurrencyAmount(manualPart, cartCurrency)}</span>
+              </div>
+            )}
+            {discountAmount > 0 && (
+              <div className="flex items-center justify-between gap-2 font-semibold text-gray-700">
+                <span>Total after discount</span>
+                <span className="tabular-nums">{formatCurrencyAmount(taxable, cartCurrency)}</span>
+              </div>
+            )}
+            {taxAmount > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-gray-500">Tax{invoiceKind === 'tax' ? ' (VAT 10%)' : ''}</span>
+                <span className="tabular-nums text-gray-700">{formatCurrencyAmount(taxAmount, cartCurrency)}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* v-pos-total-row — "Total" and the items (number × unit, per unit)
             at 12px; the amount in red. v-pos-checkout-total — with a
             Checkout button the amount rides on it instead, so this row only
@@ -1945,6 +2234,22 @@ export function POS() {
                   the rest fold into "+N more" (it was a fixed 4). The
                   selected chip always stays in view. Empty buckets are
                   hidden unless selected; "All" is always in the list. */}
+              {/* v-promotion-items-in-pos — arrived from the Promotions
+                  list. The chip is the whole state: it names the campaign
+                  holding the grid and its ✕ gives the catalogue back, so
+                  a short grid is never a mystery. */}
+              {promoFilter && (
+                <button
+                  type="button"
+                  onClick={() => setPromoFilter(null)}
+                  title={`Showing only ${promoFilter.name} — tap to show every item`}
+                  className="shrink-0 inline-flex items-center gap-1.5 h-8 rounded-full bg-pink-600 pl-3 pr-2 text-xs font-semibold text-white shadow-sm hover:bg-pink-700 transition"
+                >
+                  <BadgePercent className="h-3.5 w-3.5" />
+                  <span className="max-w-[10rem] truncate">{promoFilter.name}</span>
+                  <X className="h-3.5 w-3.5 opacity-80" />
+                </button>
+              )}
               <PosCategoryChips
                 keys={chipKeys.filter(key => key === 'all' || categoryFilter === key || (categoryCounts.get(key) ?? 0) > 0)}
                 counts={categoryCounts}
@@ -2066,7 +2371,12 @@ export function POS() {
               <div className="text-sm text-gray-500 text-center mt-8">
                 {items.length === 0
                   ? 'No active items. Add items in Stock → Items.'
-                  : 'No items match your search.'}
+                  : promoFilter
+                    // v-promotion-items-in-pos — the campaign, not the
+                    // search, is what emptied the grid; say so, because
+                    // the fix is the chip above, not the search box.
+                    ? `Nothing on sale here is covered by ${promoFilter.name}.`
+                    : 'No items match your search.'}
               </div>
             ) : (
               // v-pos-mobile-drawer — 3-per-row on <sm matches the
@@ -2080,7 +2390,7 @@ export function POS() {
                     first screenful fast. The sentinel below expands
                     the window as the cashier scrolls. */}
                 {visibleItems.map(it => (
-                  <PosItemCard key={it.id} item={it} currency={cartCurrency} rates={cartRates} onAdd={stableOnItemTap} />
+                  <PosItemCard key={it.id} item={it} currency={cartCurrency} rates={cartRates} onAdd={stableOnItemTap} promos={promoShelf} />
                 ))}
                 {visibleCount < filteredItems.length && (
                   <div
@@ -2242,6 +2552,11 @@ export function POS() {
         loyaltyState={loyaltyState}
         cartLines={cart}
         catalogItems={items}
+        promoEval={promoEval}
+        promoCode={promoCode}
+        onPromoCodeChange={setPromoCode}
+        appliedPromos={appliedPromos}
+        onPromoToggle={togglePromotion}
         onLoyaltyChanged={() => {
           // Re-fetch balance snapshot + this customer's state so the
           // picker chip + LoyaltyPanel reflect the burn.
@@ -2519,13 +2834,18 @@ function useAddedPulse(ref: MutableRefObject<HTMLElement | null>, n: number, at:
   }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: {
+const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd, promos }: {
   item: itemsApi.Item;
   /** The cart's currency and its rates: the tile shows what a tap adds. */
   currency: PosCurrency;
   rates: CartRates;
   onAdd: (it: itemsApi.Item) => void;
+  /** v-promotion-on-the-shelf - every running campaign; the tile picks
+   *  its own. Passing the list rather than a per-item label keeps the
+   *  memo intact: one stable array for the whole grid. */
+  promos?: PromotionShelfOffer[];
 }) {
+  const promo = shelfOfferFor(promos, item);
   // v-single-currency-tenants — no rate into the cart's currency: the
   // item's own price, greyed (a tap explains why it is not added).
   const cartPrice = priceInCart(item.unitPrice, item.currency, currency, rates);
@@ -2542,7 +2862,11 @@ const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: 
       onClick={() => onAdd(item)}
       className="group flex flex-col text-left rounded-lg border bg-white overflow-hidden hover:border-emerald-400 hover:shadow-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 p-0"
     >
-      <div className="aspect-square w-full bg-gray-50 flex items-center justify-center overflow-hidden shrink-0">
+      <div className="relative aspect-square w-full bg-gray-50 flex items-center justify-center overflow-hidden shrink-0">
+        {/* v-promotion-no-double-badge — the badge that used to sit here
+            said exactly what the line under the name says, so a till tile
+            carried the same offer twice. The words stay; the sticker goes.
+            The public shop keeps its badge: there the picture is the tile. */}
         {showImage ? (
           // v-pos-cover-sharpness — plain <img> like the Public Shop
           // card. Prior ThumbnailImage wrapper was built for legacy
@@ -2565,6 +2889,15 @@ const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: 
       </div>
       <div className="p-2 flex-1">
         <div className="font-medium text-sm text-gray-900 line-clamp-2 leading-snug" title={item.name}>{item.name}</div>
+        {/* v-promotion-after-the-name — the offer in words, under the name
+            and above the price it changes. Readable over any photo, and
+            present on a tile that has none. */}
+        {promo && (
+          <div className="mt-0.5 inline-flex max-w-full items-center gap-1 text-[11px] font-medium text-pink-700">
+            <BadgePercent className="h-3 w-3 shrink-0" />
+            <span className="truncate">{shelfOfferText(promo)}</span>
+          </div>
+        )}
         <div className="mt-1 flex items-center justify-between">
           {cartPrice != null
             ? <span className="text-sm font-semibold text-emerald-700">{formatCurrencyAmount(cartPrice, currency)}</span>
@@ -2590,9 +2923,12 @@ const PosItemCard = memo(function PosItemCard({ item, currency, rates, onAdd }: 
  * =================================================================== */
 
 function CartLineRow({
-  line, imageUrl, currency, maxQty, onQty, onRemove, onPatch, flash = 0, flashAt = 0,
+  line, imageUrl, promo, currency, maxQty, onQty, onRemove, onPatch, flash = 0, flashAt = 0,
 }: {
   line: PosOrderItem;
+  /** v-promotion-after-the-name — the campaign this item is on, worded
+   *  as the tile words it ("$1.50 off", "20% off on $20+"), or undefined. */
+  promo?: string;
   /** v-pos-added-signal — changes each time an add lands on this line:
    *  the row flashes green and scrolls into view. 0: nothing to show. */
   flash?: number;
@@ -2673,6 +3009,16 @@ function CartLineRow({
             <div className="flex-1 min-w-0 font-semibold text-sm leading-snug line-clamp-2 break-words" title={line.name}>{line.name}</div>
             <div className="shrink-0 font-semibold text-sm tabular-nums">{formatCurrencyAmount(line.lineTotal, currency)}</div>
           </div>
+          {/* v-promotion-after-the-name — the offer the cashier saw on the
+              tile, kept with the item once it is in the cart, so a
+              customer asking "was that the one on offer?" can be answered
+              without leaving the ticket. */}
+          {!!promo && (
+            <div className="mt-0.5 inline-flex max-w-full items-center gap-1 text-[11px] font-medium text-pink-700">
+              <BadgePercent className="h-3 w-3 shrink-0" />
+              <span className="truncate">{promo}</span>
+            </div>
+          )}
           {/* Inline editable unit price — clicking the input updates
               the per-line price on blur. Different rows of the same
               SKU can carry different prices (Size M vs Size L). */}
@@ -2851,6 +3197,20 @@ interface CheckoutProps {
   /** Adds (or, negative, removes) a ticked reward's amount from the
    *  parent's loyalty share of the discount. */
   onLoyaltyDiscountDelta: (delta: number) => void;
+  /* -------------------- v-marketing-promotion -------------------- */
+  /** What this cart qualifies for, straight from the engine — amounts
+   *  in DOLLARS, converted for display with fromUsd. Null means the
+   *  question was never answered (module off, no permission, no rate),
+   *  and the whole panel stays hidden. */
+  promoEval: PromotionEvaluation | null;
+  /** The coupon code the cashier typed; re-evaluated as it changes. */
+  promoCode: string;
+  onPromoCodeChange: (v: string) => void;
+  /** Campaign id → what it is taking off this cart, in the cart's
+   *  currency. Owned by the parent so the discount survives closing
+   *  the dialog, exactly like the loyalty panel's ticks. */
+  appliedPromos: Map<string, { amount: number; name: string }>;
+  onPromoToggle: (offer: PromotionOffer) => void;
 }
 
 function PosCheckoutDialog({
@@ -2860,6 +3220,7 @@ function PosCheckoutDialog({
   taxType, onTaxTypeChange, notes, onNotesChange,
   showDiscount, showTax, showNotes,
   customerId, onAskCustomer, loyaltyState, cartLines, catalogItems, onLoyaltyChanged, onLoyaltyDiscountDelta,
+  promoEval, promoCode, onPromoCodeChange, appliedPromos, onPromoToggle,
 }: CheckoutProps) {
   const setMethod = onMethodChange;
   /** Riel / won money fields take whole units only ("6150", never "6150.00"). */
@@ -3512,6 +3873,75 @@ function PosCheckoutDialog({
                     </div>
                   )}
                 </>
+              )}
+            </div>
+          )}
+
+          {/* v-marketing-promotion — the campaigns this cart qualifies
+              for, in the same Use / Reset shape as the loyalty rewards
+              below so a cashier who has learnt one has learnt both.
+              Unlike loyalty this shows for walk-ins too: a promotion
+              belongs to the cart, not to a named customer. The code
+              box is always here, so a coupon is never a thing you have
+              to go looking for. */}
+          {promoEval && (
+            <div className="rounded-md border border-pink-200 bg-pink-50/50 p-3 space-y-2 text-sm">
+              <div className="flex items-center gap-2">
+                <div className="text-[11px] font-semibold text-pink-800 inline-flex items-center gap-1.5 shrink-0">
+                  <BadgePercent className="h-3.5 w-3.5" />
+                  Promotions
+                </div>
+                <input
+                  value={promoCode}
+                  onChange={e => onPromoCodeChange(e.target.value.toUpperCase())}
+                  placeholder="Promo code"
+                  className="ml-auto w-36 rounded border border-pink-200 bg-white px-2 py-1 text-[12px] uppercase tracking-wide outline-none placeholder:normal-case placeholder:tracking-normal placeholder:text-gray-400 focus:border-pink-400 focus:ring-2 focus:ring-pink-200"
+                />
+              </div>
+              {promoEval.offers.length === 0 && promoEval.blocked.length === 0 && (
+                <div className="text-[11px] text-gray-500">Nothing running for this cart.</div>
+              )}
+              {(promoEval.offers.length > 0 || promoEval.blocked.length > 0) && (
+                <ul className="space-y-1.5">
+                  {promoEval.offers.map(o => {
+                    const amount = fromUsd(Number(o.discountAmount)) ?? 0;
+                    const isApplied = appliedPromos.has(o.promotionId);
+                    return (
+                      <li key={o.promotionId} className="flex items-center gap-2 text-[12px]">
+                        <BadgePercent className="h-3 w-3 text-pink-700 shrink-0" />
+                        <span className="flex-1 truncate">
+                          <span className="font-medium">{o.name}</span>
+                          {o.code && <span className="text-gray-500"> · {o.code}</span>}
+                          <span className="text-rose-700 font-medium"> · −{money(amount)}</span>
+                          <span className="text-gray-500"> · {o.explain}</span>
+                        </span>
+                        {o.recommended && !isApplied && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 shrink-0">Best</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onPromoToggle(o)}
+                          className={isApplied
+                            ? 'text-[10px] px-2 py-0.5 rounded border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 shrink-0'
+                            : 'text-[10px] px-2 py-0.5 rounded border border-pink-300 bg-white text-pink-800 hover:bg-pink-100 shrink-0'}
+                        >
+                          {isApplied ? 'Applied — Reset' : 'Use this time'}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {/* Why a campaign did NOT apply, in the words the
+                      cashier can repeat to the customer. */}
+                  {promoEval.blocked.map((b, i) => (
+                    <li key={b.promotionId ?? `blocked-${i}`} className="flex items-center gap-2 text-[12px] text-gray-500">
+                      <Ban className="h-3 w-3 shrink-0" />
+                      <span className="flex-1 truncate">
+                        {b.name && <span className="font-medium">{b.name} · </span>}
+                        {b.reason}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           )}

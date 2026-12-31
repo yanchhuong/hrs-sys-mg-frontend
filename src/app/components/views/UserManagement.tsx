@@ -215,6 +215,13 @@ const MODULES: ModuleDef[] = [
   // to match the redesigned Collections page.
   { key: 'payment_collection',  label: 'Collections',        description: 'Unified income ledger — every cash receipt across Payment Plan payments + paid Bookings, filtered by date + type', parent: 'receivables-group' },
 
+  // v-marketing-loyalty-app — Customer Marketing. Loyalty opens the
+  // group; Promotion and Segments join it next, each with its own key
+  // so a role can be given the rewards programme without the rest.
+  { key: 'marketing-group',   label: 'Customer Marketing', description: '',                                                           header: true },
+  { key: 'loyalty',           label: 'Loyalty',            description: 'Point, stamp and birthday reward programmes. Update = edit a programme or run the point-expiry sweep', parent: 'marketing-group' },
+  { key: 'promotion',         label: 'Promotion',          description: 'Discount campaigns and coupon codes applied at the till. Update = edit or switch one off; the discount comes straight off the margin', parent: 'marketing-group' },
+
   { key: 'expenses',          label: 'Purchases',         description: '',                                                            header: true },
   { key: 'vendor',            label: 'Vendors',           description: 'Individual + business vendors (TIN, representative, site)',  parent: 'expenses' },
   { key: 'bill',              label: 'Bill',              description: 'Vendor bills + Credit / Debit notes (Accounts Payable)',     parent: 'expenses' },

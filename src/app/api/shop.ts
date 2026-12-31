@@ -35,6 +35,8 @@ export interface ShopLinkInfo {
   lastViewedAt: string | null;
 }
 
+import type { PromotionShelfOffer } from './promotions';
+
 export interface PublicShopItem {
   id: string;
   name: string;
@@ -149,6 +151,16 @@ export interface PublicShopPayload {
    *  first first; [] when never set). The items already come in it; the
    *  chips rank by it. Absent from an older server. */
   categoryOrder?: string[];
+  /** v-promotion-on-the-shelf - the campaigns running online right now,
+   *  one row each, so every tile can wear its own offer. Empty when the
+   *  tenant has no Promotion module, nothing is running, or the module
+   *  errored (the menu never fails over a promotion). Absent from an
+   *  older server.
+   *
+   *  Carries the same staleness as the prices beside it: the menu is
+   *  cached 60s on the server and 60s in the browser, so a badge can
+   *  outlive its campaign by up to two minutes. */
+  promotions?: PromotionShelfOffer[];
 }
 
 export interface PublicManualKhqr {

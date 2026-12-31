@@ -17,6 +17,9 @@ import { toast } from 'sonner';
 import * as shopApi from '../../api/shop';
 import { PublicShopSpin } from './PublicShopSpin';
 import { parseModifiers, type ItemModifiers } from '../../api/items';
+// v-promotion-on-the-shelf — the shop payload carries the running
+// campaigns; these two match a tile to its offer and word it.
+import { shelfOfferFor, shelfOfferText, type PromotionShelfOffer } from '../../api/promotions';
 import { deriveCategoryChips, normalCat, catLabel, KNOWN_LABELS } from '../../utils/categoryChips';
 import { useI18n } from '../../i18n/I18nContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
@@ -1001,6 +1004,10 @@ export function PublicShopPage() {
   // V433 — the owner's "Photo wall" (Share dialog). Undefined on an older
   // API → on, as it was.
   const photoWall = data.photoWall !== false;
+  // v-promotion-on-the-shelf — the campaigns running right now, one row
+  // each. An empty list is the normal state (no Promotion module, or
+  // nothing live), so every badge below simply does not render.
+  const promoShelf = data.promotions ?? [];
   // V303 — KHQR payment button is hidden when the tenant hasn't
   // configured PayWay credentials. Undefined on legacy payloads →
   // treated as false to be safe (better to hide than to show a
@@ -1320,7 +1327,14 @@ export function PublicShopPage() {
                 <div key={ci} className="flex-1 min-w-0 flex flex-col gap-1.5">
                   {visibleItems
                     .filter((_, i) => i % photoCols === ci)
-                    .map(it => <PublicShopPin key={it.id} item={it} onOpen={() => setDetailTarget(it)} />)}
+                    .map(it => (
+                      <PublicShopPin
+                        key={it.id}
+                        item={it}
+                        promo={shelfOfferFor(promoShelf, it)}
+                        onOpen={() => setDetailTarget(it)}
+                      />
+                    ))}
                 </div>
               ))}
             </div>
@@ -1333,6 +1347,7 @@ export function PublicShopPage() {
                   key={it.id}
                   item={it}
                   currency={shopCurrency}
+                  promo={shelfOfferFor(promoShelf, it)}
                   qtyInCart={cartLines
                     .filter(l => l.item.id === it.id)
                     .reduce((s, l) => s + l.qty, 0)}
@@ -1919,6 +1934,7 @@ export function PublicShopPage() {
       <ItemDetailDialog
         item={detailTarget}
         currency={shopCurrency}
+        promo={detailTarget ? shelfOfferFor(promoShelf, detailTarget) : null}
         qtyInCart={detailTarget
           ? cartLines.filter(l => l.item.id === detailTarget.id).reduce((s, l) => s + l.qty, 0)
           : 0}
@@ -2130,7 +2146,14 @@ function openOnKey(onOpen: () => void) {
  * own height. An item without a picture keeps a plain square tile, so it
  * can still be opened and ordered.
  */
-function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen: () => void }) {
+function PublicShopPin({ item, promo, onOpen }: {
+  item: shopApi.PublicShopItem;
+  /** v-promotion-on-the-shelf — the offer this photo is carrying, or
+   *  null. The wall has no text at all, so the badge is the only thing
+   *  that says "this one is on offer" before the dialog opens. */
+  promo?: PromotionShelfOffer | null;
+  onOpen: () => void;
+}) {
   const [broken, setBroken] = useState(false);
   const [loaded, setLoaded] = useState(false);
   // V280 — the small thumbnail (~15 KB) over the full cover (~200 KB).
@@ -2164,6 +2187,16 @@ function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen:
           <Package className="h-10 w-10 text-gray-300" strokeWidth={1.25} />
         </div>
       )}
+      {/* v-promotion-on-the-shelf — the wall carries no text, so without
+          this the only way to know an item is on offer is to open it. */}
+      {promo && (
+        <span
+          className="absolute top-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-full bg-pink-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow"
+          title={promo.name}
+        >
+          {shelfOfferText(promo)}
+        </span>
+      )}
     </div>
   );
 }
@@ -2176,11 +2209,13 @@ function PublicShopPin({ item, onOpen }: { item: shopApi.PublicShopItem; onOpen:
  *  The image-count badge (+N extra images) sits top-left so it's the
  *  first thing the eye lands on above the product name. */
 function PublicShopCard({
-  item, currency, qtyInCart, onOpen, onAdd, onRemove, orderingDisabled = false,
+  item, currency, promo, qtyInCart, onOpen, onAdd, onRemove, orderingDisabled = false,
 }: {
   item: shopApi.PublicShopItem;
   /** The shop's currency — the item's price is already in it. */
   currency: string;
+  /** v-promotion-on-the-shelf — the offer this tile wears, or null. */
+  promo?: PromotionShelfOffer | null;
   qtyInCart: number;
   onOpen: () => void;
   onAdd: () => void;
@@ -2231,8 +2266,20 @@ function PublicShopCard({
         ) : (
           <Package className="h-12 w-12 text-gray-300" strokeWidth={1.25} />
         )}
+        {/* v-promotion-on-the-shelf — the offer takes the top-left
+            corner it shares with the image count, so the count steps
+            across rather than sitting under it. Nothing to withdraw by
+            hand: the badge leaves when the campaign does. */}
+        {promo && (
+          <span
+            className="absolute top-1.5 left-1.5 z-10 max-w-[calc(100%-0.75rem)] truncate rounded-full bg-pink-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm"
+            title={promo.name}
+          >
+            {shelfOfferText(promo)}
+          </span>
+        )}
         {totalImages > 1 && (
-          <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 text-[10px] font-medium text-white bg-black/60 rounded px-1.5 py-0.5">
+          <span className={`absolute top-1.5 ${promo ? 'right-1.5' : 'left-1.5'} inline-flex items-center gap-0.5 text-[10px] font-medium text-white bg-black/60 rounded px-1.5 py-0.5`}>
             +{totalImages - 1}
           </span>
         )}
@@ -2356,9 +2403,12 @@ function PublicShopCard({
  *  through the existing picker.
  * =================================================================== */
 function ItemDetailDialog({
-  item, currency, qtyInCart, orderingDisabled = false, onClose, onAdd, onRemove,
+  item, currency, promo, qtyInCart, orderingDisabled = false, onClose, onAdd, onRemove,
 }: {
   item: shopApi.PublicShopItem | null;
+  /** v-promotion-on-the-shelf — the offer on this item, beside the
+   *  price where the customer is already reading the number. */
+  promo?: PromotionShelfOffer | null;
   /** The shop's currency — the item's price is already in it. */
   currency: string;
   qtyInCart: number;
@@ -2497,10 +2547,18 @@ function ItemDetailDialog({
               </span>
             )}
           </div>
-          <div className="flex items-baseline gap-3">
+          <div className="flex items-baseline gap-3 flex-wrap">
             <span className="text-2xl font-semibold text-emerald-700">
               {shopPriceLabel(item, t, currency)}
             </span>
+            {promo && (
+              <span
+                className="rounded-full bg-pink-600 px-2.5 py-1 text-xs font-semibold text-white"
+                title={promo.name}
+              >
+                {shelfOfferText(promo)}
+              </span>
+            )}
             {/* "per pcs" means nothing without a price beside it. */}
             {item.unit && !!shopPriceLabel(item, t, currency) && (
               <span className="text-xs text-gray-500">

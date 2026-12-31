@@ -28,7 +28,7 @@ import {
   GraduationCap, FileSpreadsheet, Percent,
   CreditCard, Home, Ticket, ArrowDownLeft,
   UserSquare2, Activity,
-  Landmark, TrendingDown, Stamp,
+  Landmark, TrendingDown, Stamp, Gift, BadgePercent,
   type LucideIcon,
 } from 'lucide-react';
 import { lazyWithReload } from '../utils/lazyWithReload';
@@ -75,8 +75,8 @@ const POS                    = lazyView(() => import('../components/views/POS'),
 const OrderQueue             = lazyView(() => import('../components/views/OrderQueue'),             'OrderQueue');
 const Quotations             = lazyView(() => import('../components/views/Quotations'),             'Quotations');
 const Vouchers               = lazyView(() => import('../components/views/Vouchers'),               'Vouchers');
-// Loyalty is not registered as a sidebar leaf — its component is
-// embedded in POS Settings via AccountingSettingsDialog. No import here.
+const Loyalty                = lazyView(() => import('../components/views/Loyalty'),                'Loyalty');
+const Promotions             = lazyView(() => import('../components/views/Promotions'),             'Promotions');
 const Commission             = lazyView(() => import('../components/views/Commission'),             'Commission');
 const InvoiceTemplates       = lazyView(() => import('../components/views/InvoiceTemplates'),       'InvoiceTemplates');
 const Bills                  = lazyView(() => import('../components/views/Bills'),                  'Bills');
@@ -178,6 +178,14 @@ export const NAV_GROUPS: NavGroup[] = [
   { id: 'payroll-mgmt',   labelKey: 'nav.payroll_mgmt',  icon: DollarSign },
   { id: 'sales-group',    labelKey: 'nav.sales',         icon: ShoppingCart },
   { id: 'receivables-group', labelKey: 'nav.receivables', icon: CreditCard },
+  // v-marketing-loyalty-app — Customer Marketing. Its own group, not a
+  // Sale leaf: Sale records what a customer already bought, Marketing
+  // decides what makes them come back, and the two answer to different
+  // people. Loyalty opens it; Promotion and Segments join it next, each
+  // with its own module key so a tenant can take one without the rest.
+  // Auto-hides when none of them is installed, like the other
+  // single-vertical groups.
+  { id: 'marketing-group', labelKey: 'nav.marketing',   icon: Megaphone },
   { id: 'purchases',      labelKey: 'nav.purchases',     icon: ShoppingBag },
   { id: 'stock-group',    labelKey: 'nav.stock',         icon: Boxes },
   // v-fixed-assets — company property, its own group rather than a
@@ -257,10 +265,17 @@ export const NAV_LEAVES: NavLeaf[] = [
   // `invoice_template` (V256) so tenants can toggle it independently
   // of the Invoice module.
   { id: 'invoice-templates', labelKey: 'nav.templates',              icon: FileText,        module: 'invoice_template',   component: InvoiceTemplates,         group: 'sales-group' },
-  // Loyalty is settings-only (no consumer-facing report yet), so it
-  // lives in POS → Settings → Loyalty and NOT as a sidebar leaf —
-  // matches Commission Plans, which moved out of the sidebar for the
-  // same reason. If a Loyalty report ships later, add its leaf then.
+  // v-marketing-loyalty-app — Loyalty was a POS Settings section until
+  // 2026-12-31. It is its own app now, under Customer Marketing: a
+  // rewards programme is a liability to customers and a decision the
+  // business makes, not a till preference, and it needs a permission
+  // of its own so a shop supervisor can run it without being made a
+  // manager of everything else.
+  { id: 'loyalty',           labelKey: 'nav.loyalty',                icon: Gift,            module: 'loyalty',            component: Loyalty,                  group: 'marketing-group' },
+  // v-marketing-promotion (V472) — short-run offers that come off the
+  // price at the till. Its own module key, so a shop can run campaigns
+  // without running a points programme, or the other way round.
+  { id: 'promotions',        labelKey: 'nav.promotions',             icon: BadgePercent,    module: 'promotion',          component: Promotions,               group: 'marketing-group' },
 
   // Receivables — Payment Plans / Business Agreements. Each leaf has
   // its own module key so Super Admin can promote them independently

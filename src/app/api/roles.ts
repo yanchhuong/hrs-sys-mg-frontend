@@ -43,7 +43,10 @@ export type PermissionModule =
   // Employee Records (V378)
   | 'employee_records'
   // Cambodia GDT E-Filing (V459)
-  | 'efiling';
+  | 'efiling'
+  // Customer Marketing (V469) — Loyalty first; Promotion and Segments
+  // get their own keys when they ship.
+  | 'loyalty' | 'promotion';
 
 /**
  * Permission actions split into two axes:

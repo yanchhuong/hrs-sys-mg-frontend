@@ -38,7 +38,7 @@ function AppsDotsIcon({ className = 'h-5 w-5' }: { className?: string }) {
 // platform-managed labels resolve. Default seed there: 'hr',
 // 'payroll', 'admin', 'report', 'accounting' (V74 + post-V74
 // admin additions).
-type CategoryKey = 'accounting' | 'receivables' | 'cashflow' | 'hr' | 'admin' | 'report' | 'healthcare' | 'education' | 'membership';
+type CategoryKey = 'accounting' | 'receivables' | 'marketing' | 'cashflow' | 'hr' | 'admin' | 'report' | 'healthcare' | 'education' | 'membership';
 interface CategoryDef {
   key: CategoryKey;
   labelKey: string;
@@ -60,6 +60,14 @@ const CATEGORIES: CategoryDef[] = [
     key: 'receivables', labelKey: 'apps.category.receivables',
     installedBadge: 'bg-indigo-100 text-indigo-700',
     ids: ['payment-plans', 'booking', 'property', 'payment-collections'],
+  },
+  {
+    // v-marketing-loyalty-app — Customer Marketing. Loyalty moved out
+    // of POS Settings into its own app; Promotion and Segments land
+    // here next.
+    key: 'marketing', labelKey: 'apps.category.marketing',
+    installedBadge: 'bg-pink-100 text-pink-700',
+    ids: ['loyalty', 'promotions'],
   },
   {
     key: 'cashflow', labelKey: 'apps.category.cashflow',

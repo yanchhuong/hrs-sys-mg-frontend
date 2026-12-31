@@ -23,6 +23,11 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from '../ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+// v-promotion-after-the-name — which items are on a campaign, said on
+// the page you post an item to a channel from.
+import {
+  promotionsPos, shelfOfferFor, shelfOfferText, type PromotionShelfOffer,
+} from '../../api/promotions';
 import { usePagination } from '../../hooks/usePagination';
 import { usePrimaryCurrency } from '../../hooks/usePrimaryCurrency';
 import { primaryTotalText, switchItemAmountText, toPrimary, totalInPrimary, type CompanyCurrencyPair } from '../../utils/currencyMath';
@@ -43,7 +48,7 @@ import * as consignmentsApi from '../../api/consignments';
 import * as marketApi from '../../api/marketPrices';
 import { resolveAssetUrl } from '../../api/client';
 import * as warehousesApi from '../../api/warehouses';
-import { Plus, Pencil, Trash2, RefreshCw, Info, PackagePlus, Settings, Warehouse as WarehouseIcon, Upload, ImageIcon, FileSpreadsheet, Camera, SlidersHorizontal, Coins, Tag, Package, Boxes, CheckCircle2, PackageX, ScanBarcode, Zap, Send, Loader2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, RefreshCw, Info, PackagePlus, Settings, Warehouse as WarehouseIcon, Upload, ImageIcon, FileSpreadsheet, Camera, SlidersHorizontal, Coins, Tag, Package, Boxes, CheckCircle2, PackageX, ScanBarcode, Zap, Send, Loader2, BadgePercent } from 'lucide-react';
 import { exportListToExcel } from '../../utils/excelExport';
 import { BulkUploadItemsDialog } from '../common/BulkUploadItemsDialog';
 import { toast } from 'sonner';
@@ -451,11 +456,16 @@ function ReceiveStockPopover({
 
 function ItemTelegramPostDialog({
   item,
+  promoShelf,
   onClose,
   onLinkedCount,
   onPosted,
 }: {
   item: itemsApi.Item | null;
+  /** v-promotion-in-the-post — the live campaigns, so the preview shows
+   *  the offer the caption will carry. The server builds the caption
+   *  itself (online campaigns only); this is the same wording. */
+  promoShelf?: PromotionShelfOffer[];
   onClose: () => void;
   /** v-item-telegram-post-count — the item's new Post count, after a
    *  Post that reached at least one chat, and (post-daily) when it may
@@ -586,6 +596,18 @@ function ItemTelegramPostDialog({
                     {formatCurrencyAmount(Number(item.unitPrice), ownCur)}{item.unit ? ` / ${item.unit}` : ''}
                   </div>
                 )}
+                {/* v-promotion-in-the-post — the post goes out with the
+                    campaign on it, so the preview says so before it is
+                    sent rather than after. */}
+                {(() => {
+                  const o = shelfOfferFor(promoShelf, item);
+                  return o ? (
+                    <div className="mt-0.5 inline-flex max-w-full items-center gap-1 text-[11px] font-medium text-pink-700" title={o.name}>
+                      <BadgePercent className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{shelfOfferText(o)}</span>
+                    </div>
+                  ) : null;
+                })()}
               </div>
             </div>
 
@@ -1028,6 +1050,15 @@ export function Items() {
       : Promise.resolve(true);
   const { t } = useI18n();
   const { canCreate, canUpdate, canDelete, isModuleAvailable } = useAuth();
+  /** v-promotion-after-the-name — the live campaigns, so a row can say
+   *  which items are on one. 'ALL' channels: this is the catalogue, not
+   *  a till, and an online-only campaign still belongs on it. A tenant
+   *  without the Promotion module gets nothing — the catch is the
+   *  feature switch. */
+  const [promoShelf, setPromoShelf] = useState<PromotionShelfOffer[]>([]);
+  useEffect(() => {
+    promotionsPos.shelf('ALL').then(setPromoShelf).catch(() => setPromoShelf([]));
+  }, []);
   /** Units out with consignment holders, per item — still ours, not on
    *  the shelf. Empty when Consignment is off or the call is refused. */
   const [heldById, setHeldById] = useState<Map<string, number>>(() => new Map());
@@ -2039,6 +2070,7 @@ export function Items() {
 
       <ItemTelegramPostDialog
         item={postFor}
+        promoShelf={promoShelf}
         onClose={() => { setPostFor(null); refreshPostCounts(); }}
         onLinkedCount={setTelegramLinked}
         onPosted={onItemPosted}
@@ -2465,6 +2497,24 @@ export function Items() {
                                   setRows(prev => prev.map(r => r.id === updated.id ? updated : r))}
                               />
                             )}
+                            {/* v-promotion-after-the-name — which items are
+                                on a campaign was a question this page could
+                                not answer at all, and it is the page you
+                                post an item to a channel from. Every live
+                                campaign counts here whatever its channel:
+                                a catalogue is not a till. */}
+                            {(() => {
+                              const o = shelfOfferFor(promoShelf, it);
+                              return o ? (
+                                <span
+                                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-pink-50 border border-pink-200 px-1.5 py-0.5 text-[10px] font-semibold text-pink-700"
+                                  title={o.name}
+                                >
+                                  <BadgePercent className="h-2.5 w-2.5" />
+                                  {shelfOfferText(o)}
+                                </span>
+                              ) : null;
+                            })()}
                           </div>
                           {it.description && (
                             <div className="text-[11px] text-gray-500 truncate max-w-md">{it.description}</div>

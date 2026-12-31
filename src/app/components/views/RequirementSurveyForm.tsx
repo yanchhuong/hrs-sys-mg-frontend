@@ -18,7 +18,7 @@ import {
   FileMinus,
   Package, History, ClipboardEdit, ClipboardCheck,
   ArrowLeftRight, Banknote,
-  BarChart3, Landmark, FileSpreadsheet,
+  BarChart3, Landmark, FileSpreadsheet, Gift, BadgePercent,
   type LucideIcon,
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
@@ -137,6 +137,14 @@ const APP_GROUPS: {
     hint: 'Cambodia GDT monthly journals, built from invoices and bills.',
     apps: [
       { code: 'efiling', label: 'GDT Journals', icon: FileSpreadsheet, tone: T_INDIGO },
+    ],
+  },
+  {
+    section: 'Customer Marketing',
+    hint: 'Rewards that bring a customer back. Loyalty now; promotions and segments next.',
+    apps: [
+      { code: 'loyalty',   label: 'Loyalty',   icon: Gift,         tone: T_AMBER },
+      { code: 'promotion', label: 'Promotion', icon: BadgePercent, tone: T_INDIGO },
     ],
   },
   {
